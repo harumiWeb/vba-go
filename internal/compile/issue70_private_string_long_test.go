@@ -337,8 +337,26 @@ func TestIssue70PrivateMixedR2LocalInitialization(t *testing.T) {
 		t.Run(variant.name, func(t *testing.T) {
 			old := issue70R2(t, fixture, "s = row", variant.inline)
 			got, err := issue70Run(t.Context(), old, issue70Entry, "A,B", 2, issue70Budget)
-			failure := issue70Failure(t, got, err, vm.ErrorClassUnsupported, ExecutionUnsupported, 0)
-			issue70Site(t, failure.Span, old, "s = row", 131)
+			// The original direct, preceding-local copy is now the Public
+			// String-copy route; the mixed helper profile is unchanged.
+			if err != nil || got.Value.Type != "Long" || got.Value.Long != 1 {
+				t.Fatalf("Public formal copy initialization = %+v, %v; want Long 1", got, err)
+			}
+			r, err := checkRuntime(issue70Input(old))
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := strings.Index(old, "s = row")
+			found := false
+			for site := range r.ir.original.publicCopies {
+				lo, hi := site.Bounds()
+				if lo == start && hi == start+len("s = row") {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("original copy site lacks independent witness")
+			}
 
 			updated := issue70R2(t, fixture, "s = row & \"\"", variant.inline)
 			issue70Long(t, updated, issue70Entry, "A,B", 2, 1)

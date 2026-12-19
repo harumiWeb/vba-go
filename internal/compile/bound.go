@@ -525,6 +525,11 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		values[r.ValueAssignments[i].Span] = &r.ValueAssignments[i]
 	}
 	bindValue := func(proc, item *syntax.Item, a *ValueAssignment) *boundAssignment {
+		if !proc.Private && !a.FunctionResult && a.arrayTarget == nil && basicLocalType(a.TargetType.Text) == "String" &&
+			a.SourceType == "String" && a.SourceDeclaration.Span.HasLocation() &&
+			publicStringFormalName(*proc, item.Value.Text) {
+			return m.bindPublicStringCopy(*proc, *item, a)
+		}
 		ctx, valid := m.resultContext(proc, item, a)
 		if !valid || ctx.mode == stringResultRoot && !m.validStringConcat(r, module, *proc, *item, a.expression) {
 			return nil

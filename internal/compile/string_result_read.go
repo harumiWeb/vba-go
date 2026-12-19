@@ -12,10 +12,11 @@ import (
 // These witnesses are retained independently of the mutable Bound operations
 // and their association pointers. Absence is never permission to skip a proof.
 type boundSourceEvidence struct {
-	module      syntax.Module
-	checks      Result
-	formalCases map[boundID][]caseEvidence
-	formalCalls []selectorSourceCall
+	module       syntax.Module
+	checks       Result
+	formalCases  map[boundID][]caseEvidence
+	formalCalls  []selectorSourceCall
+	publicCopies map[source.Span]publicStringCopyEvidence
 }
 
 func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvidence {
@@ -26,6 +27,7 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 	}}
 	retainMixedNamedChecks(&proof.checks, r)
 	retainFormalSelectorSource(proof, r)
+	retainPublicStringCopies(proof)
 	for i := range proof.checks.ValueAssignments {
 		a := &proof.checks.ValueAssignments[i]
 		if a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && a.expression != nil {

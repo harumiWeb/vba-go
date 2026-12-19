@@ -280,6 +280,9 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 	if proc == nil {
 		return nil, nil, nil, unsupported("Function has no checked result", source.Span{})
 	}
+	if err := m.validatePublicStringCopyPreparation(proc); err != nil {
+		return nil, nil, nil, err
+	}
 	// Formal-origin Case identity has its own original site. Validate it
 	// before generic signature checks can report an unrelated local atom.
 	if err := m.validateFormalSelectorPreparation(proc); err != nil {
@@ -435,6 +438,9 @@ func prepareNoArgumentSubWithTargets(m *boundModule, id boundID, callTargets map
 }
 
 func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Location, error) {
+	if err := m.validatePublicStringCopyPreparation(proc); err != nil {
+		return nil, err
+	}
 	if err := m.validateFormalSelectorPreparation(proc); err != nil {
 		return nil, err
 	}

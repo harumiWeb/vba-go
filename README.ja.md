@@ -54,6 +54,12 @@ Longを返すPublic Functionの唯一の必須・明示・scalar `ByVal String`�
 既存の先行String局所selectorと適格helper呼び出しの動作は維持します。
 Case全般、明示比較mode、追加署名はこの拡張の範囲外です。
 
+限定された[String copy例](internal/compile/testdata/public-string-copy.bas)では、既存のPublic Functionの
+必須・明示・scalar `ByVal String`仮引数の裸名を、直接procedure bodyの先行一意String局所へコピーします。
+元の値、別の局所storage、既存callabilityを保持し、適格なPublic内部呼出しをentry-onlyにはしません。
+括弧と空文字連結は既存の独立経路のままです。仮引数への書込、後方局所、structured-child配置、
+追加署名をこのコピー経路から許可することはありません。
+
 [設計](docs/architecture.md)、[仕様inventory](conformance/spec/README.md)、
 [公開検証範囲](conformance/PUBLIC_SCOPE.md)を参照してください。Microsoft実機観測、ブック、
 rawログ、実機採取ツールは含めません。合成比較はOracle replayの代替証明ではありません。

@@ -62,6 +62,14 @@ Only this parameter-selector route is entry-only; existing preceding-local Strin
 selectors and their eligible helper calls retain their behavior. General Case syntax,
 explicit comparison modes and additional signatures remain outside this extension.
 
+The finite [String copy example](internal/compile/testdata/public-string-copy.bas)
+copies the bare name of an existing required explicit scalar Public `ByVal String`
+parameter into a preceding unique String local in the direct procedure body.
+It preserves the raw value, separate local storage and existing callability;
+eligible internal Public calls are not made entry-only. Parentheses and empty
+concatenation remain independent existing paths. Parameter writes, later locals,
+structured-child placement and additional signatures are not added by this copy.
+
 Read [architecture](docs/architecture.md), [specification inventory](conformance/spec/README.md),
 and [public verification scope](conformance/PUBLIC_SCOPE.md). Saved Microsoft
 observations, workbooks, raw logs and capture tooling are not distributed here.
