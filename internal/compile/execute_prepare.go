@@ -55,6 +55,13 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 		return nil, 0, unsupported("source has incomplete bound facts", firstCoverageSpan(m.coverage))
 	}
 	seen := make(map[boundID]bool)
+	var edges map[boundID][]boundID
+	for i := range m.procedures {
+		if len(m.procedures[i].mixedNamed) != 0 {
+			edges = make(map[boundID][]boundID)
+			break
+		}
+	}
 	var visit func(*boundProcedure) error
 	visit = func(procedure *boundProcedure) error {
 		if seen[procedure.id] {
@@ -74,11 +81,18 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 		} else if _, _, _, err := prepareFunctionWithTargets(m, m.symbols[procedure.id].name.Text, ids, procedure.id != entry.id); err != nil {
 			return err
 		}
-		for _, operation := range procedure.operations {
+		if err := m.validateMixedNamed(procedure); err != nil {
+			return err
+		}
+		for i, operation := range procedure.operations {
 			// Check call edges even when the target has already been visited as an entry.
 			for _, call := range operationCalls(operation) {
-				if call == nil {
+				if call == nil || call.fact == nil {
 					return unsupported("reachable call target is unavailable", operation.span)
+				}
+				if markedMixedEdge(call) && (operation.assignment == nil || operation.assignment.value.call != call ||
+					!procedure.hasMixedProof(i)) {
+					return unsupported("named mixed call outside its original assignment", call.fact.Span)
 				}
 				target := byID[call.target]
 				if target == nil {
@@ -98,6 +112,9 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 				} else if !targetSymbol.private && stringLongParameters(m, target) {
 					return unsupported("Public String/Long Functions are entry-only", call.fact.Span)
 				}
+				if edges != nil {
+					edges[procedure.id] = append(edges[procedure.id], target.id)
+				}
 				if err := visit(target); err != nil {
 					return err
 				}
@@ -107,6 +124,15 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 	}
 	if err := visit(entry); err != nil {
 		return nil, 0, err
+	}
+	for _, proc := range m.procedures {
+		if seen[proc.id] {
+			for _, proof := range proc.mixedNamed {
+				if mixedCycle(proof.origin.helper.id, proc.id, edges) {
+					return nil, 0, unsupported("recursive named mixed call", proof.origin.value.Span)
+				}
+			}
+		}
 	}
 	programs := make(map[uint32]vm.Procedure, len(seen))
 	for id := range seen {
@@ -392,6 +418,9 @@ func prepareNoArgumentSubWithTargets(m *boundModule, id boundID, callTargets map
 }
 
 func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Location, error) {
+	if err := m.validateMixedNamed(proc); err != nil {
+		return nil, err
+	}
 	if err := m.validateCases(proc); err != nil {
 		return nil, err
 	}

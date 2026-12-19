@@ -561,7 +561,9 @@ func TestIssue70PrivateMixedBoundaries(t *testing.T) {
 		{"array-formal", header, "Private Function CharacterCode(ByVal row As String, ByRef position() As Long) As Long", "CharacterCode"},
 		{"return-type", header, "Private Function CharacterCode(ByVal row As String, ByVal position As Long) As String", "CharacterCode"},
 		{"swapped-actuals", issue70Call, "CharacterCode(position, row)", "CharacterCode"},
-		{"named-suffix", issue70Call, "CharacterCode(row, position:=position)", "CharacterCode"},
+		// Pure bare-name suffixes are supported by the finite mixed named path.
+		// A named literal still belongs outside that path.
+		{"named-literal", issue70Call, "CharacterCode(row, position:=1)", "CharacterCode"},
 		{"omission", issue70Call, "CharacterCode(, position)", "CharacterCode"},
 		{"grouped", issue70Call, "CharacterCode((row), position)", "CharacterCode"},
 		{"computed", issue70Call, "CharacterCode(row, position + 1)", "CharacterCode"},

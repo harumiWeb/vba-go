@@ -61,7 +61,14 @@ func checkCallArguments(r *Result, proc, call, declaration syntax.Item, bound *C
 		return
 	}
 	var mixedActuals *[2]Argument
-	if mixed {
+	var mixedNamed *mixedOrigin
+	if mixed && hasMixedLabel(call) {
+		mixedNamed = mixedNamedSource(r.moduleNames, proc, call)
+		if mixedNamed == nil {
+			pending("Named String/Long arguments require a direct assignment and unique scalar procedure names")
+			return
+		}
+	} else if mixed {
 		mixedActuals = stringLongActuals(proc, call)
 		if mixedActuals == nil {
 			pending("Private String/Long calls require unqualified positional scalar names or matching literals")
@@ -309,7 +316,14 @@ func checkCallArguments(r *Result, proc, call, declaration syntax.Item, bound *C
 		}
 		expression := actual.Value
 		argument := Argument{Label: actual.Label, Expression: expression, Parameter: declaration.Parameters[parameters[i]].Name}
-		if mixed {
+		if mixedNamed != nil {
+			d := mixedNamed.actuals[i].decl
+			argument.Declaration, argument.SourceType = d.name, executionTypeName(d.typ.Text)
+			if argument.SourceType != executionTypeName(declaration.Parameters[parameters[i]].Type.Text) {
+				pending("Named String/Long arguments require exact types after association")
+				return
+			}
+		} else if mixed {
 			argument.Declaration, argument.SourceType = mixedActuals[i].Declaration, mixedActuals[i].SourceType
 		} else if namedThreeLongActuals != nil {
 			argument.Declaration, argument.SourceType = namedThreeLongActuals[i].Declaration, namedThreeLongActuals[i].SourceType
@@ -368,6 +382,13 @@ func checkCallArguments(r *Result, proc, call, declaration syntax.Item, bound *C
 	}
 	bound.Arguments = arguments
 	bound.ArgumentsChecked = true
+	if mixedNamed != nil {
+		if r.mixedNamed == nil {
+			r.mixedNamed = make(map[source.Span]mixedOrigin)
+		}
+		bound.mixedStatement = mixedNamed.statement
+		r.mixedNamed[mixedNamed.statement] = *mixedNamed
+	}
 }
 
 func scalarDeclaration(d syntax.Item) bool {

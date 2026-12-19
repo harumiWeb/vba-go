@@ -22,6 +22,7 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 		unknownModuleNames: slices.Clone(r.unknownModuleNames),
 		ValueAssignments:   slices.Clone(r.ValueAssignments),
 	}}
+	retainMixedNamedChecks(&proof.checks, r)
 	for i := range proof.checks.ValueAssignments {
 		a := &proof.checks.ValueAssignments[i]
 		if a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && a.expression != nil {

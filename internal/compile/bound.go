@@ -56,7 +56,9 @@ type boundModule struct {
 	procedures     []boundProcedure
 	coverage       boundCoverage // Static binding/type/shape coverage only; never implies executable support.
 	execution      boundExecutionSupport
-	byrefArguments []boundByRefArgument // Static locations, never runtime aliases or proof of executable support.
+	byrefArguments []boundByRefArgument        // Static locations, never runtime aliases or proof of executable support.
+	mixedSites     map[source.Span]source.Span // Named statement to original RHS, independently of procedure proofs.
+	mixedCalls     map[source.Span]*Call
 }
 
 // Execution support is tracked separately from static coverage. A complete
@@ -83,6 +85,7 @@ type boundProcedure struct {
 	cases        []caseEvidence   // Independent witnesses for direct Select operations.
 	longLocals   []longLocalEvidence
 	stringChains []stringChainEvidence
+	mixedNamed   []mixedProof
 }
 
 type boundCoverage struct {
@@ -302,6 +305,14 @@ func boundStorage(symbols map[boundID]boundSymbol, declaration syntax.Atom) boun
 }
 
 func makeBoundCall(fact *Call, symbols map[boundID]boundSymbol, preserveStaticByRef bool) *boundCall {
+	// Named mixed calls need their independently witnessed enclosing assignment.
+	if fact == nil || markedMixedFact(fact) {
+		return nil
+	}
+	return assembleBoundCall(fact, symbols, preserveStaticByRef)
+}
+
+func assembleBoundCall(fact *Call, symbols map[boundID]boundSymbol, preserveStaticByRef bool) *boundCall {
 	if !fact.ArgumentsChecked && fact.paramArray == nil && !(preserveStaticByRef && fact.byrefStaticComplete) {
 		return nil
 	}
@@ -604,6 +615,17 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	var cases []caseEvidence
 	var longLocals []longLocalEvidence
 	var stringChains []stringChainEvidence
+	var mixedNamed []mixedProof
+	var mixedDeclarations moduleDeclarations
+	m.indexMixedCalls(r)
+	var unbound map[source.Span]mixedOrigin
+	if len(r.mixedNamed) != 0 {
+		unbound = make(map[source.Span]mixedOrigin, len(r.mixedNamed))
+		for site, origin := range r.mixedNamed {
+			unbound[site] = origin
+		}
+		mixedDeclarations = collectDeclarations(projectModule{attributesKnownEmpty: r.moduleNames.complete}, module)
+	}
 	var assemble func(*syntax.Item, []syntax.Item, syntax.Kind) []boundOperation
 	staticOnlyByRefCalls := make(map[source.Span]bool)
 	for _, call := range r.Calls {
@@ -714,7 +736,19 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				out = append(out, boundOperation{span: item.Span, label: label, target: boundID{label.Span, boundLabelRole}})
 			} else if a := values[item.Span]; a != nil {
 				var assignment *boundAssignment
-				if strings.EqualFold(proc.Type.Text, "String") && possibleStringChain(item.Arithmetic, a.expression, proc.Name) {
+				if origin, ok := unbound[item.Span]; ok {
+					delete(unbound, item.Span)
+					if parent == syntax.Unknown {
+						var proof mixedProof
+						assignment, proof = m.bindMixedNamed(r, mixedDeclarations, *proc, item, a, origin, len(out))
+						if assignment != nil {
+							mixedNamed = append(mixedNamed, proof)
+						}
+					}
+				} else if _, duplicate := r.mixedNamed[item.Span]; duplicate || m.mixedAssignmentMarked(item.Span, item.Value.Span, a) || rawMixedNamed(r.moduleNames, item) {
+					// Missing named evidence must not become ordinary positional storage.
+					assignment = nil
+				} else if strings.EqualFold(proc.Type.Text, "String") && possibleStringChain(item.Arithmetic, a.expression, proc.Name) {
 					if parent == syntax.Unknown {
 						var proof stringChainEvidence
 						assignment, proof = m.bindStringChain(r, module, *proc, item, a, len(out))
@@ -771,12 +805,17 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		}
 		longLocals = nil
 		stringChains = nil
+		mixedNamed = nil
 		cases = nil
 		p.operations = assemble(&proc, proc.Body, syntax.Unknown)
 		p.longLocals = longLocals
 		p.stringChains = stringChains
+		p.mixedNamed = mixedNamed
 		p.cases = cases
 		m.procedures = append(m.procedures, p)
+	}
+	if len(unbound) != 0 && m.coverage.complete() {
+		m.coverage.holes = append(m.coverage.holes, firstMixedStatement(unbound))
 	}
 	return m
 }

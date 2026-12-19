@@ -44,6 +44,7 @@ type Assignment struct {
 // value evaluation. ProcedureKind retains the Function/Sub classification.
 // Declaration belongs to the target module's snapshot, independently of Span.
 type Call struct {
+	mixedStatement      source.Span   // Direct named String/Long assignment, also retained independently on Result.
 	parameters          []syntax.Item // Resolved normalized signature, not checked argument values.
 	associations        []argumentAssociation
 	omitted             []omittedArgument    // Formal order; real explicit-omission sites, never fabricated values/spans.
@@ -138,6 +139,7 @@ type Jump struct {
 // No result here constitutes whole-language acceptance or reference evidence.
 type Result struct {
 	ir                  *boundModule
+	mixedNamed          map[source.Span]mixedOrigin
 	moduleNames         moduleDeclarations // Same-module namespace only; no lower-tier absence claim.
 	unknownModuleNames  []syntax.Atom      // Collision evidence for String result reads.
 	qualifiedLong       func(syntax.Item, syntax.Item, syntax.Atom, syntax.Atom) (syntax.Item, bool)
