@@ -81,6 +81,7 @@ type boundProcedure struct {
 	result     boundID
 	operations []boundOperation // Selected source order; declarations are in symbols.
 	cases      []caseEvidence   // Independent witnesses for direct Select operations.
+	longLocals []longLocalEvidence
 }
 
 type boundCoverage struct {
@@ -600,6 +601,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		loops[c.span] = c
 	}
 	var cases []caseEvidence
+	var longLocals []longLocalEvidence
 	var assemble func(*syntax.Item, []syntax.Item, syntax.Kind) []boundOperation
 	staticOnlyByRefCalls := make(map[source.Span]bool)
 	for _, call := range r.Calls {
@@ -709,7 +711,21 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			} else if label, ok := labels[item.Name.Span]; item.Kind == syntax.Label && ok {
 				out = append(out, boundOperation{span: item.Span, label: label, target: boundID{label.Span, boundLabelRole}})
 			} else if a := values[item.Span]; a != nil {
-				if assignment := bindValue(proc, &item, a); assignment != nil {
+				var assignment *boundAssignment
+				if proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
+					(!a.FunctionResult || !strings.EqualFold(item.Name.Text, proc.Name.Text)) &&
+					(rawLongResult(item.Arithmetic, proc.Name.Text) || checkedLongResult(a.expression, proc.Name)) {
+					if parent == syntax.Unknown {
+						var proof longLocalEvidence
+						assignment, proof = m.bindLongLocal(r, module, *proc, item, a, len(out))
+						if assignment != nil {
+							longLocals = append(longLocals, proof)
+						}
+					}
+				} else {
+					assignment = bindValue(proc, &item, a)
+				}
+				if assignment != nil {
 					out = append(out, boundOperation{span: item.Span, assignment: assignment})
 				} else {
 					m.coverage.holes = append(m.coverage.holes, item.Span)
@@ -743,8 +759,10 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		for _, parameter := range proc.Parameters {
 			p.parameters = append(p.parameters, boundID{parameter.Name.Span, boundParameterRole})
 		}
+		longLocals = nil
 		cases = nil
 		p.operations = assemble(&proc, proc.Body, syntax.Unknown)
+		p.longLocals = longLocals
 		p.cases = cases
 		m.procedures = append(m.procedures, p)
 	}

@@ -79,6 +79,11 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item) {
 		if _, ok := r.stringResultConcat(proc, item); ok {
 			mode = stringResultRoot
 		}
+	} else if longTarget != nil && proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
+		rawLongResult(item.Arithmetic, proc.Name.Text) {
+		if _, ok := r.longLocalSource(proc, item, &a); ok {
+			mode = resultAssignmentRoot
+		}
 	}
 	firstCall := len(r.Calls)
 	var e *checkedExpression
