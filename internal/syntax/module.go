@@ -34,6 +34,7 @@ const (
 	ExitDo
 	DoUntil
 	ReDim
+	SingleCase
 )
 
 // Atom preserves exact spelling and snapshot identity, without native nodes.
@@ -87,7 +88,8 @@ type Item struct {
 	Body                    []Item
 	Alternative             []Item
 	Condition               *Expression
-	Else, End               Atom // Exact structural sites for a block If.
+	Case                    *StringCase
+	Else, End               Atom // Exact structural sites for a block If or Select.
 	ElseIf                  bool // Synthetic nested If retaining one source ElseIf clause.
 	Grammar                 string
 	Expression              *Item          // RHS index/call shape, copied from the CST; classification belongs to binding.
@@ -98,6 +100,12 @@ type Item struct {
 	For                     *ForClause
 	Indices                 []*Expression // Index-expression syntax on an assignment target.
 	ArrayAccessSpan         source.Span
+}
+
+// StringCase has no operator token. Header is the real Case line through
+// the literal, and the enclosing Item owns both bodies and the closing sites.
+type StringCase struct {
+	Selector, Header, Literal Atom
 }
 
 // ForClause retains source expressions in evaluation order. Nil Step means
@@ -161,6 +169,13 @@ func SimpleBranchStatement(item Item) bool {
 // If statement. If bodies admit only the synthetic ElseIf chain. Declarations,
 // ordinary nested Ifs and unknown control flow remain out.
 func StructuredBodyStatement(item Item, parent Kind) bool {
+	if parent == SingleCase {
+		return (item.Kind == Assignment || item.Kind == ArithmeticAssignment) &&
+			IsPlainIdentifier(item.Name.Text) && item.Qualifier == (Atom{}) && item.Member == (Atom{}) &&
+			len(item.Indices) == 0 && !item.ArrayAccessSpan.HasLocation() && item.Expression == nil &&
+			item.Comparison == nil && (item.Arithmetic != nil) == (item.Kind == ArithmeticAssignment) &&
+			len(item.Body) == 0 && len(item.Alternative) == 0
+	}
 	if SimpleBranchStatement(item) {
 		return true
 	}
@@ -245,7 +260,11 @@ func UnverifiedScope(item Item) bool {
 	if item.Kind == Unknown {
 		return true
 	}
-	if item.Kind != BlockIf && item.Kind != ForNext && item.Kind != DoWhile && item.Kind != DoUntil {
+	if item.Kind == SingleCase {
+		if item.Case == nil || len(item.Body) == 0 || len(item.Alternative) == 0 {
+			return true
+		}
+	} else if item.Kind != BlockIf && item.Kind != ForNext && item.Kind != DoWhile && item.Kind != DoUntil {
 		return false
 	}
 	for _, branch := range [][]Item{item.Body, item.Alternative} {

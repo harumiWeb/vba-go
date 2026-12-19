@@ -80,6 +80,7 @@ type boundProcedure struct {
 	parameters []boundID // Declaration order, independently of actual argument order.
 	result     boundID
 	operations []boundOperation // Selected source order; declarations are in symbols.
+	cases      []caseEvidence   // Independent witnesses for direct Select operations.
 }
 
 type boundCoverage struct {
@@ -163,6 +164,7 @@ type letConversion struct{ from, to string }
 
 type boundBinary struct {
 	operator                        syntax.Atom
+	stringComparison                string
 	left, right                     boundValue
 	leftConversion, rightConversion letConversion
 }
@@ -597,12 +599,33 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	for _, c := range r.loops {
 		loops[c.span] = c
 	}
+	var cases []caseEvidence
 	var assemble func(*syntax.Item, []syntax.Item, syntax.Kind) []boundOperation
 	staticOnlyByRefCalls := make(map[source.Span]bool)
 	for _, call := range r.Calls {
 		if call.byrefStaticComplete {
 			staticOnlyByRefCalls[call.Span] = true
 		}
+	}
+	assembleCaseBranch := func(proc *syntax.Item, items []syntax.Item, before, after source.Span, original []caseStatement, rhs map[source.Span][]caseOperand) []boundOperation {
+		sites, ok := caseStatements(items, before, after)
+		if !ok {
+			return nil
+		}
+		var out []boundOperation
+		for i, site := range sites {
+			// Only an independently witnessed statement in this branch may
+			// reach the shared indexes, even if the parent Case was rejected.
+			if i >= len(original) || site != original[i] {
+				continue
+			}
+			if !m.caseOperandsMatch(r, *proc, items[i], values[site.span], rhs[site.span]) {
+				m.coverage.holes = append(m.coverage.holes, site.span)
+				continue
+			}
+			out = append(out, assemble(proc, items[i:i+1], syntax.SingleCase)...)
+		}
+		return out
 	}
 	assemble = func(proc *syntax.Item, items []syntax.Item, parent syntax.Kind) []boundOperation {
 		var out []boundOperation
@@ -639,6 +662,24 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				}
 				b.body = assemble(proc, item.Body, syntax.DoWhile)
 				out = append(out, boundOperation{span: item.Span, doWhile: b})
+			} else if item.Kind == syntax.SingleCase {
+				b := &boundIf{contextType: "Boolean", elseSite: item.Else, endSite: item.End}
+				c := conditions[item.Span]
+				if proof, ok := m.bindCase(*proc, item, c, b); ok {
+					proof.index = len(out)
+					cases = append(cases, proof)
+				} else {
+					m.coverage.holes = append(m.coverage.holes, item.Span)
+				}
+				original := c.singleCase
+				if original == nil {
+					original = r.uncheckedCaseBodies[item.Span]
+				}
+				if original.ownsCase(*proc, item) {
+					b.then = assembleCaseBranch(proc, item.Body, original.clause.Header.Span, original.otherwise.Span, original.yes, original.rhs)
+					b.otherwise = assembleCaseBranch(proc, item.Alternative, original.otherwise.Span, original.end.Span, original.no, original.rhs)
+				}
+				out = append(out, boundOperation{span: item.Span, branch: b})
 			} else if item.Kind == syntax.BlockIf {
 				b := &boundIf{contextType: "Boolean", elseSite: item.Else, endSite: item.End}
 				if c, ok := conditions[item.Span]; ok {
@@ -702,7 +743,9 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		for _, parameter := range proc.Parameters {
 			p.parameters = append(p.parameters, boundID{parameter.Name.Span, boundParameterRole})
 		}
+		cases = nil
 		p.operations = assemble(&proc, proc.Body, syntax.Unknown)
+		p.cases = cases
 		m.procedures = append(m.procedures, p)
 	}
 	return m

@@ -64,11 +64,22 @@ func lowerExpression(expression boundValue, locations map[boundID]vm.Location, c
 			}
 			return append(left, vm.Instruction{Op: vm.ConcatString, Span: binary.operator.Span}), nil
 		}
+		if op := binary.stringComparison; op != "" {
+			origin := binary.operator.Span
+			if !origin.HasLocation() {
+				origin = expression.site.Span
+			}
+			identity := letConversion{"String", "String"}
+			if (op != "=" && op != "<>") || expression.typ != "Boolean" ||
+				binary.leftConversion != identity || binary.rightConversion != identity ||
+				binary.left.typ != "String" || binary.right.typ != "String" ||
+				(binary.operator.Text != op && (binary.operator.Text != "" || op != "=")) {
+				return nil, unsupported("String comparison lacks checked operands or operator", origin)
+			}
+			return append(left, vm.Instruction{Op: vm.CompareString, Operator: op, Span: origin}), nil
+		}
 		if binary.operator.Text == "=" || binary.operator.Text == "<>" || binary.operator.Text == "<" || binary.operator.Text == ">" || binary.operator.Text == "<=" || binary.operator.Text == ">=" {
 			operandType := binary.leftConversion.to
-			if operandType == "String" && expression.typ == "Boolean" && binary.rightConversion.to == "String" {
-				return append(left, vm.Instruction{Op: vm.CompareString, Operator: binary.operator.Text, Span: binary.operator.Span}), nil
-			}
 			if expression.typ != "Boolean" || binary.rightConversion.to != operandType || (operandType != "Integer" && operandType != "Long") {
 				return nil, unsupported("comparison lacks checked Integer/Long operand conversions", binary.operator.Span)
 			}

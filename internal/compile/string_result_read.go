@@ -112,6 +112,16 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 				return fail(item.Span)
 			}
 			switch item.Kind {
+			case syntax.SingleCase:
+				if item.Case == nil || op.branch == nil || op.branch.elseSite != item.Else || op.branch.endSite != item.End {
+					return fail(item.Span)
+				}
+				if err := walk(item.Body, op.branch.then); err != nil {
+					return err
+				}
+				if err := walk(item.Alternative, op.branch.otherwise); err != nil {
+					return err
+				}
 			case syntax.BlockIf:
 				if op.branch == nil || op.branch.elseSite != item.Else || op.branch.endSite != item.End {
 					return fail(item.Span)

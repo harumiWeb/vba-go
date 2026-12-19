@@ -144,6 +144,7 @@ type Result struct {
 	typeBindings        []externalTypeBinding
 	labels              []syntax.Atom
 	conditions          []checkedCondition
+	uncheckedCaseBodies map[source.Span]*caseEvidence // Branch source witnesses when the selector condition was rejected.
 	loops               []checkedFor
 	dynamicRedims       []checkedRedim
 	exits               []checkedExit
@@ -393,6 +394,14 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 				r.gap(bodyGap, item.Span, "Structured body declarations, labels, jumps, nesting and unsupported statements remain unchecked")
 				continue
 			}
+			if parent == syntax.SingleCase && !caseScalarLocal(proc, item.Name.Text) {
+				r.gap("compile.case-body-unverified", item.Name.Span, "Case assignment requires a scalar destination")
+				continue
+			}
+			if parent == syntax.SingleCase && !caseScalarRHS(proc, item) {
+				r.gapWithReason(diagnostic.Unsupported, bodyGap, item.Span, "Case assignment requires scalar operands")
+				continue
+			}
 			switch item.Kind {
 			case syntax.ReDim:
 				checkDynamicRedim(r, proc, item)
@@ -405,6 +414,20 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 			case syntax.DoUntil:
 				checkDoUntilCondition(r, proc, item)
 				checkItems(item.Body, syntax.DoUntil, "compile.do-until-body-unverified")
+			case syntax.SingleCase:
+				proof := checkSingleCase(r, proc, item)
+				first := len(r.ValueAssignments)
+				checkItems(item.Body, item.Kind, "compile.case-body-unverified")
+				checkItems(item.Alternative, item.Kind, "compile.case-body-unverified")
+				if proof == nil {
+					body := caseBodySource(proc, item)
+					if r.uncheckedCaseBodies == nil {
+						r.uncheckedCaseBodies = make(map[source.Span]*caseEvidence)
+					}
+					r.uncheckedCaseBodies[item.Span] = &body
+					proof = &body
+				}
+				proof.recordOperands(r, proc, item, r.ValueAssignments[first:])
 			case syntax.BlockIf:
 				checkIfCondition(r, proc, item)
 				// Ordinary If never selects a branch during compilation, including

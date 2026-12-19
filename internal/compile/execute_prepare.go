@@ -392,6 +392,9 @@ func prepareNoArgumentSubWithTargets(m *boundModule, id boundID, callTargets map
 }
 
 func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Location, error) {
+	if err := m.validateCases(proc); err != nil {
+		return nil, err
+	}
 	locations := make(map[boundID]vm.Location)
 	ids := make([]boundID, 0)
 	for id, symbol := range m.symbols {

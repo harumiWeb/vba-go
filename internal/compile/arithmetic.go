@@ -16,6 +16,7 @@ import (
 type checkedExpression struct {
 	kind                        syntax.ExpressionKind
 	site, operator, declaration syntax.Atom
+	stringComparison            string // Semantic operation. Only explicit comparisons have an operator token.
 	result                      boundID
 	typ                         string
 	operandType                 string // Numeric comparison coercions; distinct from Boolean result.
@@ -703,6 +704,7 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 			operandType = e.operandType
 		}
 		v.binary = &boundBinary{operator: e.operator, left: left, right: right, leftConversion: letConversion{left.typ, operandType}, rightConversion: letConversion{right.typ, operandType}}
+		v.binary.stringComparison = e.stringComparison
 	case syntax.FunctionCallExpression:
 		if e.call == nil {
 			if e.intrinsic == intrinsic.Invalid {

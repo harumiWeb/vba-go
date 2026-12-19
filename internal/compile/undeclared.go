@@ -87,7 +87,7 @@ func checkUndeclaredTargets(r *Result, p *Project, declarations []moduleDeclarat
 		var checkItems func([]syntax.Item)
 		checkItems = func(items []syntax.Item) {
 			for _, item := range items {
-				if item.Kind == syntax.BlockIf || item.Kind == syntax.ForNext || item.Kind == syntax.DoWhile || item.Kind == syntax.DoUntil {
+				if item.Kind == syntax.SingleCase || item.Kind == syntax.BlockIf || item.Kind == syntax.ForNext || item.Kind == syntax.DoWhile || item.Kind == syntax.DoUntil {
 					checkItems(item.Body)
 					checkItems(item.Alternative)
 					continue

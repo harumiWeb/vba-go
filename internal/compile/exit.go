@@ -36,10 +36,10 @@ func checkExits(r *Result, proc syntax.Item, known bool) {
 				continue
 			}
 			switch item.Kind {
-			case syntax.BlockIf:
+			case syntax.BlockIf, syntax.SingleCase:
 				bodyKnown := contextKnown && !syntax.UnverifiedScope(item)
-				check(item.Body, syntax.BlockIf, loop, doLoop, bodyKnown)
-				check(item.Alternative, syntax.BlockIf, loop, doLoop, bodyKnown)
+				check(item.Body, item.Kind, loop, doLoop, bodyKnown)
+				check(item.Alternative, item.Kind, loop, doLoop, bodyKnown)
 			case syntax.ForNext:
 				check(item.Body, syntax.ForNext, item.Span, doLoop, contextKnown && !syntax.UnverifiedScope(item))
 			case syntax.DoWhile:

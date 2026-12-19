@@ -315,6 +315,7 @@ func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants ma
 				return out
 			}
 			out.Body = normalizeList(body, s, constants)
+			normalizeProcedureCases(body, out.Body, s)
 		} else if !strings.Contains(s.Text()[name.EndByte():end.StartByte()], "\n") {
 			out.Kind = syntax.Unknown
 		}
