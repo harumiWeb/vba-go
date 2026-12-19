@@ -139,6 +139,7 @@ type Jump struct {
 type Result struct {
 	ir                  *boundModule
 	moduleNames         moduleDeclarations // Same-module namespace only; no lower-tier absence claim.
+	unknownModuleNames  []syntax.Atom      // Collision evidence for String result reads.
 	qualifiedLong       func(syntax.Item, syntax.Item, syntax.Atom, syntax.Atom) (syntax.Item, bool)
 	typeBindings        []externalTypeBinding
 	labels              []syntax.Atom
@@ -267,6 +268,11 @@ func checkWithBindings(input Input, module syntax.Module, bind func(*Result, syn
 		}
 	}
 	r := Result{moduleNames: declarations, qualifiedLong: bindVariable, runtimeVariantSlice: runtimeVariantSlice}
+	for _, item := range module.Items {
+		if retainedModuleDeclaration(item, module.Source) {
+			r.unknownModuleNames = append(r.unknownModuleNames, item.Name)
+		}
+	}
 	checkModuleVariableCollisions(&r, module)
 	r.Gaps = append(r.Gaps, module.Recovery...)
 	whole, _ := module.Source.Span(0, len(module.Source.Text()))

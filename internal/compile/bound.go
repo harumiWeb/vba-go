@@ -438,7 +438,14 @@ func buildBoundProject(modules []syntax.Module, result *ProjectResult) *boundPro
 // currently being assembled and its original statement as independent
 // witnesses, even if the target and operand agree on a foreign declaration.
 func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment) (resultContext, bool) {
-	if !a.FunctionResult || item.Kind != syntax.ArithmeticAssignment || !strings.EqualFold(proc.Type.Text, "Long") {
+	mode := resultAssignmentRoot
+	if strings.EqualFold(proc.Type.Text, "String") && mayReadStringResult(item.Arithmetic, a.expression, proc.Name) {
+		mode = stringResultRoot
+		if !a.FunctionResult || item.Kind != syntax.ArithmeticAssignment || a.Span != item.Span ||
+			a.SourceType != "String" || a.SourceDeclaration != (syntax.Atom{}) || a.Call != nil || a.longLiteral != nil {
+			return resultContext{}, false
+		}
+	} else if !a.FunctionResult || item.Kind != syntax.ArithmeticAssignment || !strings.EqualFold(proc.Type.Text, "Long") {
 		return resultContext{}, true
 	}
 	if proc.Kind != syntax.Function || proc.Span.Source() != m.source || proc.Name.Span.Source() != m.source || proc.Type.Span.Source() != m.source ||
@@ -456,7 +463,7 @@ func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment)
 			return resultContext{}, false
 		}
 	}
-	return resultContext{proc.Name, item.Arithmetic, resultAssignmentRoot}, true
+	return resultContext{proc.Name, item.Arithmetic, mode}, true
 }
 
 func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol) *boundModule {
@@ -500,7 +507,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	}
 	bindValue := func(proc, item *syntax.Item, a *ValueAssignment) *boundAssignment {
 		ctx, valid := m.resultContext(proc, item, a)
-		if !valid {
+		if !valid || ctx.mode == stringResultRoot && !m.validStringConcat(r, module, *proc, *item, a.expression) {
 			return nil
 		}
 		target := boundStorage(symbols, a.Declaration)
