@@ -70,6 +70,16 @@ eligible internal Public calls are not made entry-only. Parentheses and empty
 concatenation remain independent existing paths. Parameter writes, later locals,
 structured-child placement and additional signatures are not added by this copy.
 
+The finite [String result-to-local example](internal/compile/testdata/string-result-local.bas)
+reads the owning Function's String result once in a single `&` assigned to a
+preceding unique scalar String local in the direct body. The existing Function
+profile has one required explicit scalar `ByVal String` parameter. Either leaf
+may be the bare result name; its peer is a String literal, eligible parameter or
+preceding local. A destination used as the peer reads its old value before the
+store, and later result writes preserve the saved local. Grouping, two result
+reads, longer local-target chains, bare result copies and new child placements
+are outside this addition; existing own-result chains and callability are retained.
+
 Read [architecture](docs/architecture.md), [specification inventory](conformance/spec/README.md),
 and [public verification scope](conformance/PUBLIC_SCOPE.md). Saved Microsoft
 observations, workbooks, raw logs and capture tooling are not distributed here.

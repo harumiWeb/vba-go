@@ -17,6 +17,7 @@ type boundSourceEvidence struct {
 	formalCases  map[boundID][]caseEvidence
 	formalCalls  []selectorSourceCall
 	publicCopies map[source.Span]publicStringCopyEvidence
+	stringLocals map[source.Span]stringLocalEvidence
 }
 
 func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvidence {
@@ -28,12 +29,15 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 	retainMixedNamedChecks(&proof.checks, r)
 	retainFormalSelectorSource(proof, r)
 	retainPublicStringCopies(proof)
+	retainStringLocals(proof)
 	for i := range proof.checks.ValueAssignments {
 		a := &proof.checks.ValueAssignments[i]
 		if a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && a.expression != nil {
 			// The finite contract has at most two binary levels. Retain all five
 			// nodes independently of the association consumed by Bound.
 			a.expression = cloneStringResultFact(a.expression, 2)
+		} else if _, ok := proof.stringLocals[a.Span]; ok {
+			a.expression = cloneStringResultFact(a.expression, 1)
 		}
 	}
 	return proof
@@ -179,6 +183,13 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 			}
 			if checked == nil || op.assignment == nil || !reflect.DeepEqual(op.assignment.association, checked) {
 				return fail(item.Span)
+			}
+			if !checked.FunctionResult {
+				expected := m.bindStringLocal(*proc, item, checked)
+				if expected == nil || !reflect.DeepEqual(op.assignment, expected) {
+					return fail(item.Span)
+				}
+				continue
 			}
 			if possibleStringChain(item.Arithmetic, checked.expression, proc.Name) {
 				// Reconstruct from independent source and checked snapshots at

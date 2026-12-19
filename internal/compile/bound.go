@@ -759,6 +759,11 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				} else if _, duplicate := r.mixedNamed[item.Span]; duplicate || m.mixedAssignmentMarked(item.Span, item.Value.Span, a) || rawMixedNamed(r.moduleNames, item) {
 					// Missing named evidence must not become ordinary positional storage.
 					assignment = nil
+				} else if proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "String") && !a.FunctionResult &&
+					mayReadStringResult(item.Arithmetic, a.expression, proc.Name) {
+					if parent == syntax.Unknown {
+						assignment = m.bindStringLocal(*proc, item, a)
+					}
 				} else if strings.EqualFold(proc.Type.Text, "String") && possibleStringChain(item.Arithmetic, a.expression, proc.Name) {
 					if parent == syntax.Unknown {
 						var proof stringChainEvidence

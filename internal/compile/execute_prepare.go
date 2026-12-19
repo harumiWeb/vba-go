@@ -438,6 +438,9 @@ func prepareNoArgumentSubWithTargets(m *boundModule, id boundID, callTargets map
 }
 
 func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Location, error) {
+	if err := m.validateStringLocalPreparation(proc); err != nil {
+		return nil, err
+	}
 	if err := m.validatePublicStringCopyPreparation(proc); err != nil {
 		return nil, err
 	}

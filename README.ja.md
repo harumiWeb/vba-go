@@ -60,6 +60,14 @@ Case全般、明示比較mode、追加署名はこの拡張の範囲外です。
 括弧と空文字連結は既存の独立経路のままです。仮引数への書込、後方局所、structured-child配置、
 追加署名をこのコピー経路から許可することはありません。
 
+限定された[String result-to-local例](internal/compile/testdata/string-result-local.bas)では、
+現在のFunctionのString結果を単一`&`で一度読み、直接bodyの先行一意scalar String局所へ代入します。
+既存の適格Functionは一つの必須・明示scalar `ByVal String`仮引数を持ちます。
+裸の結果名は左右どちらでもよく、他方はStringリテラル、適格仮引数、先行局所です。
+宛先局所を他方にも使う場合はstore前の旧値を読み、後から結果を書き換えても保存局所を保ちます。
+括弧、結果の二回読出し、長いlocal宛てchain、裸の結果copy、新child配置は追加せず、
+既存own-result chainとcallabilityは維持します。
+
 [設計](docs/architecture.md)、[仕様inventory](conformance/spec/README.md)、
 [公開検証範囲](conformance/PUBLIC_SCOPE.md)を参照してください。Microsoft実機観測、ブック、
 rawログ、実機採取ツールは含めません。合成比較はOracle replayの代替証明ではありません。
