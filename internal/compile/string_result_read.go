@@ -18,6 +18,7 @@ type boundSourceEvidence struct {
 	formalCalls  []selectorSourceCall
 	publicCopies map[source.Span]publicStringCopyEvidence
 	stringLocals map[source.Span]stringLocalEvidence
+	trimActuals  map[source.Span]trimActualEvidence
 }
 
 func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvidence {
@@ -30,6 +31,7 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 	retainFormalSelectorSource(proof, r)
 	retainPublicStringCopies(proof)
 	retainStringLocals(proof)
+	retainTrimActuals(proof, r)
 	for i := range proof.checks.ValueAssignments {
 		a := &proof.checks.ValueAssignments[i]
 		if a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && a.expression != nil {

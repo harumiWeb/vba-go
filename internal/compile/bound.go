@@ -308,7 +308,7 @@ func boundStorage(symbols map[boundID]boundSymbol, declaration syntax.Atom) boun
 
 func makeBoundCall(fact *Call, symbols map[boundID]boundSymbol, preserveStaticByRef bool) *boundCall {
 	// Named mixed calls need their independently witnessed enclosing assignment.
-	if fact == nil || markedMixedFact(fact) {
+	if fact == nil || markedMixedFact(fact) || trimExpressionCall(fact) {
 		return nil
 	}
 	return assembleBoundCall(fact, symbols, preserveStaticByRef)
@@ -759,6 +759,10 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				} else if _, duplicate := r.mixedNamed[item.Span]; duplicate || m.mixedAssignmentMarked(item.Span, item.Value.Span, a) || rawMixedNamed(r.moduleNames, item) {
 					// Missing named evidence must not become ordinary positional storage.
 					assignment = nil
+				} else if rawLongExpression(r.moduleNames, item) || trimExpressionCall(a.Call) || a.expression != nil && trimExpressionCall(a.expression.call) {
+					if parent == syntax.Unknown && item.Expression != nil {
+						assignment = m.bindTrimActual(*proc, item, a)
+					}
 				} else if proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "String") && !a.FunctionResult &&
 					mayReadStringResult(item.Arithmetic, a.expression, proc.Name) {
 					if parent == syntax.Unknown {

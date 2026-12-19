@@ -44,6 +44,7 @@ type Assignment struct {
 // value evaluation. ProcedureKind retains the Function/Sub classification.
 // Declaration belongs to the target module's snapshot, independently of Span.
 type Call struct {
+	trimStatement       source.Span   // Finite positional Trim$ actual; direct assignment only.
 	mixedStatement      source.Span   // Direct named String/Long assignment, also retained independently on Result.
 	parameters          []syntax.Item // Resolved normalized signature, not checked argument values.
 	associations        []argumentAssociation

@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"reflect"
 	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/diagnostic"
@@ -353,6 +354,18 @@ func checkCallArguments(r *Result, proc, call, declaration syntax.Item, bound *C
 					return
 				}
 				argument.SourceType, argument.expression = checked.typ, checked
+			} else if actual.Expression != nil && declaration.Private && singleStringLong(declaration) {
+				proof, ok := r.trimActualSource(proc, call)
+				if !ok {
+					pending("Only a uniquely bound String local/parameter or String literal is checked")
+					return
+				}
+				checked := checkArithmetic(r, proc, call, actual.Expression)
+				if checked == nil || !reflect.DeepEqual(checked, proof.expression()) {
+					return
+				}
+				argument.SourceType, argument.expression = "String", checked
+				bound.trimStatement = proof.statement
 			} else {
 				pending("Only a uniquely bound String local/parameter or String literal is checked")
 				return

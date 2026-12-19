@@ -80,6 +80,17 @@ store, and later result writes preserve the saved local. Grouping, two result
 reads, longer local-target chains, bare result copies and new child placements
 are outside this addition; existing own-result chains and callability are retained.
 
+The finite [Trim$ actual example](internal/compile/testdata/trim-actual.bas) passes
+one positional `Trim$(leaf)` directly to a unique unqualified same-module Private
+Function with one required explicit scalar `ByVal String` parameter and a Long result.
+The whole RHS must be that call in a direct-body assignment to the existing own
+Long result or a preceding unique Long local. The unshadowed Trim$ reads an eligible
+String formal, preceding unique String local or ordinary String literal once; the
+existing ByVal frame copies its value once. Grouped/concatenated/nested operands,
+other intrinsics, named expression actuals, Public-helper Trim$ calls and new child
+placements are outside this addition. Existing bare/literal calls, Private String-return
+expression actuals and signature/body restrictions are retained.
+
 Read [architecture](docs/architecture.md), [specification inventory](conformance/spec/README.md),
 and [public verification scope](conformance/PUBLIC_SCOPE.md). Saved Microsoft
 observations, workbooks, raw logs and capture tooling are not distributed here.

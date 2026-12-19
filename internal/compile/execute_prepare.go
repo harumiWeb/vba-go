@@ -64,6 +64,9 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 	}
 	var visit func(*boundProcedure) error
 	visit = func(procedure *boundProcedure) error {
+		if err := m.validateTrimActualPreparation(procedure); err != nil {
+			return err
+		}
 		if err := m.validateSelectorCalls(procedure); err != nil {
 			return err
 		}
@@ -280,6 +283,9 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 	if proc == nil {
 		return nil, nil, nil, unsupported("Function has no checked result", source.Span{})
 	}
+	if err := m.validateTrimActualPreparation(proc); err != nil {
+		return nil, nil, nil, err
+	}
 	if err := m.validatePublicStringCopyPreparation(proc); err != nil {
 		return nil, nil, nil, err
 	}
@@ -438,6 +444,9 @@ func prepareNoArgumentSubWithTargets(m *boundModule, id boundID, callTargets map
 }
 
 func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Location, error) {
+	if err := m.validateTrimActualPreparation(proc); err != nil {
+		return nil, err
+	}
 	if err := m.validateStringLocalPreparation(proc); err != nil {
 		return nil, err
 	}
