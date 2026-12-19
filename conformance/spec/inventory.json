@@ -1,0 +1,1680 @@
+{
+  "schema_version": 1,
+  "kind": "prototype-feature-inventory",
+  "specification": {
+    "id": "MS-VBAL",
+    "revision": "3.0",
+    "published": "2026-08-18",
+    "checked_on": "2026-12-09",
+    "landing_url": "https://learn.microsoft.com/en-us/openspecs/microsoft_general_purpose_programming_languages/ms-vbal/d5418146-0bd2-45eb-9c7a-fd9502722c74",
+    "artifact_url": "https://officeprotocoldocs-f5hpbjgea6b8gneq.b02.azurefd.net/files/MS-VBAL/%5BMS-VBAL%5D-260818.docx",
+    "artifact_format": "docx",
+    "artifact_bytes": 363552,
+    "artifact_sha256": "5a844dc540fd44903019c0e2c5dc90d1b402eef642ae41386478add3b591c262",
+    "pin_evidence": "Official published-version table and dated DOCX revision summary both identify 2026-08-18 revision 3.0; section titles/pages checked against its table of contents. Date and hash identify the artifact, not a mutable latest-PDF alias."
+  },
+  "planning_source": {
+    "document": "docs/architecture.md",
+    "availability": "included",
+    "authority": "Public summary; not independent compatibility evidence."
+  },
+  "coverage": {
+    "focus": "M1 syntax and static semantics",
+    "completeness": "selected-feature-groups; not a full clause or grammar-production inventory",
+    "not_enumerated": [
+      "Individual standard library declarations/functions",
+      "Full runtime operator/coercion tables and object lifetime rules",
+      "All statement variants, class-specific static restrictions and host-dependent extensions",
+      "Implementation notes and normative dependencies requiring separate research"
+    ],
+    "profile_status": "Limited explicit CLI profiles exist; no universal compatibility claim. Public evidence not re-certified."
+  },
+  "allowed_statuses": [
+    "planned",
+    "partial",
+    "implemented",
+    "verified",
+    "out-of-scope"
+  ],
+  "m1_items": [
+    {
+      "id": "M1-01",
+      "title": "プロジェクト・モジュールモデル",
+      "feature_ids": [
+        "projects.structure",
+        "modules.structure",
+        "engineering.project-storage"
+      ]
+    },
+    {
+      "id": "M1-02",
+      "title": "AST/Syntax IRの構築",
+      "feature_ids": [
+        "modules.structure",
+        "syntax.encoding",
+        "syntax.lines",
+        "syntax.literals",
+        "syntax.identifiers",
+        "expressions.operators",
+        "statements.assignment-with",
+        "statements.error-syntax",
+        "engineering.syntax-ir"
+      ]
+    },
+    {
+      "id": "M1-03",
+      "title": "宣言・シンボルテーブル",
+      "feature_ids": [
+        "syntax.identifiers",
+        "declarations.variables",
+        "declarations.constants",
+        "declarations.udt-enum",
+        "declarations.duplicates",
+        "procedures.signatures",
+        "engineering.symbol-table"
+      ]
+    },
+    {
+      "id": "M1-04",
+      "title": "スコープ・可視性・名前解決",
+      "feature_ids": [
+        "binding.scope",
+        "binding.names",
+        "host.external-names",
+        "stdlib.compile-names",
+        "engineering.symbol-table"
+      ]
+    },
+    {
+      "id": "M1-05",
+      "title": "基本型・型参照の解決",
+      "feature_ids": [
+        "syntax.literals",
+        "declarations.variables",
+        "declarations.constants",
+        "declarations.udt-enum",
+        "types.declared",
+        "types.implicit",
+        "types.array-declarations",
+        "options.compare",
+        "expressions.coercion-static",
+        "expressions.operators"
+      ]
+    },
+    {
+      "id": "M1-06",
+      "title": "Sub・Functionのシグネチャ検証",
+      "feature_ids": [
+        "procedures.signatures",
+        "procedures.parameters"
+      ]
+    },
+    {
+      "id": "M1-07",
+      "title": "引数の個数・型・名前付き引数検証",
+      "feature_ids": [
+        "procedures.parameters",
+        "procedures.arguments",
+        "expressions.coercion-static"
+      ]
+    },
+    {
+      "id": "M1-08",
+      "title": "Option Explicit・重複宣言検証",
+      "feature_ids": [
+        "declarations.duplicates",
+        "types.implicit",
+        "options.explicit"
+      ]
+    },
+    {
+      "id": "M1-09",
+      "title": "GoTo・ラベル・制御構文検証",
+      "feature_ids": [
+        "statements.labels",
+        "statements.loops",
+        "statements.branches",
+        "statements.procedure-exit",
+        "statements.assignment-with",
+        "statements.error-syntax"
+      ]
+    },
+    {
+      "id": "M1-10",
+      "title": "条件付きコンパイル",
+      "feature_ids": [
+        "conditional.directives",
+        "conditional.expressions"
+      ]
+    },
+    {
+      "id": "M1-11",
+      "title": "ホスト型情報との接続",
+      "feature_ids": [
+        "host.external-names",
+        "stdlib.compile-names",
+        "engineering.host-metadata"
+      ]
+    },
+    {
+      "id": "M1-12",
+      "title": "Bound IRの構築",
+      "feature_ids": [
+        "binding.names",
+        "expressions.coercion-static",
+        "expressions.operators",
+        "statements.assignment-with",
+        "engineering.bound-ir"
+      ]
+    },
+    {
+      "id": "M1-13",
+      "title": "compile CLI・JSON診断",
+      "feature_ids": [
+        "engineering.compile-cli"
+      ]
+    }
+  ],
+  "sections": {
+    "2.1": {
+      "title": "Data Values and Value Types",
+      "page": 14
+    },
+    "2.2": {
+      "title": "Entities and Declared Types",
+      "page": 17
+    },
+    "2.3": {
+      "title": "Variables",
+      "page": 19
+    },
+    "2.4": {
+      "title": "Procedures",
+      "page": 21
+    },
+    "2.5": {
+      "title": "Objects",
+      "page": 21
+    },
+    "2.6": {
+      "title": "Projects",
+      "page": 22
+    },
+    "2.7.1": {
+      "title": "The VBA Standard Library",
+      "page": 22
+    },
+    "2.7.2": {
+      "title": "External Variables, Procedures, and Objects",
+      "page": 23
+    },
+    "2.7.3": {
+      "title": "Host Environment",
+      "page": 23
+    },
+    "3": {
+      "title": "Lexical Rules for VBA Programs",
+      "page": 24
+    },
+    "3.1": {
+      "title": "Character Encodings",
+      "page": 24
+    },
+    "3.2": {
+      "title": "Module Line Structure",
+      "page": 24
+    },
+    "3.2.1": {
+      "title": "Physical Line Grammar",
+      "page": 24
+    },
+    "3.2.2": {
+      "title": "Logical Line Grammar",
+      "page": 25
+    },
+    "3.3.1": {
+      "title": "Separator and Special Tokens",
+      "page": 25
+    },
+    "3.3.2": {
+      "title": "Number Tokens",
+      "page": 26
+    },
+    "3.3.3": {
+      "title": "Date Tokens",
+      "page": 30
+    },
+    "3.3.4": {
+      "title": "String Tokens",
+      "page": 32
+    },
+    "3.3.5": {
+      "title": "Identifier Tokens",
+      "page": 33
+    },
+    "3.3.5.1": {
+      "title": "Non-Latin Identifiers",
+      "page": 33
+    },
+    "3.3.5.2": {
+      "title": "Reserved Identifiers and IDENTIFIER",
+      "page": 35
+    },
+    "3.3.5.3": {
+      "title": "Special Identifier Forms",
+      "page": 37
+    },
+    "3.4": {
+      "title": "Conditional Compilation",
+      "page": 38
+    },
+    "3.4.1": {
+      "title": "Conditional Compilation Const Directive",
+      "page": 38
+    },
+    "3.4.2": {
+      "title": "Conditional Compilation If Directives",
+      "page": 39
+    },
+    "4.1": {
+      "title": "Projects",
+      "page": 41
+    },
+    "4.2": {
+      "title": "Modules",
+      "page": 41
+    },
+    "4.2.1": {
+      "title": "Module Extensibility",
+      "page": 43
+    },
+    "5": {
+      "title": "Module Bodies",
+      "page": 44
+    },
+    "5.1": {
+      "title": "Module Body Structure",
+      "page": 44
+    },
+    "5.2": {
+      "title": "Module Declaration Section Structure",
+      "page": 44
+    },
+    "5.2.1.1": {
+      "title": "Option Compare Directive",
+      "page": 45
+    },
+    "5.2.1.2": {
+      "title": "Option Base Directive",
+      "page": 45
+    },
+    "5.2.1.3": {
+      "title": "Option Explicit Directive",
+      "page": 46
+    },
+    "5.2.1.4": {
+      "title": "Option Private Directive",
+      "page": 46
+    },
+    "5.2.2": {
+      "title": "Implicit Definition Directives",
+      "page": 47
+    },
+    "5.2.3": {
+      "title": "Module Declarations",
+      "page": 48
+    },
+    "5.2.3.1": {
+      "title": "Module Variable Declaration Lists",
+      "page": 49
+    },
+    "5.2.3.1.1": {
+      "title": "Variable Declarations",
+      "page": 50
+    },
+    "5.2.3.1.3": {
+      "title": "Array Dimensions and Bounds",
+      "page": 51
+    },
+    "5.2.3.1.4": {
+      "title": "Variable Type Declarations",
+      "page": 52
+    },
+    "5.2.3.1.5": {
+      "title": "Implicit Type Determination",
+      "page": 53
+    },
+    "5.2.3.2": {
+      "title": "Const Declarations",
+      "page": 53
+    },
+    "5.2.3.3": {
+      "title": "User Defined Type Declarations",
+      "page": 54
+    },
+    "5.2.3.4": {
+      "title": "Enum Declarations",
+      "page": 56
+    },
+    "5.2.3.5": {
+      "title": "External Procedure Declaration",
+      "page": 57
+    },
+    "5.2.4": {
+      "title": "Class Module Declarations",
+      "page": 58
+    },
+    "5.3": {
+      "title": "Module Code Section Structure",
+      "page": 61
+    },
+    "5.3.1": {
+      "title": "Procedure Declarations",
+      "page": 62
+    },
+    "5.3.1.1": {
+      "title": "Procedure Scope",
+      "page": 63
+    },
+    "5.3.1.2": {
+      "title": "Static Procedures",
+      "page": 64
+    },
+    "5.3.1.3": {
+      "title": "Procedure Names",
+      "page": 64
+    },
+    "5.3.1.4": {
+      "title": "Function Type Declarations",
+      "page": 65
+    },
+    "5.3.1.5": {
+      "title": "Parameter Lists",
+      "page": 65
+    },
+    "5.3.1.6": {
+      "title": "Subroutine and Function Declarations",
+      "page": 67
+    },
+    "5.3.1.7": {
+      "title": "Property Declarations",
+      "page": 67
+    },
+    "5.3.1.8": {
+      "title": "Event Handler Declarations",
+      "page": 68
+    },
+    "5.3.1.9": {
+      "title": "Implemented Name Declarations",
+      "page": 69
+    },
+    "5.3.1.10": {
+      "title": "Lifecycle Handler Declarations",
+      "page": 70
+    },
+    "5.3.1.11": {
+      "title": "Procedure Invocation Argument Processing",
+      "page": 71
+    },
+    "5.4.1": {
+      "title": "Statement Blocks",
+      "page": 73
+    },
+    "5.4.1.1": {
+      "title": "Statement Labels",
+      "page": 74
+    },
+    "5.4.2.1": {
+      "title": "Call Statement",
+      "page": 75
+    },
+    "5.4.2.2": {
+      "title": "While Statement",
+      "page": 76
+    },
+    "5.4.2.3": {
+      "title": "For Statement",
+      "page": 76
+    },
+    "5.4.2.4": {
+      "title": "For Each Statement",
+      "page": 78
+    },
+    "5.4.2.5": {
+      "title": "Exit For Statement",
+      "page": 79
+    },
+    "5.4.2.6": {
+      "title": "Do Statement",
+      "page": 79
+    },
+    "5.4.2.7": {
+      "title": "Exit Do Statement",
+      "page": 80
+    },
+    "5.4.2.8": {
+      "title": "If Statement",
+      "page": 81
+    },
+    "5.4.2.9": {
+      "title": "Single-line If Statement",
+      "page": 81
+    },
+    "5.4.2.10": {
+      "title": "Select Case Statement",
+      "page": 82
+    },
+    "5.4.2.12": {
+      "title": "GoTo Statement",
+      "page": 83
+    },
+    "5.4.2.13": {
+      "title": "On…GoTo Statement",
+      "page": 84
+    },
+    "5.4.2.14": {
+      "title": "GoSub Statement",
+      "page": 84
+    },
+    "5.4.2.15": {
+      "title": "Return Statement",
+      "page": 85
+    },
+    "5.4.2.16": {
+      "title": "On…GoSub Statement",
+      "page": 85
+    },
+    "5.4.2.17": {
+      "title": "Exit Sub Statement",
+      "page": 85
+    },
+    "5.4.2.18": {
+      "title": "Exit Function Statement",
+      "page": 86
+    },
+    "5.4.2.19": {
+      "title": "Exit Property Statement",
+      "page": 86
+    },
+    "5.4.2.21": {
+      "title": "With Statement",
+      "page": 87
+    },
+    "5.4.3.1": {
+      "title": "Local Variable Declarations",
+      "page": 88
+    },
+    "5.4.3.2": {
+      "title": "Local Constant Declarations",
+      "page": 89
+    },
+    "5.4.3.3": {
+      "title": "ReDim Statement",
+      "page": 89
+    },
+    "5.4.3.8": {
+      "title": "Let Statement",
+      "page": 93
+    },
+    "5.4.3.9": {
+      "title": "Set Statement",
+      "page": 95
+    },
+    "5.4.4": {
+      "title": "Error Handling Statements",
+      "page": 96
+    },
+    "5.4.4.1": {
+      "title": "On Error Statement",
+      "page": 97
+    },
+    "5.4.4.2": {
+      "title": "Resume Statement",
+      "page": 97
+    },
+    "5.4.4.3": {
+      "title": "Error Statement",
+      "page": 98
+    },
+    "5.5": {
+      "title": "Implicit coercion",
+      "page": 116
+    },
+    "5.5.1.1": {
+      "title": "Static semantics",
+      "page": 117
+    },
+    "5.5.1.2.1": {
+      "title": "Let-coercion between numeric types",
+      "page": 117
+    },
+    "5.5.1.2.12": {
+      "title": "Let-coercion to Variant",
+      "page": 126
+    },
+    "5.5.2.1": {
+      "title": "Static semantics",
+      "page": 127
+    },
+    "5.6.1": {
+      "title": "Expression Classifications",
+      "page": 128
+    },
+    "5.6.3": {
+      "title": "Member Resolution",
+      "page": 132
+    },
+    "5.6.4": {
+      "title": "Expression Binding Contexts",
+      "page": 132
+    },
+    "5.6.5": {
+      "title": "Literal Expressions",
+      "page": 133
+    },
+    "5.6.6": {
+      "title": "Parenthesized Expressions",
+      "page": 133
+    },
+    "5.6.9": {
+      "title": "Operator Expressions",
+      "page": 134
+    },
+    "5.6.9.1": {
+      "title": "Operator Precedence and Associativity",
+      "page": 134
+    },
+    "5.6.9.3": {
+      "title": "Arithmetic Operators",
+      "page": 135
+    },
+    "5.6.10": {
+      "title": "Simple Name Expressions",
+      "page": 163
+    },
+    "5.6.12": {
+      "title": "Member Access Expressions",
+      "page": 166
+    },
+    "5.6.13": {
+      "title": "Index Expressions",
+      "page": 168
+    },
+    "5.6.13.1": {
+      "title": "Argument Lists",
+      "page": 169
+    },
+    "5.6.13.2": {
+      "title": "Argument List Queues",
+      "page": 169
+    },
+    "5.6.15": {
+      "title": "With Expressions",
+      "page": 170
+    },
+    "5.6.16": {
+      "title": "Constrained Expressions",
+      "page": 170
+    },
+    "5.6.16.1": {
+      "title": "Constant Expressions",
+      "page": 170
+    },
+    "5.6.16.2": {
+      "title": "Conditional Compilation Expressions",
+      "page": 171
+    },
+    "5.6.16.7": {
+      "title": "Type Expressions",
+      "page": 172
+    },
+    "6": {
+      "title": "VBA Standard Library",
+      "page": 174
+    },
+    "6.1": {
+      "title": "VBA Project",
+      "page": 174
+    },
+    "6.1.2.3.1.5": {
+      "title": "CDbl",
+      "page": 182
+    },
+    "6.1.2.7.1.8": {
+      "title": "IsNumeric",
+      "page": 221
+    },
+    "6.1.2.11.1.35": {
+      "title": "Split",
+      "page": 269
+    }
+  },
+  "features": [
+    {
+      "id": "projects.structure",
+      "category": "syntax.project",
+      "m1_items": [
+        "M1-01"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "2.6",
+        "4.1"
+      ],
+      "scope": "Logical project name, module collection, ordered references; no storage format promised.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "modules.structure",
+      "category": "syntax.project",
+      "m1_items": [
+        "M1-01",
+        "M1-02"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "4.2",
+        "4.2.1",
+        "5.1",
+        "5.2",
+        "5.3"
+      ],
+      "scope": "Procedural/class module boundaries, attributes and body grammar; designer/tool payload is separate.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "syntax.encoding",
+      "category": "syntax.lexical",
+      "m1_items": [
+        "M1-02"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "3.1"
+      ],
+      "scope": "Unicode lexical model and implementation-defined external encoding; encoding policy remains pending.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "syntax.lines",
+      "category": "syntax.lexical",
+      "m1_items": [
+        "M1-02"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "3.2",
+        "3.2.1",
+        "3.2.2"
+      ],
+      "scope": "Physical/logical lines, continuation and statement boundaries.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "syntax.literals",
+      "category": "syntax.lexical",
+      "m1_items": [
+        "M1-02",
+        "M1-05"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "3.3.1",
+        "3.3.2",
+        "3.3.3",
+        "3.3.4",
+        "5.6.5"
+      ],
+      "scope": "Separators and numeric/date/string literal grammar and static typing; locale conditions need explicit cases.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "syntax.identifiers",
+      "category": "syntax.lexical",
+      "m1_items": [
+        "M1-02",
+        "M1-03"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "3.3.5",
+        "3.3.5.1",
+        "3.3.5.2",
+        "3.3.5.3"
+      ],
+      "scope": "Identifier forms, reserved identifiers, type characters and non-Latin identifiers; child rules require later case expansion.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "declarations.variables",
+      "category": "semantic.declarations",
+      "m1_items": [
+        "M1-03",
+        "M1-05"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.2.3.1",
+        "5.2.3.1.1",
+        "5.4.3.1"
+      ],
+      "scope": "Module/local variable declarations and declared types; no variable storage execution.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "declarations.constants",
+      "category": "semantic.declarations",
+      "m1_items": [
+        "M1-03",
+        "M1-05"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.2.3.2",
+        "5.4.3.2",
+        "5.6.16.1"
+      ],
+      "scope": "Module/local constants and constant-expression constraints.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "declarations.udt-enum",
+      "category": "semantic.declarations",
+      "m1_items": [
+        "M1-03",
+        "M1-05"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.2.3.3",
+        "5.2.3.4"
+      ],
+      "scope": "UDT/Enum declarations, member restrictions and visibility; not runtime representation.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "declarations.duplicates",
+      "category": "semantic.declarations",
+      "m1_items": [
+        "M1-03",
+        "M1-08"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.2.3",
+        "5.3.1.3",
+        "5.6.10"
+      ],
+      "scope": "Declaration-name restrictions and ambiguous references; do not treat every repeated spelling in distinct scopes as invalid.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "binding.scope",
+      "category": "semantic.binding",
+      "m1_items": [
+        "M1-04"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "4.1",
+        "5.2.1.4",
+        "5.2.3",
+        "5.3.1.1"
+      ],
+      "scope": "Project/module/procedure accessibility and Option Private Module.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "binding.names",
+      "category": "semantic.binding",
+      "m1_items": [
+        "M1-04",
+        "M1-12"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.6.1",
+        "5.6.3",
+        "5.6.4",
+        "5.6.10",
+        "5.6.12"
+      ],
+      "scope": "Name tiers, reference precedence, classification and member binding; runtime-unknown targets retain late binding.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "types.declared",
+      "category": "semantic.types",
+      "m1_items": [
+        "M1-05"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "2.1",
+        "2.2",
+        "5.2.3.1.4",
+        "5.6.16.7"
+      ],
+      "scope": "Basic declared types, object/type references and type expressions; execution of values deferred.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "types.implicit",
+      "category": "semantic.types",
+      "m1_items": [
+        "M1-05",
+        "M1-08"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.2.2",
+        "5.2.3.1.5"
+      ],
+      "scope": "DefType and implicit type determination in the applicable module.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "types.array-declarations",
+      "category": "semantic.types",
+      "m1_items": [
+        "M1-05"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.2.1.2",
+        "5.2.3.1.3"
+      ],
+      "scope": "Decimal fixed-bound one-dimensional Long local array declarations in the item201 internal profile; Option Base and other array declaration forms remain pending.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "options.explicit",
+      "category": "semantic.declarations",
+      "m1_items": [
+        "M1-08"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.2.1.3",
+        "5.6.10"
+      ],
+      "scope": "Option Explicit and undeclared-name checks under the selected binding context.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "options.compare",
+      "category": "semantic.types",
+      "m1_items": [
+        "M1-05"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.2.1.1"
+      ],
+      "scope": "Record Option Compare as compilation context; comparison execution is a later milestone.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "procedures.signatures",
+      "category": "semantic.procedures",
+      "m1_items": [
+        "M1-03",
+        "M1-06"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.3.1",
+        "5.3.1.2",
+        "5.3.1.3",
+        "5.3.1.4",
+        "5.3.1.6"
+      ],
+      "scope": "Sub/Function declaration, name, return type, scope and Static restrictions.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "procedures.parameters",
+      "category": "semantic.procedures",
+      "m1_items": [
+        "M1-06",
+        "M1-07"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.3.1.5"
+      ],
+      "scope": "Parameter grammar, Optional/defaults, ByRef/ByVal and ParamArray declaration restrictions.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "procedures.arguments",
+      "category": "semantic.procedures",
+      "m1_items": [
+        "M1-07"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.3.1.11",
+        "5.4.2.1",
+        "5.6.13",
+        "5.6.13.1",
+        "5.6.13.2"
+      ],
+      "scope": "Statically known argument count/type/positional/named mapping, omitted arguments and call syntax; runtime checks are separate.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "expressions.coercion-static",
+      "category": "semantic.expressions",
+      "m1_items": [
+        "M1-05",
+        "M1-07",
+        "M1-12"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.5.1.1",
+        "5.5.2.1"
+      ],
+      "scope": "Static Let/Set coercion admissibility, without claiming runtime conversion support.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "expressions.operators",
+      "category": "semantic.expressions",
+      "m1_items": [
+        "M1-02",
+        "M1-05",
+        "M1-12"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.6.6",
+        "5.6.9",
+        "5.6.9.1",
+        "5.6.16"
+      ],
+      "scope": "Parentheses, operator grammar/precedence and constrained-expression static rules; runtime tables require later decomposition.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "statements.labels",
+      "category": "semantic.control-flow",
+      "m1_items": [
+        "M1-09"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.4.1",
+        "5.4.1.1",
+        "5.4.2.12",
+        "5.4.2.13",
+        "5.4.2.14",
+        "5.4.2.15",
+        "5.4.2.16"
+      ],
+      "scope": "Statement labels and GoTo/On GoTo/GoSub/Return syntax and static restrictions; no execution claim.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "statements.loops",
+      "category": "semantic.control-flow",
+      "m1_items": [
+        "M1-09"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.4.2.2",
+        "5.4.2.3",
+        "5.4.2.4",
+        "5.4.2.5",
+        "5.4.2.6",
+        "5.4.2.7"
+      ],
+      "scope": "Partial: multiline precondition Do While and Do Until with checked Boolean conditions, the existing executable body subset, and standalone Exit Do targeting the nearest supported Do loop from existing Block If/For structures; other loop forms, unsupported statement shapes, and profiles remain unverified.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "statements.branches",
+      "category": "semantic.control-flow",
+      "m1_items": [
+        "M1-09"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.4.2.8",
+        "5.4.2.9",
+        "5.4.2.10"
+      ],
+      "scope": "Block/single-line If and Select Case syntax/static restrictions; current limited slice also admits one normalized multiline ElseIf chain directly owned by a Block If that is itself a direct statement in a supported For body. ElseIf directly in Do, ordinary nested If, malformed/recovered chains and other unsupported placements remain incomplete.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "statements.procedure-exit",
+      "category": "semantic.control-flow",
+      "m1_items": [
+        "M1-09"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.4.2.17",
+        "5.4.2.18",
+        "5.4.2.19"
+      ],
+      "scope": "Exit Sub/Function/Property context checks; does not imply Property runtime support.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "statements.assignment-with",
+      "category": "semantic.control-flow",
+      "m1_items": [
+        "M1-02",
+        "M1-09",
+        "M1-12"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.4.2.21",
+        "5.4.3.8",
+        "5.4.3.9",
+        "5.6.15"
+      ],
+      "scope": "With context and Let/Set static assignment rules; mutations deferred.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "statements.error-syntax",
+      "category": "semantic.control-flow",
+      "m1_items": [
+        "M1-02",
+        "M1-09"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.4.4",
+        "5.4.4.1",
+        "5.4.4.2",
+        "5.4.4.3"
+      ],
+      "scope": "On Error/Resume/Error syntax and static label constraints; handler execution belongs to M4.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "conditional.directives",
+      "category": "syntax.preprocessing",
+      "m1_items": [
+        "M1-10"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "3.4",
+        "3.4.1",
+        "3.4.2"
+      ],
+      "scope": "Conditional module preprocessing, #Const and #If blocks; not ordinary runtime branches.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "conditional.expressions",
+      "category": "semantic.preprocessing",
+      "m1_items": [
+        "M1-10"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.6.16.2"
+      ],
+      "scope": "Conditional expression restrictions and profile-dependent predefined constants; define profile in M0-09.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "host.external-names",
+      "category": "semantic.host",
+      "m1_items": [
+        "M1-04",
+        "M1-11"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "2.7.2",
+        "2.7.3",
+        "4.1",
+        "5.6.3"
+      ],
+      "scope": "External/library/host entities participate in language binding; no Excel member catalog or adapter API specified.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "stdlib.compile-names",
+      "category": "semantic.host",
+      "m1_items": [
+        "M1-04",
+        "M1-11"
+      ],
+      "phase": "compile",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "2.7.1",
+        "6.1"
+      ],
+      "scope": "Predefined VBA library entities are a compile-time dependency; detailed signatures still need a separate inventory.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "engineering.project-storage",
+      "category": "engineering.frontend",
+      "m1_items": [
+        "M1-01"
+      ],
+      "phase": "engineering",
+      "status": "planned",
+      "basis": "context-only",
+      "sections": [
+        "4.1"
+      ],
+      "scope": "Choose project manifest/source-loading representation separately.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": [],
+      "rationale": "Physical project representation and loading mechanisms are implementation-defined, not a prescribed vba-go format."
+    },
+    {
+      "id": "engineering.syntax-ir",
+      "category": "engineering.frontend",
+      "m1_items": [
+        "M1-02"
+      ],
+      "phase": "engineering",
+      "status": "planned",
+      "basis": "context-only",
+      "sections": [
+        "3",
+        "5"
+      ],
+      "scope": "tree-sitter CST to node-free normalized syntax with source spans; no AST format mandated by MS-VBAL.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": [],
+      "rationale": "MS-VBAL defines language behavior, not this implementation representation or tool API."
+    },
+    {
+      "id": "engineering.symbol-table",
+      "category": "engineering.frontend",
+      "m1_items": [
+        "M1-03",
+        "M1-04"
+      ],
+      "phase": "engineering",
+      "status": "planned",
+      "basis": "context-only",
+      "sections": [
+        "5.6.10"
+      ],
+      "scope": "Choose symbol table representation while preserving normative binding behavior.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": [],
+      "rationale": "MS-VBAL defines language behavior, not this implementation representation or tool API."
+    },
+    {
+      "id": "engineering.host-metadata",
+      "category": "engineering.frontend",
+      "m1_items": [
+        "M1-11"
+      ],
+      "phase": "engineering",
+      "status": "planned",
+      "basis": "context-only",
+      "sections": [
+        "2.7.2",
+        "2.7.3"
+      ],
+      "scope": "Choose portable compile-time metadata interface separately from runtime dispatch.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": [],
+      "rationale": "MS-VBAL defines language behavior, not this implementation representation or tool API."
+    },
+    {
+      "id": "engineering.bound-ir",
+      "category": "engineering.frontend",
+      "m1_items": [
+        "M1-12"
+      ],
+      "phase": "engineering",
+      "status": "planned",
+      "basis": "context-only",
+      "sections": [
+        "5.6.1",
+        "5.6.4"
+      ],
+      "scope": "Choose typed bound IR with source mapping and legitimate late binding.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": [],
+      "rationale": "MS-VBAL defines language behavior, not this implementation representation or tool API."
+    },
+    {
+      "id": "engineering.compile-cli",
+      "category": "engineering.frontend",
+      "m1_items": [
+        "M1-13"
+      ],
+      "phase": "engineering",
+      "status": "planned",
+      "basis": "not-specified",
+      "sections": [],
+      "scope": "compile command, JSON diagnostic protocol and stable diagnostic codes are project requirements, not MS-VBAL requirements.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": [],
+      "rationale": "MS-VBAL defines language behavior, not this implementation representation or tool API."
+    },
+    {
+      "id": "runtime.values-coercion",
+      "category": "runtime.types",
+      "m1_items": [],
+      "phase": "runtime",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "2.1",
+        "2.3",
+        "5.5",
+        "5.5.1.2.1",
+        "5.5.1.2.12",
+        "5.6.9.3",
+        "6.1.2.3.1.5",
+        "6.1.2.7.1.8"
+      ],
+      "scope": "In the SumCSV internal runtime slice only: CDbl preserves Double and converts supported ASCII decimal-dot numeric strings; Double addition, typed local storage and Double Function return. This does not establish general coercion execution.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "runtime.procedures-arrays",
+      "category": "runtime.procedures",
+      "m1_items": [],
+      "phase": "runtime",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "2.4",
+        "5.3.1.11",
+        "5.4.3.3",
+        "5.5.1.2.12",
+        "5.6.13",
+        "6.1.2.11.1.35"
+      ],
+      "scope": "Fixed rank-1 local Long array zero-initialization, element reads/writes and bounds errors in the item201 internal Long Function runner; immutable zero-based rank-1 String arrays returned by Split with one or two String arguments, including the default U+0020 delimiter, retained by a Variant scalar and read through bounds/elements in the limited runtime slice; bounds of the empty Split result and zero-iteration For traversal; and the existing one-dimensional local dynamic String array ReDim slice, including Error 9 for bounds queries on its unallocated descriptor. General array variables and mutation are not covered.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "runtime.library-errors",
+      "category": "runtime.library",
+      "m1_items": [],
+      "phase": "runtime",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "5.4.4",
+        "6"
+      ],
+      "scope": "Error handling and standard library execution; M4 follow-up, individual functions not enumerated.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "runtime.classes-events",
+      "category": "runtime.objects",
+      "m1_items": [],
+      "phase": "runtime",
+      "status": "planned",
+      "basis": "normative",
+      "sections": [
+        "2.5",
+        "5.2.4",
+        "5.3.1.7",
+        "5.3.1.8",
+        "5.3.1.9",
+        "5.3.1.10"
+      ],
+      "scope": "Classes, properties, events and lifetime execution; M5 follow-up, not excluded from VBA syntax.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": []
+    },
+    {
+      "id": "excluded.native-win32",
+      "category": "product.non-goals",
+      "m1_items": [],
+      "phase": "product",
+      "status": "out-of-scope",
+      "basis": "context-only",
+      "sections": [
+        "5.2.3.5"
+      ],
+      "scope": "Win32 emulation and arbitrary native execution.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": [],
+      "rationale": "External Declare syntax is specified; providing Win32 or unrestricted native calls is outside the initial product scope. Static declaration inventory remains to be expanded."
+    },
+    {
+      "id": "excluded.arbitrary-com",
+      "category": "product.non-goals",
+      "m1_items": [],
+      "phase": "product",
+      "status": "out-of-scope",
+      "basis": "context-only",
+      "sections": [
+        "2.7.2",
+        "2.7.3"
+      ],
+      "scope": "Unrestricted arbitrary COM execution.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": [],
+      "rationale": "Language external entities do not prescribe COM transport; portable host SDK work is separate."
+    },
+    {
+      "id": "excluded.excel-ui",
+      "category": "product.non-goals",
+      "m1_items": [],
+      "phase": "product",
+      "status": "out-of-scope",
+      "basis": "context-only",
+      "sections": [
+        "2.7.3"
+      ],
+      "scope": "Excel UI, complete UserForm rendering and all Excel formulas.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": [],
+      "rationale": "Host environment context is specified, but these host-specific surfaces are not defined by MS-VBAL; downstream evidence is needed."
+    },
+    {
+      "id": "excluded.pcode-jit-vb6",
+      "category": "product.non-goals",
+      "m1_items": [],
+      "phase": "product",
+      "status": "out-of-scope",
+      "basis": "not-specified",
+      "sections": [],
+      "scope": "Microsoft proprietary P-code execution, JIT and full VB6 compatibility.",
+      "conditions": [
+        "Public snapshot evidence is unverified; implementation support must be assessed per input/profile."
+      ],
+      "implementation": [],
+      "internal_evidence": [],
+      "reference_evidence": [],
+      "rationale": "Concept non-goals; MS-VBAL source-language requirements do not specify these implementation products."
+    }
+  ]
+}

@@ -1,0 +1,692 @@
+{
+  "format_note": "Internal specification expectations, not compile observations or a public API.",
+  "spec_sha256": "5a844dc540fd44903019c0e2c5dc90d1b402eef642ae41386478add3b591c262",
+  "base_commit": "86fb698aa23203caa44f40c1cf4463297ebc8062",
+  "conditions": {
+    "S": "単一の名前付きstandard module Mainを持つ正確なUTF-8 snapshot。project名はProbe/Other/Main/x/y/ExternalTypeと衝突しない。attributes={}はこの抽象入力で既知の属性なし。条件directive/DefTypeはない。",
+    "L": "先行する局所宣言が完全に読め、名前・型・式分類・代入規則とmodule/procedure構造の必要チェックを完了する。下位参照tier未取得を空とはしない。",
+    "D": "当該宣言とscope/directive sectionが回復なく識別できる。別の未知領域に依存せず重複を証明できる。",
+    "N": "該当binding contextの全tierを完全な宣言・順序付き参照metadataで調べ、対象名の不存在を確認するという反実仮想の試験条件。Microsoft VBA標準参照を空と宣言していない。",
+    "U": "参照先metadataが未取得。名前不存在の証明が必要な探索を完了できない。",
+    "R": "当該原文を仕様文法で独立検査する場合の期待値。parser回復だけで言語不正としない。"
+  },
+  "cases": [
+    {
+      "case_id": "m1-single-long-one",
+      "feature_ids": [
+        "modules.structure",
+        "options.explicit",
+        "procedures.signatures",
+        "procedures.parameters",
+        "declarations.variables",
+        "types.declared",
+        "binding.names",
+        "syntax.literals",
+        "statements.assignment-with",
+        "expressions.coercion-static"
+      ],
+      "sections": [
+        "4.2",
+        "5.1",
+        "5.2.1.3",
+        "5.3.1",
+        "5.3.1.5",
+        "5.3.1.6",
+        "5.4.3.1",
+        "5.2.3.1.1",
+        "5.2.3.1.4",
+        "5.6.16.7",
+        "5.6.10",
+        "3.3.2",
+        "5.6.5",
+        "5.4.3.8",
+        "5.5.1.1"
+      ],
+      "source_path": "sources/long-one.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nPublic Sub Probe()\n    Dim x As Long\n    x = 1\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "70230e01fd54874fc603023a397222e10542ceb0946b7724600614c44b7d14eb",
+      "evidence": "specified",
+      "specification_expectation": "accept",
+      "rationale": "局所xはLongのvariable、1はIntegerのvalue。IntegerからLongへのLet-coercionは静的に有効。",
+      "preconditions": [
+        "S",
+        "L"
+      ],
+      "slice_check": "全対象チェック完了を条件に正常候補",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-literal-0",
+      "feature_ids": [
+        "modules.structure",
+        "options.explicit",
+        "procedures.signatures",
+        "procedures.parameters",
+        "declarations.variables",
+        "types.declared",
+        "binding.names",
+        "syntax.literals",
+        "statements.assignment-with",
+        "expressions.coercion-static"
+      ],
+      "sections": [
+        "4.2",
+        "5.1",
+        "5.2.1.3",
+        "5.3.1",
+        "5.3.1.5",
+        "5.3.1.6",
+        "5.4.3.1",
+        "5.2.3.1.1",
+        "5.2.3.1.4",
+        "5.6.16.7",
+        "5.6.10",
+        "3.3.2",
+        "5.6.5",
+        "5.4.3.8",
+        "5.5.1.1"
+      ],
+      "source_path": "sources/literal-0.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nPublic Sub Probe()\n    Dim x As Long\n    x = 0\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "cc7426fbe13b6b7b0f712f7b5f3e501f2e5a84c8914408ed9d943d7bbe3ecb91",
+      "evidence": "specified",
+      "specification_expectation": "accept",
+      "rationale": "無接尾辞の十進数0は宣言型・値型ともInteger。Longへの代入は静的に有効。",
+      "preconditions": [
+        "S",
+        "L"
+      ],
+      "slice_check": "32768の採用は最初の小整数範囲を拡張する判断待ち",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-literal-32767",
+      "feature_ids": [
+        "modules.structure",
+        "options.explicit",
+        "procedures.signatures",
+        "procedures.parameters",
+        "declarations.variables",
+        "types.declared",
+        "binding.names",
+        "syntax.literals",
+        "statements.assignment-with",
+        "expressions.coercion-static"
+      ],
+      "sections": [
+        "4.2",
+        "5.1",
+        "5.2.1.3",
+        "5.3.1",
+        "5.3.1.5",
+        "5.3.1.6",
+        "5.4.3.1",
+        "5.2.3.1.1",
+        "5.2.3.1.4",
+        "5.6.16.7",
+        "5.6.10",
+        "3.3.2",
+        "5.6.5",
+        "5.4.3.8",
+        "5.5.1.1"
+      ],
+      "source_path": "sources/literal-32767.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nPublic Sub Probe()\n    Dim x As Long\n    x = 32767\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "6efb504c830d71a3a885dd924431305281a34f1d749296cf427d3147b461dedb",
+      "evidence": "specified",
+      "specification_expectation": "accept",
+      "rationale": "無接尾辞の十進数32767は宣言型・値型ともInteger。Longへの代入は静的に有効。",
+      "preconditions": [
+        "S",
+        "L"
+      ],
+      "slice_check": "32768の採用は最初の小整数範囲を拡張する判断待ち",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-literal-32768",
+      "feature_ids": [
+        "modules.structure",
+        "options.explicit",
+        "procedures.signatures",
+        "procedures.parameters",
+        "declarations.variables",
+        "types.declared",
+        "binding.names",
+        "syntax.literals",
+        "statements.assignment-with",
+        "expressions.coercion-static"
+      ],
+      "sections": [
+        "4.2",
+        "5.1",
+        "5.2.1.3",
+        "5.3.1",
+        "5.3.1.5",
+        "5.3.1.6",
+        "5.4.3.1",
+        "5.2.3.1.1",
+        "5.2.3.1.4",
+        "5.6.16.7",
+        "5.6.10",
+        "3.3.2",
+        "5.6.5",
+        "5.4.3.8",
+        "5.5.1.1"
+      ],
+      "source_path": "sources/literal-32768.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nPublic Sub Probe()\n    Dim x As Long\n    x = 32768\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "d95fd2157b692f0f2e960df9f0c4f9a9fe3b2d9170024b964a4e033e31a3b3d3",
+      "evidence": "specified",
+      "specification_expectation": "accept",
+      "rationale": "無接尾辞の十進数32768は宣言型・値型ともLong。Longへの代入は静的に有効。",
+      "preconditions": [
+        "S",
+        "L"
+      ],
+      "slice_check": "32768の採用は最初の小整数範囲を拡張する判断待ち",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-latin-case",
+      "feature_ids": [
+        "syntax.identifiers",
+        "binding.names",
+        "declarations.variables"
+      ],
+      "sections": [
+        "3.3.5",
+        "5.6.10",
+        "5.4.3.1"
+      ],
+      "source_path": "sources/latin-case.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nPublic Sub Probe()\n    Dim x As Long\n    X = 1\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "62ec0e02c2995ad0bb9046d9f6e8bc4943ef51e1c5153675327ce5f11c9e1462",
+      "evidence": "specified",
+      "specification_expectation": "accept",
+      "rationale": "ASCII大文字小文字差は別識別子ではなく、Xは先行する局所xへ束縛する。",
+      "preconditions": [
+        "S",
+        "L"
+      ],
+      "slice_check": "大文字小文字を区別する誤実装を識別",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-duplicate-local",
+      "feature_ids": [
+        "declarations.duplicates",
+        "declarations.variables",
+        "syntax.identifiers"
+      ],
+      "sections": [
+        "5.4.3.1",
+        "3.3.5"
+      ],
+      "source_path": "sources/duplicate-local.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nPublic Sub Probe()\n    Dim x As Long\n    Dim X As Long\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "93d422fba62edb2ebaf6861d0c3aab8b1a446ffd14a4c942b42e03f72409fad1",
+      "evidence": "specified",
+      "specification_expectation": "reject",
+      "rationale": "同じ手続きに名前値が等しい局所変数を二つ定義できない。",
+      "preconditions": [
+        "S",
+        "D"
+      ],
+      "slice_check": "局所的に確定できる違反",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-duplicate-explicit",
+      "feature_ids": [
+        "options.explicit"
+      ],
+      "sections": [
+        "5.2.1.3"
+      ],
+      "source_path": "sources/duplicate-explicit.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nOption Explicit\nPublic Sub Probe()\n    Dim x As Long\n    x = 1\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "8bc74337508690dc650a1f0cd4b1392113e6da5422916b3a95214d09c5344b31",
+      "evidence": "specified",
+      "specification_expectation": "reject",
+      "rationale": "同じmodule宣言section内のOption Explicitは高々一つ。",
+      "preconditions": [
+        "S",
+        "D"
+      ],
+      "slice_check": "重複directiveを単に集合化しない",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-duplicate-sub",
+      "feature_ids": [
+        "procedures.signatures",
+        "declarations.duplicates"
+      ],
+      "sections": [
+        "5.3.1.6"
+      ],
+      "source_path": "sources/duplicate-sub.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nPublic Sub Probe()\nEnd Sub\nPublic Sub Probe()\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "f41c03635dd1ac5d2bebb62f71f669513187bfe6049ba0bad4c2689ad8f88d9f",
+      "evidence": "specified",
+      "specification_expectation": "reject",
+      "rationale": "同じmodule内の二つのSubは同じ手続き名を持てない。",
+      "preconditions": [
+        "S",
+        "D"
+      ],
+      "slice_check": "宣言collectionで確定できる違反",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-separate-procedures",
+      "feature_ids": [
+        "declarations.variables",
+        "declarations.duplicates",
+        "binding.names",
+        "procedures.signatures"
+      ],
+      "sections": [
+        "5.4.3.1",
+        "5.6.10",
+        "5.3.1.6"
+      ],
+      "source_path": "sources/separate-procedures.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nPublic Sub Probe()\n    Dim x As Long\n    x = 1\nEnd Sub\nPublic Sub Other()\n    Dim x As Long\n    x = 1\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "d34d1374048d22a957f91d60d2147af1208ce378f07be329004a319e2b6f8644",
+      "evidence": "specified",
+      "specification_expectation": "accept",
+      "rationale": "異なる手続き内の局所xは重複制約の同じscopeに属さない。",
+      "preconditions": [
+        "S",
+        "L"
+      ],
+      "slice_check": "標準module一つのまま手続きscopeを識別",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-undeclared-closed",
+      "feature_ids": [
+        "options.explicit",
+        "binding.names",
+        "binding.scope",
+        "host.external-names"
+      ],
+      "sections": [
+        "5.2.1.3",
+        "5.6.10",
+        "4.1",
+        "2.7.2",
+        "2.7.3"
+      ],
+      "source_path": "sources/undeclared-closed.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nPublic Sub Probe()\n    y = 1\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "5e01c9d48151e0ff4ac62c286d2b6b6206d6e644fe3d2e09fbb5370050d6b365",
+      "evidence": "specified",
+      "specification_expectation": "reject",
+      "rationale": "default binding contextの全tierでyの不在を証明したexplicit-modeの単純名はinvalid。",
+      "preconditions": [
+        "S",
+        "N"
+      ],
+      "slice_check": "閉じた探索条件でのみ未宣言を確定",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-undeclared-open",
+      "feature_ids": [
+        "options.explicit",
+        "binding.names",
+        "host.external-names"
+      ],
+      "sections": [
+        "5.2.1.3",
+        "5.6.10",
+        "2.7.2",
+        "2.7.3"
+      ],
+      "source_path": "sources/undeclared-open.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nPublic Sub Probe()\n    y = 1\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "5e01c9d48151e0ff4ac62c286d2b6b6206d6e644fe3d2e09fbb5370050d6b365",
+      "evidence": "specified",
+      "specification_expectation": null,
+      "rationale": "参照先宣言が未知で全tier不在を証明できない。同じsourceでも未宣言とは確定できない。",
+      "preconditions": [
+        "S",
+        "U"
+      ],
+      "slice_check": "必要metadata不足を保持",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-implicit-mode",
+      "feature_ids": [
+        "options.explicit",
+        "types.implicit",
+        "binding.names"
+      ],
+      "sections": [
+        "5.2.1.3",
+        "5.6.10",
+        "5.2.3.1.5",
+        "5.4.3.8",
+        "5.5.1.1"
+      ],
+      "source_path": "sources/implicit-mode.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Public Sub Probe()\n    y = 1\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "c4f3d76d3a353d91876b8ba4b95c4b1c3c5a960d8bcd274404e0d75c9b66f0b0",
+      "evidence": "specified",
+      "specification_expectation": "accept",
+      "rationale": "全tier不在ならimplicit-modeでは局所yが暗黙宣言され、DefTypeなしではVariantとなる。",
+      "preconditions": [
+        "S",
+        "N"
+      ],
+      "slice_check": "初回必須Option Explicitの対象外。未宣言エラーにしない",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-unsupported-const",
+      "feature_ids": [
+        "declarations.constants",
+        "binding.names",
+        "statements.assignment-with"
+      ],
+      "sections": [
+        "5.4.3.2",
+        "5.2.3.2",
+        "5.6.16.1",
+        "5.6.10",
+        "5.4.3.8",
+        "5.5.1.1"
+      ],
+      "source_path": "sources/unsupported-const.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nPublic Sub Probe()\n    Const y As Long = 1\n    Dim x As Long\n    x = y\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "d5fbd79c91b178f33b74d674f13aa8f278e3d2230bd40b0fa0fe4a6e1bbc05bb",
+      "evidence": "specified",
+      "specification_expectation": "accept",
+      "rationale": "先行する局所Const y As Long = 1は合法で、x = yはLongからLongのLet-assignment。",
+      "preconditions": [
+        "S",
+        "L"
+      ],
+      "slice_check": "局所Constを対象外とするsliceでは未対応。y未宣言の連鎖診断を確定しない",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-recovery-rhs",
+      "feature_ids": [
+        "statements.assignment-with",
+        "syntax.lines"
+      ],
+      "sections": [
+        "5.4.3.8",
+        "5.6.5",
+        "3.2.2"
+      ],
+      "source_path": "sources/recovery-rhs.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nPublic Sub Probe()\n    Dim x As Long\n    x =\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "71cc5944f080206eb73f8af6a2b0256905a7f1998148b98c3f9469f245d4beba",
+      "evidence": "specified",
+      "specification_expectation": "reject",
+      "rationale": "独立した原文文法確認ではLet-statementの右辺expressionが欠ける。CSTの回復flagだけは不正の証明ではない。",
+      "preconditions": [
+        "S",
+        "R"
+      ],
+      "slice_check": "項目166の限定形で必須右辺欠落を独立確定し、回復・未対応gapも保持。MISSINGを実在identifierにしない",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-external-open",
+      "feature_ids": [
+        "types.declared",
+        "binding.names",
+        "host.external-names"
+      ],
+      "sections": [
+        "5.2.3.1.4",
+        "5.6.16.7",
+        "5.6.10",
+        "2.7.2",
+        "2.7.3"
+      ],
+      "source_path": "sources/external-open.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nPublic Sub Probe()\n    Dim x As ExternalType\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "8fa41631bdae4d8ace758d53e32eb0080080ae4cc52b4ca315be66aa93f2b50d",
+      "evidence": "specified",
+      "specification_expectation": null,
+      "rationale": "型binding contextの探索先metadataが不明なのでExternalTypeの存在・分類を確定できない。",
+      "preconditions": [
+        "S",
+        "U"
+      ],
+      "slice_check": "初回型Long以外は未対応でもあり、metadata不足と両方残す",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-external-closed",
+      "feature_ids": [
+        "types.declared",
+        "binding.names",
+        "host.external-names"
+      ],
+      "sections": [
+        "5.2.3.1.4",
+        "5.6.16.7",
+        "5.6.10"
+      ],
+      "source_path": "sources/external-closed.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nPublic Sub Probe()\n    Dim x As ExternalType\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "8fa41631bdae4d8ace758d53e32eb0080080ae4cc52b4ca315be66aa93f2b50d",
+      "evidence": "specified",
+      "specification_expectation": "reject",
+      "rationale": "完全なtype binding contextの全tierでExternalType不在なら有効なtypeを参照できない。",
+      "preconditions": [
+        "S",
+        "N"
+      ],
+      "slice_check": "初回未対応と、全型探索実装後の仕様上の違反を区別",
+      "engine_result": null,
+      "reference_result": null
+    },
+    {
+      "case_id": "m1-single-duplicate-with-gap",
+      "feature_ids": [
+        "declarations.duplicates",
+        "declarations.variables",
+        "types.declared",
+        "host.external-names"
+      ],
+      "sections": [
+        "5.4.3.1",
+        "3.3.5",
+        "5.6.16.7",
+        "5.6.10"
+      ],
+      "source_path": "sources/duplicate-with-gap.bas",
+      "input": {
+        "modules": [
+          {
+            "name": "Main",
+            "kind": "standard",
+            "source": "Option Explicit\nPublic Sub Probe()\n    Dim x As Long\n    Dim X As Long\n    Dim other As ExternalType\nEnd Sub\n",
+            "attributes": {}
+          }
+        ]
+      },
+      "input_sha256": "0c5f91d23128b0be8dbb6d82c0e7b2f3fb33a9496bf758f1c0e84cb1cfac46b3",
+      "evidence": "specified",
+      "specification_expectation": "reject",
+      "rationale": "x/Xの同一手続き内重複はExternalTypeの解決に依存せず証明可能。型検証coverageの不足は残る。",
+      "preconditions": [
+        "S",
+        "D",
+        "U"
+      ],
+      "slice_check": "確定違反と必要metadata不足が共存。公開集約結果の決定ではない",
+      "engine_result": null,
+      "reference_result": null
+    }
+  ]
+}

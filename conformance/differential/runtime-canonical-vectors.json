@@ -1,0 +1,27 @@
+[
+  {
+    "name": "unicode_controls_html",
+    "value": {"unicode": "雪😀", "html": "<>&'", "controls": "\u0000\b\t\n\f\r\u001f\u007f", "array": []},
+    "canonical": "{\"array\":[],\"controls\":\"\\u0000\\b\\t\\n\\f\\r\\u001f\\u007f\",\"html\":\"<>&'\",\"unicode\":\"\\u96ea\\ud83d\\ude00\"}"
+  },
+  {
+    "name": "number_boundaries",
+    "value": {"maximum": 2147483647, "minimum": -2147483648, "zero": 0},
+    "canonical": "{\"maximum\":2147483647,\"minimum\":-2147483648,\"zero\":0}"
+  },
+  {
+    "name": "negative_zero_integer",
+    "value": -0,
+    "canonical": "0"
+  },
+  {
+    "name": "number_boolean_distinction",
+    "value": {"number": 1, "boolean": true},
+    "canonical": "{\"boolean\":true,\"number\":1}"
+  },
+  {
+    "name": "empty_arrays",
+    "value": {"arguments": [], "effects_declared": []},
+    "canonical": "{\"arguments\":[],\"effects_declared\":[]}"
+  }
+]

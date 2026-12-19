@@ -1,0 +1,83 @@
+# vba-go
+
+[日本語](README.ja.md)
+
+An experimental VBA compiler and runtime written in Go. The current M1 slice
+checks explicit UTF-8 standard modules and executes a restricted set of bound
+programs. It is not a full VBA implementation or an Excel/COM host. Public Go
+APIs remain unsettled; implementation packages are internal.
+
+## Build and try
+
+Use Go 1.26.1 (the go.mod minimum) and a C11 compiler with CGO enabled. Linux
+needs GCC; Windows needs an appropriate GCC toolchain such as MSYS2 UCRT64;
+macOS needs Apple Command Line Tools/Clang. Cross-compilation requires a matching
+C cross-toolchain. No grammar generation or private module credentials are needed
+by the declared dependency configuration. Anonymous retrieval from empty Go module/build
+caches through the public proxy, with GOSUMDB enabled, succeeded in the Linux
+container. Integrity was checked against pinned go.sum; a separate fresh
+checksum-database lookup is not claimed.
+
+From the repository root, in a disposable environment:
+
+```text
+go mod download
+go mod verify
+go test ./...
+go vet ./...
+go build ./...
+gofmt -l .
+go build -o vba ./cmd/vba
+./vba --help
+./vba compile --scope single-module-long-function-v1 --project Demo --module Sample=conformance/differential/inputs/sum-to-long.bas --attributes-known-empty --json
+./vba run conformance/differential/inputs/sum-to-long.bas --entry SumTo --args '[10]'
+```
+
+For PowerShell use `.\vba.exe` and build with `-o vba.exe`. The reviewed SumTo
+example returned 55 for input 10 in the Linux container. The PowerShell
+instructions and native Windows/macOS execution remain unverified.
+Use only reviewed, bounded source in a disposable OS sandbox. The compile path
+has no general resource-budget controller; VM limits do not constitute a sandbox.
+
+## Scope and evidence
+
+Ordinary compile output retains a project verdict of `indeterminate` whenever
+project/reference evidence is incomplete. `standard-module-body-v1` is a narrow
+Sub-body check. `single-module-long-function-v1` and the additive
+`single-module-long-function-features-v1` are closed static scopes; their valid
+result does not imply whole-project validity. JSON schemas 1/2/3 are local
+contracts. Runtime/lowering support and `microsoft_observation` are separate fields.
+
+The runtime supports selected Long/Double/Boolean/String/Variant operations,
+bounded loops, calls, selected arrays and intrinsics subject to per-input gates.
+It reports unsupported forms explicitly. Runtime errors, unsupported behavior,
+cancellation, resource limits and internal failures remain distinct. There is no
+claim of complete coercion, locale, object-lifetime, host or language coverage.
+
+Read [architecture](docs/architecture.md), [specification inventory](conformance/spec/README.md),
+and [public verification scope](conformance/PUBLIC_SCOPE.md). Saved Microsoft
+observations, workbooks, raw logs and capture tooling are not distributed here.
+Synthetic comparator tests do not replace oracle replay.
+
+On 2026-12-19, Linux/amd64 validation in nonroot Docker with Go 1.26.1,
+CGO/GCC 12.2.0 and Python 3.11.2 passed formatting, all-package Go tests/vet/build,
+53 public Python tests, 17 specification-fixture integrity cases, packaging,
+and CLI help/compile/run smoke checks. Go recorded 4,062 passing events including
+subtests across 11 test-bearing packages, with two pre-existing external-fixture
+tests skipped. This is internal implementation evidence, not VBA compatibility.
+The source package differs from the executed source only in documentation and
+verification-scope metadata; product, dependencies, tests and fixtures are byte
+identical. Inventory/packaging checks were repeated after documentation updates.
+The full Go suite was not repeated for documentation alone.
+Windows/macOS, remote CI, Microsoft oracle replay (0 public records), and binary
+distribution/license closure remain unverified. Earlier container setup failures
+were retained separately and are not counted as successful runs.
+
+
+## CI and license
+
+The proposed workflow checks main PRs and main pushes on Ubuntu. Trusted main
+manual runs also check Windows/macOS; use this before releases and for CGO/OS
+changes. No CI run is claimed. Cache/artifact publication is disabled initially.
+See [contributing](CONTRIBUTING.md), [security](SECURITY.md), [MIT license](LICENSE),
+and [third-party notices](THIRD_PARTY_NOTICES.md).

@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "kind": "public-verification-scope",
+  "microsoft_observation_records": 0,
+  "omitted_test_modules": [
+    "conformance/differential/item5/test_dry_run.py",
+    "conformance/differential/test_item229_reference.py",
+    "conformance/differential/test_item255_reference_validation.py",
+    "conformance/differential/test_item255_runtime_comparison.py",
+    "conformance/differential/test_item255_supplemental_replay.py",
+    "conformance/differential/test_item3_capture.py",
+    "conformance/differential/test_item3_manifest.py",
+    "conformance/differential/test_item3_public_evidence.py",
+    "conformance/differential/test_item3_replay.py",
+    "conformance/differential/test_item3_supplemental_review.py",
+    "conformance/differential/test_item5_capture_environment.py",
+    "conformance/differential/test_item5_capture_readback.py",
+    "conformance/differential/test_item5_harness_revision.py",
+    "conformance/report/test_generate.py",
+    "scripts/dev/test_check_wsl_m1_evidence.py"
+  ],
+  "oracle_replay": "not-distributed; not-run; unverified",
+  "omitted_cohorts": [
+    "item3 captures/public-derived/supplemental",
+    "item5 captures",
+    "item218 runtime observations",
+    "item229 runtime observations",
+    "item255 raw/supplemental runtime observations",
+    "historical compatibility report accounting"
+  ],
+  "substitute": "Retained unchanged synthetic comparator tests, specification fixtures and all Go tests; not oracle equivalence.",
+  "go_optional_external_fixture": "VBA_GO_SAVED_FIXTURE_DIR storage-capture test retains its pre-existing opt-in skip; not publicly verified.",
+  "retained_test_modules": [
+    "test_compare_compile",
+    "test_compare_runtime",
+    "test_runtime_readiness",
+    "test_observe_engine"
+  ],
+  "module_roles": {
+    "test_compare_compile": "Synthetic compile-comparator validation; simulated reference provenance is not observed Microsoft VBA.",
+    "test_compare_runtime": "Synthetic typed-runtime comparator/canonical encoding validation; not observed Microsoft VBA.",
+    "test_runtime_readiness": "Synthetic capture-readiness metadata validation; does not execute Microsoft VBA.",
+    "test_observe_engine": "Builds and runs the real private engine adapter on synthetic/specification inputs; not Microsoft VBA reference execution."
+  },
+  "preexisting_optional_external_skips": [
+    {
+      "path": "internal/nameevidence/saved_test.go",
+      "line": 289,
+      "test": "TestSP07ExplicitSavedFixture",
+      "condition": "VBA_GO_SAVED_FIXTURE_DIR not supplied",
+      "public_evidence": "unverified; external capture fixture not distributed"
+    },
+    {
+      "path": "internal/compilecli/issue61_private_string_boolean_if_test.go",
+      "line": 51,
+      "test": "TestIssue61FixedExternalBlankSourceThroughCLIAndTypedAPI",
+      "condition": "Fixed external blank.bas absent",
+      "public_evidence": "unverified; separate self-contained synthetic Issue61 tests remain retained"
+    }
+  ],
+  "validation_summary": {
+    "date": "2026-12-19",
+    "platform": "Linux/amd64 Docker; nonroot; execution network disabled",
+    "toolchain": {
+      "go": "1.26.1",
+      "cgo": true,
+      "gcc": "12.2.0",
+      "python": "3.11.2"
+    },
+    "dependency_retrieval": "Anonymous public GOPROXY, GOSUMDB enabled, initially empty Go caches; download/verify/module graph passed; no separate fresh database lookup assertion.",
+    "go_test": {
+      "passed_events_including_subtests": 4062,
+      "passed_test_packages": 11,
+      "preexisting_external_fixture_skips": 2
+    },
+    "python_tests_passed": 53,
+    "spec_fixture_integrity_cases": 17,
+    "checks_passed": [
+      "formatting",
+      "all-package Go tests",
+      "vet",
+      "build",
+      "public Python suite",
+      "inventory",
+      "fixture integrity",
+      "packaging",
+      "CLI smoke"
+    ],
+    "evidence_transfer": "Executed source differs only in documentation/scope metadata; product/dependencies/tests/fixtures unchanged. Inventory/packaging/static checks and scanner repeated; full Go suite not repeated for docs alone.",
+    "scanner": "Checksum-verified Gitleaks 8.30.0; all 426 files content; redacted; no matches; built-in rule/content allowlists apply.",
+    "unverified": [
+      "Windows/macOS native execution",
+      "remote CI",
+      "Microsoft observations/public Oracle replay",
+      "binary distribution/license closure"
+    ],
+    "failed_setup_attempts": "Retained separately; not counted as successful product executions."
+  }
+}

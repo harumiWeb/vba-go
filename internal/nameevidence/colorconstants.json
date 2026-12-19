@@ -1,0 +1,20 @@
+{
+  "source": {
+    "document": "MS-VBAL",
+    "revision": "3.0",
+    "published": "2026-08-18",
+    "artifact_sha256": "5a844dc540fd44903019c0e2c5dc90d1b402eef642ae41386478add3b591c262",
+    "artifact_bytes": 363552
+  },
+  "records": [
+    {"name": "ColorConstants", "kind": "procedural-module", "library": "VBA", "parent": "VBA", "section": "6.1.2.1", "table_row": 0, "public_section": ""},
+    {"name": "vbBlack", "kind": "constant", "library": "VBA", "parent": "ColorConstants", "section": "6.1.2.1", "table_row": 1, "public_section": "6.1.2"},
+    {"name": "vbBlue", "kind": "constant", "library": "VBA", "parent": "ColorConstants", "section": "6.1.2.1", "table_row": 2, "public_section": "6.1.2"},
+    {"name": "vbCyan", "kind": "constant", "library": "VBA", "parent": "ColorConstants", "section": "6.1.2.1", "table_row": 3, "public_section": "6.1.2"},
+    {"name": "vbGreen", "kind": "constant", "library": "VBA", "parent": "ColorConstants", "section": "6.1.2.1", "table_row": 4, "public_section": "6.1.2"},
+    {"name": "vbMagenta", "kind": "constant", "library": "VBA", "parent": "ColorConstants", "section": "6.1.2.1", "table_row": 5, "public_section": "6.1.2"},
+    {"name": "vbRed", "kind": "constant", "library": "VBA", "parent": "ColorConstants", "section": "6.1.2.1", "table_row": 6, "public_section": "6.1.2"},
+    {"name": "vbWhite", "kind": "constant", "library": "VBA", "parent": "ColorConstants", "section": "6.1.2.1", "table_row": 7, "public_section": "6.1.2"},
+    {"name": "vbYellow", "kind": "constant", "library": "VBA", "parent": "ColorConstants", "section": "6.1.2.1", "table_row": 8, "public_section": "6.1.2"}
+  ]
+}

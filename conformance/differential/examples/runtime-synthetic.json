@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "phase": "runtime",
+  "case_id": "synthetic-echo-7",
+  "input": {
+    "source": "Option Explicit\nPublic Function Echo(ByVal value As Long) As Long\nEcho = value\nEnd Function\n",
+    "source_sha256": "77013fb5f81a4ab2e771346064c572d6e3b866f7a0875c1c53dbf63032ee6821",
+    "entry": "Echo",
+    "arguments": [
+      {
+        "type": "Long",
+        "value": 7
+      }
+    ],
+    "effects_declared": []
+  },
+  "input_sha256": "5278073c27a3cc3e17454a5238b63bda8dc874e6108583973bd1e9558417b401",
+  "capture": {
+    "origin": "synthetic",
+    "status": "observed",
+    "method": "synthetic test only",
+    "harness_revision": "test-v1",
+    "captured_at": "2026-12-11T00:00:00Z",
+    "source_verified": true,
+    "environment": {
+      "label": "SYNTHETIC"
+    }
+  },
+  "observation": {
+    "outcome": "return",
+    "effects_observed": [],
+    "value": {
+      "type": "Long",
+      "value": 7
+    }
+  }
+}

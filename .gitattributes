@@ -1,0 +1,10 @@
+*.go text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+/internal/compile/testdata/*.bas text eol=lf
+/internal/compile/testdata/issue60-attendance.bas -text !eol whitespace=cr-at-eol
+/internal/compile/testdata/shift.bas -text whitespace=cr-at-eol
+/internal/compile/testdata/license-peak.bas -text !eol whitespace=cr-at-eol
+/internal/cmd/compilecheck/testdata/*.bas text eol=lf
+/internal/parser/testdata/*.bas text eol=lf

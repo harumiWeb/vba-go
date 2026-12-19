@@ -1,0 +1,714 @@
+package compile
+
+import (
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/harumiWeb/vba-go/internal/diagnostic"
+	"github.com/harumiWeb/vba-go/internal/intrinsic"
+	"github.com/harumiWeb/vba-go/internal/source"
+	"github.com/harumiWeb/vba-go/internal/syntax"
+)
+
+// All types here are private implementation details. This is a Go-owned view of
+// the existing checked facts, not a new resolver, public format or executable IR.
+type boundRole uint8
+
+const (
+	boundProcedureRole boundRole = iota + 1
+	boundLocalRole
+	boundParameterRole
+	boundResultRole
+	boundLabelRole
+	boundModuleVariableRole
+)
+
+// IDs are only meaningful in these source snapshots. Role separates a Function
+// declaration from its implicit result location, which share a source token.
+type boundID struct {
+	declaration source.Span
+	role        boundRole
+}
+
+type boundSymbol struct {
+	id                      boundID
+	name, typ               syntax.Atom
+	owner                   boundID
+	kind                    syntax.Kind
+	passingMode             syntax.PassingMode
+	passing                 syntax.Atom
+	optional                syntax.Atom
+	defaultValue            syntax.Atom
+	paramArray, arrayBounds syntax.Atom
+	private                 bool
+	arrayDimensions         []syntax.ArrayBound
+	dynamicArray            bool
+}
+
+// The inventory preserves normalized declarations, including those with pending
+// checks. Only operations below carry checked binding facts. Diagnostics/holes
+// prevent the declaration inventory from masquerading as a verified program.
+type boundModule struct {
+	source         source.Snapshot
+	symbols        map[boundID]boundSymbol
+	procedures     []boundProcedure
+	coverage       boundCoverage // Static binding/type/shape coverage only; never implies executable support.
+	execution      boundExecutionSupport
+	byrefArguments []boundByRefArgument // Static locations, never runtime aliases or proof of executable support.
+}
+
+// Execution support is tracked separately from static coverage. A complete
+// bound module does not imply that each operation has lowering/runtime support.
+type boundExecutionSupport struct {
+	state       boundExecutionState
+	span        source.Span
+	unavailable []source.Span // Statically complete operations without a lowering/runtime implementation.
+}
+
+type boundExecutionState uint8
+
+const (
+	boundExecutionNotImplemented boundExecutionState = iota + 1
+)
+
+type boundProcedure struct {
+	id         boundID
+	span       source.Span
+	execution  boundExecutionSupport
+	parameters []boundID // Declaration order, independently of actual argument order.
+	result     boundID
+	operations []boundOperation // Selected source order; declarations are in symbols.
+}
+
+type boundCoverage struct {
+	gaps       []diagnostic.Diagnostic
+	violations []Violation
+	holes      []source.Span // Module items/statements without complete supported facts.
+}
+
+// complete concerns only coverage of this limited internal representation. Even
+// true is not a public compile verdict, reference evidence or execution support.
+func (c boundCoverage) complete() bool {
+	return len(c.gaps) == 0 && len(c.violations) == 0 && len(c.holes) == 0
+}
+
+type boundProject struct {
+	modules  []*boundModule
+	coverage boundCoverage // Project gaps remain separate from module-local coverage.
+}
+
+func (p *boundProject) complete() bool {
+	if !p.coverage.complete() {
+		return false
+	}
+	for _, m := range p.modules {
+		if !m.coverage.complete() {
+			return false
+		}
+	}
+	return true
+}
+
+// A parameter location identifies a declaration, never an allocated cell.
+// Its boundSymbol retains ByRef mode; caller ownership/aliasing stays pending.
+type boundLocation struct {
+	id    boundID
+	site  syntax.Atom
+	typ   string
+	array *boundArrayElement
+}
+
+type boundArrayElement struct {
+	index        boundValue
+	lower, upper int32
+	span         source.Span
+	dynamic      bool
+	variant      bool
+}
+
+// boundByRefArgument links a direct Long local use to a required Long formal.
+// Locations identify declarations, not allocated cells or a runtime alias plan.
+// It supports only a static call node; it does not authorize executable lowering.
+type boundByRefArgument struct {
+	call              source.Span
+	association       argumentAssociation
+	actual, parameter boundLocation
+	passingMode       syntax.PassingMode
+}
+
+// Leaf values retain their spelling/span, checked source type and optional
+// declaration. Arithmetic/comparison/group nodes preserve structure and conversion edges;
+// none of these nodes evaluates a guest value.
+type boundValue struct {
+	site              syntax.Atom
+	typ               string
+	declaration       boundID
+	call              *boundCall
+	binary            *boundBinary
+	group             *boundValue
+	unary             *boundValue
+	unarySpan         source.Span
+	array             *boundArrayElement
+	intrinsic         intrinsic.ID
+	arguments         []boundValue
+	arrayBound        bool
+	arrayBoundUpper   bool
+	arrayBoundVariant bool
+}
+
+// Conversion edges record static Let compatibility, not evaluated guest values.
+type letConversion struct{ from, to string }
+
+type boundBinary struct {
+	operator                        syntax.Atom
+	left, right                     boundValue
+	leftConversion, rightConversion letConversion
+}
+
+type boundAssignment struct {
+	target      boundLocation
+	value       boundValue
+	integer     *Assignment      // Reuse the original checked Integer value.
+	association *ValueAssignment // Reuse Function/result/Long association evidence.
+	conversion  letConversion
+}
+
+type boundArgument struct {
+	fact        Argument
+	value       boundValue
+	parameter   boundLocation
+	formalIndex uint32
+	passingMode syntax.PassingMode
+}
+
+type boundCall struct {
+	fact       *Call
+	target     boundID
+	result     boundID           // Zero for Sub; present even when a Function value is discarded.
+	arguments  []boundArgument   // Actual source order; formalIndex links each value to its parameter.
+	omitted    []omittedArgument // Declared defaults, separately in formal order; not actual values.
+	paramArray *boundParamArray  // Partial static association only; never an initialized array.
+}
+
+type boundParamArray struct {
+	parameter boundID
+	elements  []boundArgument // Suffix source order; each parameter target is a Variant element.
+}
+
+type boundOperation struct {
+	span       source.Span
+	assignment *boundAssignment
+	call       *boundCall
+	jump       *Jump
+	target     boundID // Label target for a jump, declaration ID for a label marker.
+	label      *syntax.Atom
+	branch     *boundIf
+	loop       *boundFor
+	doWhile    *boundDoWhile
+	exit       *boundExit
+	redim      *boundRedim
+}
+
+type boundRedim struct {
+	target       boundID
+	lower, upper int32
+	preserve     bool
+}
+
+// A branch is structural even when its condition/body has holes. It is not
+// executable control flow; child operations never join the parent's sequence.
+type boundIf struct {
+	condition         boundValue
+	contextType       string
+	conversion        *letConversion
+	then, otherwise   []boundOperation
+	elseSite, endSite syntax.Atom
+}
+
+type boundDoWhile struct {
+	condition   boundValue
+	contextType string
+	conversion  *letConversion
+	body        []boundOperation
+	until       bool
+}
+
+func boundSymbols(module syntax.Module) map[boundID]boundSymbol {
+	symbols := map[boundID]boundSymbol{}
+	for _, proc := range module.Items {
+		if proc.Kind == syntax.ModuleVariable {
+			id := boundID{proc.Name.Span, boundModuleVariableRole}
+			symbols[id] = boundSymbol{id: id, name: proc.Name, typ: proc.Type, kind: proc.Kind}
+			continue
+		}
+		if proc.Kind != syntax.Sub && proc.Kind != syntax.Function {
+			continue
+		}
+		owner := boundID{proc.Name.Span, boundProcedureRole}
+		add := func(name, typ syntax.Atom, role boundRole, kind syntax.Kind) {
+			id := boundID{name.Span, role}
+			symbols[id] = boundSymbol{id: id, name: name, typ: typ, owner: owner, kind: kind}
+		}
+		add(proc.Name, proc.Type, boundProcedureRole, proc.Kind)
+		procedureID := boundID{proc.Name.Span, boundProcedureRole}
+		procedureSymbol := symbols[procedureID]
+		procedureSymbol.private = proc.Private
+		symbols[procedureID] = procedureSymbol
+		if proc.Kind == syntax.Function {
+			add(proc.Name, proc.Type, boundResultRole, proc.Kind)
+		}
+		for _, parameter := range proc.Parameters {
+			add(parameter.Name, parameter.Type, boundParameterRole, parameter.Kind)
+			id := boundID{parameter.Name.Span, boundParameterRole}
+			symbol := symbols[id]
+			symbol.passingMode, symbol.passing = parameter.PassingMode, parameter.Passing
+			symbol.optional, symbol.defaultValue = parameter.Optional, parameter.Value
+			symbol.paramArray, symbol.arrayBounds = parameter.ParamArray, parameter.ArrayBounds
+			symbols[id] = symbol
+		}
+		for _, item := range proc.Body {
+			switch item.Kind {
+			case syntax.Local:
+				add(item.Name, item.Type, boundLocalRole, item.Kind)
+				id := boundID{item.Name.Span, boundLocalRole}
+				symbol := symbols[id]
+				symbol.arrayDimensions = slices.Clone(item.ArrayDimensions)
+				symbol.dynamicArray = item.DynamicArrayDeclaration
+				symbols[id] = symbol
+			case syntax.Label:
+				add(item.Name, syntax.Atom{}, boundLabelRole, item.Kind)
+			}
+		}
+	}
+	return symbols
+}
+
+// No name lookup occurs here: every association is keyed by the exact declaration
+// span selected by the binder. A missing ID leaves a hole, never a fake target.
+func boundStorage(symbols map[boundID]boundSymbol, declaration syntax.Atom) boundID {
+	for _, role := range []boundRole{boundLocalRole, boundParameterRole, boundModuleVariableRole} {
+		id := boundID{declaration.Span, role}
+		if symbol, ok := symbols[id]; ok && symbol.paramArray.Text == "" {
+			return id
+		}
+	}
+	return boundID{}
+}
+
+func makeBoundCall(fact *Call, symbols map[boundID]boundSymbol, preserveStaticByRef bool) *boundCall {
+	if !fact.ArgumentsChecked && fact.paramArray == nil && !(preserveStaticByRef && fact.byrefStaticComplete) {
+		return nil
+	}
+	c := &boundCall{fact: fact, target: boundID{fact.Declaration.Span, boundProcedureRole}}
+	if _, ok := symbols[c.target]; !ok {
+		return nil
+	}
+	if fact.ProcedureKind == syntax.Function {
+		c.result = boundID{fact.Declaration.Span, boundResultRole}
+	}
+	if preserveStaticByRef && fact.byrefStaticComplete && !fact.ArgumentsChecked {
+		// Preserve complete direct ByRef associations in actual source order.
+		// These are declaration identities, not executable aliases or storage.
+		c.omitted = slices.Clone(fact.omitted)
+		for _, association := range fact.associations {
+			formalIndex := slices.IndexFunc(fact.parameters, func(parameter syntax.Item) bool { return parameter.Name.Span == association.parameter.Name.Span })
+			if formalIndex < 0 {
+				return nil
+			}
+			var evidence *byrefLocalArgument
+			for i := range fact.byrefLocals {
+				candidate := &fact.byrefLocals[i]
+				if candidate.binding != nil && candidate.binding.association.actual.Value.Span == association.actual.Value.Span && candidate.binding.association.parameter.Name.Span == association.parameter.Name.Span {
+					evidence = candidate
+					break
+				}
+			}
+			if evidence == nil || evidence.binding == nil {
+				return nil
+			}
+			value := boundValue{site: association.actual.Value, typ: "Long", declaration: evidence.binding.actual.id}
+			if evidence.arrayElement != nil {
+				index, ok := makeBoundExpression(evidence.arrayElement.index, symbols)
+				if !ok {
+					return nil
+				}
+				value.array = &boundArrayElement{index: index, lower: evidence.arrayElement.lower, upper: evidence.arrayElement.upper, span: evidence.arrayElement.span, dynamic: evidence.arrayElement.dynamic, variant: evidence.arrayElement.variant}
+			}
+			c.arguments = append(c.arguments, boundArgument{
+				fact:      Argument{Label: association.actual.Label, Expression: association.actual.Value, Parameter: association.parameter.Name, Declaration: evidence.binding.actual.site, SourceType: evidence.binding.actual.typ},
+				value:     value,
+				parameter: evidence.binding.parameter, formalIndex: uint32(formalIndex), passingMode: evidence.binding.passingMode,
+			})
+		}
+		return c
+	}
+	if facts := fact.paramArray; facts != nil {
+		parameter := boundID{facts.parameter.Name.Span, boundParameterRole}
+		if _, ok := symbols[parameter]; !ok {
+			return nil
+		}
+		c.paramArray = &boundParamArray{parameter: parameter}
+		bind := func(argument Argument, typ string) (boundArgument, bool) {
+			parameter := boundID{argument.Parameter.Span, boundParameterRole}
+			if _, ok := symbols[parameter]; !ok {
+				return boundArgument{}, false
+			}
+			value := boundValue{site: argument.Expression, typ: argument.SourceType}
+			if argument.Declaration.Span.HasLocation() {
+				value.declaration = boundStorage(symbols, argument.Declaration)
+				if value.declaration == (boundID{}) {
+					return boundArgument{}, false
+				}
+			}
+			return boundArgument{fact: argument, value: value, parameter: boundLocation{id: parameter, site: argument.Parameter, typ: typ}, passingMode: symbols[parameter].passingMode}, true
+		}
+		for _, argument := range facts.fixed {
+			b, ok := bind(argument, "Long")
+			if !ok {
+				return nil
+			}
+			c.arguments = append(c.arguments, b)
+		}
+		for _, argument := range facts.elements {
+			b, ok := bind(argument, "Variant")
+			if !ok {
+				return nil
+			}
+			c.paramArray.elements = append(c.paramArray.elements, b)
+		}
+		return c
+	}
+	for _, omitted := range fact.omitted {
+		parameter := boundID{omitted.parameter.Name.Span, boundParameterRole}
+		if _, ok := symbols[parameter]; !ok {
+			return nil
+		}
+	}
+	c.omitted = slices.Clone(fact.omitted)
+	for _, argument := range fact.Arguments {
+		parameter := boundID{argument.Parameter.Span, boundParameterRole}
+		if _, ok := symbols[parameter]; !ok {
+			return nil
+		}
+		formalIndex := -1
+		for index, formal := range fact.parameters {
+			if formal.Name.Span == argument.Parameter.Span {
+				formalIndex = index
+				break
+			}
+		}
+		if formalIndex < 0 {
+			return nil
+		}
+		value := boundValue{site: argument.Expression, typ: argument.SourceType}
+		if argument.expression != nil {
+			var ok bool
+			value, ok = makeBoundExpression(argument.expression, symbols)
+			if !ok {
+				return nil
+			}
+		}
+		if argument.Declaration.Span.HasLocation() {
+			value.declaration = boundStorage(symbols, argument.Declaration)
+			if value.declaration == (boundID{}) {
+				return nil
+			}
+		}
+		c.arguments = append(c.arguments, boundArgument{fact: argument, value: value, parameter: boundLocation{id: parameter, site: argument.Parameter, typ: executionTypeName(symbols[parameter].typ.Text)}, formalIndex: uint32(formalIndex), passingMode: symbols[parameter].passingMode})
+	}
+	return c
+}
+
+func buildBoundProject(modules []syntax.Module, result *ProjectResult) *boundProject {
+	p := &boundProject{coverage: boundCoverage{gaps: slices.Clone(result.Gaps), violations: slices.Clone(result.Violations)}}
+	symbols := map[boundID]boundSymbol{}
+	for _, module := range modules {
+		maps.Copy(symbols, boundSymbols(module))
+	}
+	for i, module := range modules {
+		r := &result.Modules[i].Result
+		r.ir = buildBoundModule(module, r, symbols)
+		p.modules = append(p.modules, r.ir)
+	}
+	return p
+}
+
+// The project symbol table can contain several modules. Use the procedure
+// currently being assembled and its original statement as independent
+// witnesses, even if the target and operand agree on a foreign declaration.
+func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment) (resultContext, bool) {
+	if !a.FunctionResult || item.Kind != syntax.ArithmeticAssignment || !strings.EqualFold(proc.Type.Text, "Long") {
+		return resultContext{}, true
+	}
+	if proc.Kind != syntax.Function || proc.Span.Source() != m.source || proc.Name.Span.Source() != m.source || proc.Type.Span.Source() != m.source ||
+		item.Span.Source() != m.source || item.Name.Span.Source() != m.source || item.Value.Span.Source() != m.source ||
+		item.Qualifier.Span.HasLocation() || len(item.Indices) != 0 || a.arrayTarget != nil ||
+		a.Declaration != proc.Name || a.TargetType != proc.Type || a.Target != item.Name || a.Value != item.Value ||
+		!strings.EqualFold(item.Name.Text, proc.Name.Text) || a.expression == nil || a.SourceType != a.expression.typ {
+		return resultContext{}, false
+	}
+	owner := boundID{proc.Name.Span, boundProcedureRole}
+	for _, id := range []boundID{owner, {proc.Name.Span, boundResultRole}} {
+		s, ok := m.symbols[id]
+		if !ok || s.id != id || s.owner != owner || s.kind != syntax.Function || s.name != proc.Name ||
+			s.typ != proc.Type || s.dynamicArray || len(s.arrayDimensions) != 0 || s.arrayBounds.Text != "" || s.paramArray.Text != "" {
+			return resultContext{}, false
+		}
+	}
+	return resultContext{proc.Name, item.Arithmetic, resultAssignmentRoot}, true
+}
+
+func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol) *boundModule {
+	m := &boundModule{
+		source:    module.Source,
+		symbols:   symbols,
+		coverage:  boundCoverage{gaps: slices.Clone(r.Gaps), violations: slices.Clone(r.Violations)},
+		execution: boundExecutionSupport{state: boundExecutionNotImplemented},
+	}
+	for _, call := range r.Calls {
+		if call.byrefStaticComplete {
+			m.execution.unavailable = append(m.execution.unavailable, call.Span)
+		}
+		for _, local := range call.byrefLocals {
+			if binding := local.binding; binding != nil {
+				// Project assembly supplies the target module's parameter symbols.
+				// Preserve exact binder IDs; never reconstruct by name here.
+				_, actualKnown := symbols[binding.actual.id]
+				_, parameterKnown := symbols[binding.parameter.id]
+				if actualKnown && parameterKnown {
+					m.byrefArguments = append(m.byrefArguments, *binding)
+				}
+			}
+		}
+	}
+	// Facts are complete before taking their addresses; no subsequent appends are
+	// made to these slices. Index only by source identity, never spelling.
+	operations := map[source.Span]boundOperation{}
+	for i := range r.Assignments {
+		a := &r.Assignments[i]
+		target := boundStorage(symbols, a.Declaration)
+		if target != (boundID{}) {
+			operations[a.Span] = boundOperation{span: a.Span, assignment: &boundAssignment{target: boundLocation{id: target, site: a.Target, typ: "Long"}, value: boundValue{site: a.Literal, typ: "Integer"}, integer: a}}
+		}
+	}
+	// Bind value assignments during assembly, where the owning procedure
+	// and the normalized RHS are known independently of the checked facts.
+	values := make(map[source.Span]*ValueAssignment, len(r.ValueAssignments))
+	for i := range r.ValueAssignments {
+		values[r.ValueAssignments[i].Span] = &r.ValueAssignments[i]
+	}
+	bindValue := func(proc, item *syntax.Item, a *ValueAssignment) *boundAssignment {
+		ctx, valid := m.resultContext(proc, item, a)
+		if !valid {
+			return nil
+		}
+		target := boundStorage(symbols, a.Declaration)
+		if a.FunctionResult {
+			target = boundID{a.Declaration.Span, boundResultRole}
+		}
+		value := boundValue{site: a.Value, typ: a.SourceType}
+		if a.expression != nil {
+			var ok bool
+			value, ok = makeBoundOperand(a.expression, symbols, ctx)
+			if !ok {
+				return nil
+			}
+		} else if a.Call != nil {
+			value.call = makeBoundCall(a.Call, symbols, false)
+			if value.call == nil {
+				return nil
+			}
+		} else if a.SourceDeclaration.Span.HasLocation() {
+			value.declaration = boundStorage(symbols, a.SourceDeclaration)
+			if value.declaration == (boundID{}) {
+				return nil
+			}
+		}
+		var arrayTarget *boundArrayElement
+		if a.arrayTarget != nil {
+			index, ok := makeBoundExpression(a.arrayTarget.index, symbols)
+			if !ok {
+				return nil
+			}
+			arrayTarget = &boundArrayElement{index: index, lower: a.arrayTarget.lower, upper: a.arrayTarget.upper, span: a.arrayTarget.span, dynamic: a.arrayTarget.dynamic, variant: a.arrayTarget.variant}
+		}
+		if _, ok := symbols[target]; ok {
+			targetType := "Long"
+			if typ := basicLocalType(a.TargetType.Text); typ != "" {
+				targetType = typ
+			} else if strings.EqualFold(a.TargetType.Text, "Variant") {
+				targetType = "Variant"
+			} else if r.runtimeVariantSlice && strings.EqualFold(a.TargetType.Text, "Double") {
+				targetType = "Double"
+			}
+			return &boundAssignment{target: boundLocation{id: target, site: a.Target, typ: targetType, array: arrayTarget}, value: value, association: a, conversion: letConversion{a.SourceType, targetType}}
+		}
+		return nil
+	}
+	for _, redim := range r.dynamicRedims {
+		id := boundStorage(symbols, redim.name)
+		if id != (boundID{}) {
+			operations[redim.span] = boundOperation{span: redim.span, redim: &boundRedim{target: id, lower: redim.lower, upper: redim.upper, preserve: redim.preserve}}
+		}
+	}
+	for i := range r.Calls {
+		c := &r.Calls[i]
+		if call := makeBoundCall(c, symbols, true); call != nil {
+			operations[c.Span] = boundOperation{span: c.Span, call: call}
+		}
+	}
+	for i := range r.Jumps {
+		j := &r.Jumps[i]
+		operations[j.Span] = boundOperation{span: j.Span, jump: j, target: boundID{j.Declaration.Span, boundLabelRole}}
+	}
+	for _, exit := range r.exits {
+		if exit.kind == syntax.ExitFor {
+			operations[exit.span] = boundOperation{span: exit.span, exit: &boundExit{kind: exit.kind, loop: exit.loop}}
+			continue
+		}
+		if exit.kind == syntax.ExitDo {
+			operations[exit.span] = boundOperation{span: exit.span, exit: &boundExit{kind: exit.kind, doLoop: exit.doLoop}}
+			continue
+		}
+		id := boundID{exit.procedure.Span, boundProcedureRole}
+		if _, ok := symbols[id]; ok {
+			operations[exit.span] = boundOperation{span: exit.span, exit: &boundExit{procedure: id, kind: exit.kind}}
+		}
+	}
+	labels := map[source.Span]*syntax.Atom{}
+	for i := range r.labels {
+		labels[r.labels[i].Span] = &r.labels[i]
+	}
+	conditions := map[source.Span]checkedCondition{}
+	for _, c := range r.conditions {
+		conditions[c.span] = c
+	}
+	loops := map[source.Span]checkedFor{}
+	for _, c := range r.loops {
+		loops[c.span] = c
+	}
+	var assemble func(*syntax.Item, []syntax.Item, syntax.Kind) []boundOperation
+	staticOnlyByRefCalls := make(map[source.Span]bool)
+	for _, call := range r.Calls {
+		if call.byrefStaticComplete {
+			staticOnlyByRefCalls[call.Span] = true
+		}
+	}
+	assemble = func(proc *syntax.Item, items []syntax.Item, parent syntax.Kind) []boundOperation {
+		var out []boundOperation
+		for _, item := range items {
+			if parent != syntax.Unknown && !syntax.StructuredBodyStatement(item, parent) {
+				m.coverage.holes = append(m.coverage.holes, item.Span)
+				continue
+			}
+			if item.Kind == syntax.ForNext {
+				b := makeBoundFor(item, loops[item.Span], symbols, &m.coverage)
+				b.body = assemble(proc, item.Body, syntax.ForNext)
+				out = append(out, boundOperation{span: item.Span, loop: b})
+			} else if item.Kind == syntax.DoWhile || item.Kind == syntax.DoUntil {
+				b := &boundDoWhile{contextType: "Boolean", until: item.Kind == syntax.DoUntil}
+				if c, ok := conditions[item.Span]; ok {
+					b.condition = boundValue{site: c.value.site, typ: c.value.typ}
+					b.conversion = c.conversion
+					if c.value.left != nil || c.value.operand != nil || c.value.intrinsic != intrinsic.Invalid {
+						value, complete := makeBoundExpression(&c.value, symbols)
+						if complete {
+							b.condition = value
+						} else {
+							b.conversion = nil
+						}
+					} else if c.value.declaration.Span.HasLocation() {
+						b.condition.declaration = boundStorage(symbols, c.value.declaration)
+						if b.condition.declaration == (boundID{}) {
+							b.conversion = nil
+						}
+					}
+				}
+				if b.conversion == nil {
+					m.coverage.holes = append(m.coverage.holes, item.Condition.Site.Span)
+				}
+				b.body = assemble(proc, item.Body, syntax.DoWhile)
+				out = append(out, boundOperation{span: item.Span, doWhile: b})
+			} else if item.Kind == syntax.BlockIf {
+				b := &boundIf{contextType: "Boolean", elseSite: item.Else, endSite: item.End}
+				if c, ok := conditions[item.Span]; ok {
+					b.condition = boundValue{site: c.value.site, typ: c.value.typ}
+					b.conversion = c.conversion
+					if c.value.left != nil || c.value.operand != nil || c.value.intrinsic != intrinsic.Invalid || c.value.call != nil {
+						value, complete := makeBoundExpression(&c.value, symbols)
+						if complete && (c.value.call == nil || supportedPrivateBooleanIfCall(value.call, symbols)) {
+							b.condition = value
+						} else {
+							b.conversion = nil
+						}
+					} else if c.value.declaration.Span.HasLocation() {
+						b.condition.declaration = boundStorage(symbols, c.value.declaration)
+						if b.condition.declaration == (boundID{}) {
+							b.conversion = nil
+						}
+					}
+				}
+				if b.conversion == nil {
+					m.coverage.holes = append(m.coverage.holes, item.Condition.Site.Span)
+				}
+				b.then, b.otherwise = assemble(proc, item.Body, syntax.BlockIf), assemble(proc, item.Alternative, syntax.BlockIf)
+				out = append(out, boundOperation{span: item.Span, branch: b})
+			} else if item.Kind == syntax.Local {
+				continue
+			} else if label, ok := labels[item.Name.Span]; item.Kind == syntax.Label && ok {
+				out = append(out, boundOperation{span: item.Span, label: label, target: boundID{label.Span, boundLabelRole}})
+			} else if a := values[item.Span]; a != nil {
+				if assignment := bindValue(proc, &item, a); assignment != nil {
+					out = append(out, boundOperation{span: item.Span, assignment: assignment})
+				} else {
+					m.coverage.holes = append(m.coverage.holes, item.Span)
+				}
+			} else if op, ok := operations[item.Span]; ok && (item.Kind != syntax.ValueAssignment || op.assignment != nil) {
+				out = append(out, op)
+			} else if staticOnlyByRefCalls[item.Span] {
+				// Incompatible direct locations retain the historical static-only
+				// treatment; only fully bound Long locations become call operations.
+			} else {
+				m.coverage.holes = append(m.coverage.holes, item.Span)
+			}
+		}
+		return out
+	}
+	for _, proc := range module.Items {
+		if proc.Kind != syntax.Sub && proc.Kind != syntax.Function {
+			if proc.Kind != syntax.Explicit && proc.Kind != syntax.ModuleVariable {
+				m.coverage.holes = append(m.coverage.holes, proc.Span)
+			}
+			continue
+		}
+		p := boundProcedure{
+			id:        boundID{proc.Name.Span, boundProcedureRole},
+			span:      proc.Span,
+			execution: boundExecutionSupport{state: boundExecutionNotImplemented, span: proc.Span},
+		}
+		if proc.Kind == syntax.Function {
+			p.result = boundID{proc.Name.Span, boundResultRole}
+		}
+		for _, parameter := range proc.Parameters {
+			p.parameters = append(p.parameters, boundID{parameter.Name.Span, boundParameterRole})
+		}
+		p.operations = assemble(&proc, proc.Body, syntax.Unknown)
+		m.procedures = append(m.procedures, p)
+	}
+	return m
+}
+
+func supportedPrivateBooleanIfCall(call *boundCall, symbols map[boundID]boundSymbol) bool {
+	if call == nil || call.fact == nil || call.fact.ProcedureKind != syntax.Function || !call.fact.ArgumentsChecked || !strings.EqualFold(call.fact.ReturnType.Text, "Boolean") || len(call.fact.parameters) != 1 || len(call.arguments) != 1 || len(call.fact.Arguments) != 1 || len(call.fact.associations) != 1 {
+		return false
+	}
+	target, ok := symbols[call.target]
+	if !ok || !target.private || target.kind != syntax.Function || call.result == (boundID{}) {
+		return false
+	}
+	formal := call.fact.parameters[0]
+	argument := call.arguments[0]
+	formalType := strings.ToLower(formal.Type.Text)
+	return (formalType == "long" || formalType == "string") && formal.PassingMode == syntax.ByVal && formal.Optional.Text == "" && formal.ParamArray.Text == "" && formal.ArrayBounds.Text == "" && argument.parameter.id == (boundID{formal.Name.Span, boundParameterRole}) && strings.EqualFold(argument.parameter.typ, formal.Type.Text) && argument.passingMode == syntax.ByVal && argument.fact.Label.Text == "" && argument.fact.Expression.Text != "" && strings.EqualFold(argument.value.typ, formal.Type.Text) && argument.formalIndex == 0 && call.fact.Arguments[0].Label.Text == "" && strings.EqualFold(call.fact.Arguments[0].SourceType, formal.Type.Text) && call.fact.associations[0].parameter.Name.Span == formal.Name.Span
+}

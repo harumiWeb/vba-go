@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "phase": "compile",
+  "case_id": "comparator-selftest-only",
+  "feature_ids": [
+    "modules.structure"
+  ],
+  "spec_sha256": "5a844dc540fd44903019c0e2c5dc90d1b402eef642ae41386478add3b591c262",
+  "input": {
+    "modules": [
+      {
+        "name": "Main",
+        "kind": "standard",
+        "source": "Option Explicit\nPublic Sub Probe()\nEnd Sub\n",
+        "attributes": {}
+      }
+    ]
+  },
+  "input_sha256": "470cfe089be7771c36deaca67736efa56173def7024fae90bc237488f3de918d",
+  "profile": {
+    "reference_implementation": "Microsoft Excel VBA (SIMULATED)",
+    "host_version": "SIMULATED",
+    "host_build": "SIMULATED",
+    "vba_version": "SIMULATED",
+    "bitness": 64,
+    "os": "Windows (SIMULATED)",
+    "locale": "ja-JP",
+    "code_page": "932",
+    "conditional_constants": {
+      "VBA7": true,
+      "Win64": true
+    },
+    "references": [
+      {
+        "identity": "SIMULATED-VBA",
+        "version": "SIMULATED",
+        "metadata_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {
+        "identity": "SIMULATED-Excel",
+        "version": "SIMULATED",
+        "metadata_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    ],
+    "host_state": {
+      "addins": []
+    }
+  },
+  "producer": {
+    "implementation": "Microsoft Excel VBA (SIMULATED)",
+    "version": "test-only",
+    "os": "Windows (SIMULATED)"
+  },
+  "capture": {
+    "origin": "synthetic",
+    "status": "observed",
+    "method": "in-memory comparator test only",
+    "harness_revision": "synthetic-v1",
+    "captured_at": "2026-12-09T00:00:00Z",
+    "raw": "SYNTHETIC: no Excel capture and no vba-go compilation performed",
+    "source_verified": true,
+    "controls_passed": true,
+    "cleanup_confirmed": true
+  },
+  "observation": {
+    "outcome": "accepted",
+    "diagnostics": null
+  }
+}

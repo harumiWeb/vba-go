@@ -1,0 +1,73 @@
+# Public verification scope
+
+All product Go source and Go tests are retained unchanged, with their required
+synthetic source/hash fixtures. The public package does not include real capture
+cohorts, workbooks, OOXML, environment logs or derived records. No reference
+result was relabeled synthetic. Microsoft oracle replay: **0 public records,
+not distributed, not run, unverified**. Old private results do not certify this tree.
+
+`public-scope.json` explicitly enumerates the Python test modules omitted with
+their capture/report subsystems. This changes the verification denominator:
+success in the public subset must not be reported as the full omitted
+differential suite passing. Public Go tests preserve the existing optional external
+storage-capture check gated by VBA_GO_SAVED_FIXTURE_DIR; its default skip remains
+an unverified area, not a new packaging workaround.
+The unchanged `TestIssue61FixedExternalBlankSourceThroughCLIAndTypedAPI` in
+`internal/compilecli/issue61_private_string_boolean_if_test.go:46-51` also skips
+when its external `blank.bas` is absent. That external-source observation is
+unverified; separate self-contained synthetic Issue61 tests remain in the suite.
+Both skip boundaries predate this snapshot. The 209 retained Go test files are
+a file inventory, not a count of tests executed or passed.
+
+
+| Public checks | Evidence meaning |
+| --- | --- |
+| go test ./...; go vet ./...; go build ./... | Internal implementation checks; not independently observed VBA |
+| python conformance/spec/validate_inventory.py | Inventory structure and pinned-reference consistency |
+| python conformance/fixtures/compile-single-module/validate.py | 17 unchanged specification expectations, source bytes and hashes |
+| python -m unittest discover -s conformance/differential -v | Three synthetic comparator/readiness modules and one real engine-adapter module using synthetic inputs; no Microsoft oracle replay |
+| python scripts/verify_public.py | Public packaging inventory and source/hash consistency |
+
+The old report generator and saved runtime replay commands are deliberately not
+CI checks in this package. The inventory retains its full feature denominator,
+but resets non-excluded public evidence states to planned and removes private
+evidence mappings. This does not change the product's implementation support.
+## Recorded Linux validation
+
+On 2026-12-19, Linux/amd64 validation in nonroot Docker with Go 1.26.1,
+CGO/GCC 12.2.0 and Python 3.11.2 passed formatting, all-package Go tests/vet/build,
+53 public Python tests, 17 specification-fixture integrity cases, packaging,
+and CLI help/compile/run smoke checks. Go recorded 4,062 passing events including
+subtests across 11 test-bearing packages, with two pre-existing external-fixture
+tests skipped. This is internal implementation evidence, not VBA compatibility.
+The source package differs from the executed source only in documentation and
+verification-scope metadata; product, dependencies, tests and fixtures are byte
+identical. Inventory/packaging checks were repeated after documentation updates.
+The full Go suite was not repeated for documentation alone.
+Windows/macOS, remote CI, Microsoft oracle replay (0 public records), and binary
+distribution/license closure remain unverified. Earlier container setup failures
+were retained separately and are not counted as successful runs.
+
+Anonymous dependency download started with empty Go module/build caches and
+explicit public GOPROXY/GOSUMDB settings. Download, pinned go.sum verification
+and module-graph resolution passed; separate fresh database lookups are not
+asserted. Product execution used a separate network-disabled container, a
+read-only source mount and no host home, credentials or Docker socket.
+
+CLI compile returned limited profile valid, project indeterminate, Microsoft
+not_observed; SumTo(10) returned 55. The 17 fixture checks establish source/hash
+integrity and are not 17 observed Microsoft cases. The two inherited skips
+remain unverified external evidence despite the successful suite exit.
+
+Checksum-verified Gitleaks 8.30.0 scanned all 426 files' content with full
+redaction and no matches. Rule/content allowlists remain active; no matches is
+not proof that unknown secrets cannot exist. Final inventory/packaging/static
+checks and the source scan were repeated after the documentation update.
+A configured workflow is not a completed remote CI run. The conservative public
+inventory is not automatically promoted by these internal checks.
+
+
+`test_observe_engine` builds and runs the actual Go adapter and CLI using synthetic
+programs. Its outputs are engine evidence, not simulated product execution and
+not Microsoft observations. Run the entire public verification suite only in
+the same disposable isolated environment as Go/CLI checks.

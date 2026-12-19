@@ -1,0 +1,67 @@
+# vba-go
+
+[English](README.md)
+
+Goで実装する実験段階のVBAコンパイラ・ランタイムです。現在のM1では明示的なUTF-8標準
+モジュールを検査し、限定されたBoundプログラムを実行します。VBA全体やExcel/COMホストは
+提供しません。Go公開APIは未確定で、実装パッケージはinternalです。
+
+## 導入と試行
+
+go.modの最小版Go 1.26.1、CGO有効、C11コンパイラが必要です。LinuxはGCC、Windowsは
+MSYS2 UCRT64等のGCC、macOSはCommand Line Tools/Clangを用意します。クロスコンパイルには
+対応するCツールチェーンが必要です。宣言された依存設定は非公開モジュール資格情報や
+grammar生成を要求しません。Linux containerでは空のGo module/build cacheから公開proxy経由・
+GOSUMDB有効での匿名依存取得に成功しました。整合性は固定go.sumと照合しており、別途freshな
+checksum database照会の成功を主張しません。
+
+使い捨て環境でリポジトリ直下から実行します。
+
+```text
+go mod download
+go mod verify
+go test ./...
+go vet ./...
+go build ./...
+gofmt -l .
+go build -o vba.exe ./cmd/vba
+.\vba.exe --help
+.\vba.exe compile --scope single-module-long-function-v1 --project Demo --module Sample=conformance/differential/inputs/sum-to-long.bas --attributes-known-empty --json
+.\vba.exe run conformance/differential/inputs/sum-to-long.bas --entry SumTo --args '[10]'
+```
+
+Linux/macOSでは`-o vba`と`./vba`に読み替えます。Linux containerでSumTo(10)が55を返すことを確認しました。
+PowerShell手順とWindows/macOS native実行は未検証です。レビュー済みの有界入力を
+使い捨てOSサンドボックスで扱ってください。静的検査には一般的な資源budget制御がなく、
+VMの制限だけではサンドボックスになりません。
+
+## 対応範囲と証拠
+
+通常compileはproject/referenceの証拠不足があれば`indeterminate`を残します。
+`standard-module-body-v1`は小さなSub本文、`single-module-long-function-v1`と追加の
+`single-module-long-function-features-v1`は閉じた静的範囲です。限定範囲のvalidはproject全体の
+validを意味しません。JSON schema 1/2/3はローカル契約です。lowering/runtime supportと
+`microsoft_observation`は別の項目です。
+
+実行はLong/Double/Boolean/String/Variantの一部演算、制限付きループ・呼び出し・配列・組込みを
+入力ごとの適用条件の下で扱います。未対応を明示し、guest実行時エラー、未対応、cancel、資源上限、
+内部失敗を区別します。全coercion・locale・object lifetime・host・言語網羅は主張しません。
+
+[設計](docs/architecture.md)、[仕様inventory](conformance/spec/README.md)、
+[公開検証範囲](conformance/PUBLIC_SCOPE.md)を参照してください。Microsoft実機観測、ブック、
+rawログ、実機採取ツールは含めません。合成比較はOracle replayの代替証明ではありません。
+2026-12-19にLinux/amd64の非root Docker、Go 1.26.1、CGO/GCC 12.2.0、Python 3.11.2で
+整形・全package Go test/vet/build・公開Python 53 tests・17仕様fixture整合・packaging・CLI
+help/compile/run smokeが成功しました。Goはsubtestを含む4,062 pass event、testのある11 package、
+既存の外部fixture依存skip 2件です。内部実装の検査であり、VBA互換性の実証ではありません。
+公開sourceと実行済sourceの差は文書と検証scope metadataのみで、製品・依存定義・試験・fixtureは
+byte同一です。文書更新後にinventory/packagingを再検査し、全Go suiteは文書変更だけのために反復していません。
+Windows/macOS、remote CI、Microsoft Oracle replay（公開記録0件）、binary配布とlicense closureは未検証です。
+初期container設定失敗は別記録として保全し、成功したrunには含めていません。
+
+## CIとライセンス
+
+CI案はmain向けPR/main pushをUbuntuで検査し、信頼済みmainの手動実行でWindows/macOSも
+検査します。release前およびCGO/OS変更時に利用してください。CI成功の実績はありません。
+初期状態ではcache/artifactの公開を行いません。[貢献手順](CONTRIBUTING.md)、
+[セキュリティ](SECURITY.md)、[MIT](LICENSE)、[第三者notice](THIRD_PARTY_NOTICES.md)を参照してください。

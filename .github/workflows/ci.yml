@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ubuntu:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: '1'
+      CC: gcc
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: gcc --version
+      - run: go mod download
+      - run: go mod verify
+      - name: Formatting
+        shell: bash
+        run: test -z "$(gofmt -l .)"
+      - run: go test ./...
+      - run: go vet ./...
+      - run: go build ./...
+      - run: python conformance/spec/validate_inventory.py
+      - run: python conformance/fixtures/compile-single-module/validate.py
+      - run: python -m unittest discover -s conformance/differential -v
+      - run: python scripts/verify_public.py
+      - name: Reviewed CLI smoke
+        shell: bash
+        run: |
+          go build -o "$RUNNER_TEMP/vba" ./cmd/vba
+          "$RUNNER_TEMP/vba" --help
+          "$RUNNER_TEMP/vba" compile --scope single-module-long-function-v1 --project Demo --module Sample=conformance/differential/inputs/sum-to-long.bas --attributes-known-empty --json
+          test "$("$RUNNER_TEMP/vba" run conformance/differential/inputs/sum-to-long.bas --entry SumTo --args '[10]')" = 55
+  trusted-platforms:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cc: gcc
+          - os: macos-15-intel
+            cc: clang
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: '1'
+      CC: ${{ matrix.cc }}
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: ${{ matrix.cc }} --version
+      - run: go mod download
+      - run: go mod verify
+      - name: Formatting
+        shell: bash
+        run: test -z "$(gofmt -l .)"
+      - run: go test ./...
+      - run: go vet ./...
+      - run: go build ./...
+      - run: python conformance/spec/validate_inventory.py
+      - run: python conformance/fixtures/compile-single-module/validate.py
+      - run: python -m unittest discover -s conformance/differential -v
+      - run: python scripts/verify_public.py
