@@ -398,6 +398,9 @@ func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Lo
 	if err := m.validateLongLocals(proc); err != nil {
 		return nil, err
 	}
+	if err := m.validateStringChains(proc); err != nil {
+		return nil, err
+	}
 	locations := make(map[boundID]vm.Location)
 	ids := make([]boundID, 0)
 	for id, symbol := range m.symbols {

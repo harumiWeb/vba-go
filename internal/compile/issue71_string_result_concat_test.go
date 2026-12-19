@@ -350,8 +350,6 @@ func TestIssue71SavedBoundaries(t *testing.T) {
 		{call, 92, 124},
 		{"Normalize = (Normalize & row)", 73, 102},
 		{"Normalize = (Normalize) & row", 73, 102},
-		{"Normalize = Normalize & row & \"!\"", 73, 106},
-		{"Normalize = row & \"!\" & Normalize", 73, 106},
 		{"Normalize = \"X\"\nNormalize = Normalize & Normalize", 89, 122},
 		{"Dim token As String\ntoken = Normalize & row\nNormalize = token", 93, 116},
 		{"Normalize = Trim$(Normalize) & row", 73, 107},

@@ -78,6 +78,8 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item) {
 	} else if a.FunctionResult && strings.EqualFold(proc.Type.Text, "String") {
 		if _, ok := r.stringResultConcat(proc, item); ok {
 			mode = stringResultRoot
+		} else if _, ok := r.stringChainSource(proc, item); ok {
+			mode = stringChainRoot
 		}
 	} else if longTarget != nil && proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
 		rawLongResult(item.Arithmetic, proc.Name.Text) {
@@ -125,7 +127,17 @@ const (
 	resultOperand
 	stringResultRoot
 	stringResultLeaf
+	stringChainRoot
 )
+
+// Only an independently proved chain permits a second binary node, on the left.
+func (mode resultReadMode) childModes(operator string) (resultReadMode, resultReadMode) {
+	if mode == stringChainRoot && operator == "&" {
+		return stringResultRoot, stringResultLeaf
+	}
+	child := mode.children(operator)
+	return child, child
+}
 
 // String result context stops after the two immediate leaves of a single &.
 func (mode resultReadMode) children(operator string) resultReadMode {
@@ -312,9 +324,9 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 			r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", expr.Site.Span, "Unsupported arithmetic operator")
 			return nil
 		}
-		childMode := mode.children(expr.Operator.Text)
-		e.left = checkArithmeticIn(r, proc, item, expr.Left, childMode)
-		e.right = checkArithmeticIn(r, proc, item, expr.Right, childMode)
+		leftMode, rightMode := mode.childModes(expr.Operator.Text)
+		e.left = checkArithmeticIn(r, proc, item, expr.Left, leftMode)
+		e.right = checkArithmeticIn(r, proc, item, expr.Right, rightMode)
 		if e.left == nil || e.right == nil {
 			return nil
 		}
@@ -640,10 +652,10 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 		if ctx.raw == nil || ctx.raw.Kind != e.kind || ctx.raw.Site != e.site || ctx.raw.Operator != e.operator {
 			return boundValue{}, false
 		}
-		if ctx.mode == stringResultRoot || ctx.mode == stringResultLeaf {
+		if ctx.mode == stringChainRoot || ctx.mode == stringResultRoot || ctx.mode == stringResultLeaf {
 			if e.typ != "String" || e.operandType != "" || e.operand != nil || e.call != nil || e.intrinsic != intrinsic.Invalid ||
 				len(e.arguments) != 0 || e.array != nil || e.arrayBound != nil ||
-				ctx.mode == stringResultRoot && e.declaration != (syntax.Atom{}) ||
+				ctx.mode != stringResultLeaf && e.declaration != (syntax.Atom{}) ||
 				ctx.mode == stringResultLeaf && (e.left != nil || e.right != nil) {
 				return boundValue{}, false
 			}
@@ -695,9 +707,9 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 		v.unarySpan = e.operator.Span
 	case syntax.BinaryExpression, syntax.ComparisonExpression:
 		var lhs, rhs resultContext
-		if mode := ctx.mode.children(e.operator.Text); mode != noResultRead && e.kind == syntax.BinaryExpression {
-			lhs = resultContext{ctx.header, ctx.raw.Left, mode}
-			rhs = resultContext{ctx.header, ctx.raw.Right, mode}
+		if l, r := ctx.mode.childModes(e.operator.Text); l != noResultRead && e.kind == syntax.BinaryExpression {
+			lhs = resultContext{ctx.header, ctx.raw.Left, l}
+			rhs = resultContext{ctx.header, ctx.raw.Right, r}
 		}
 		left, lok := makeBoundOperand(e.left, symbols, lhs)
 		right, rok := makeBoundOperand(e.right, symbols, rhs)

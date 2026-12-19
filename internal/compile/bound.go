@@ -74,14 +74,15 @@ const (
 )
 
 type boundProcedure struct {
-	id         boundID
-	span       source.Span
-	execution  boundExecutionSupport
-	parameters []boundID // Declaration order, independently of actual argument order.
-	result     boundID
-	operations []boundOperation // Selected source order; declarations are in symbols.
-	cases      []caseEvidence   // Independent witnesses for direct Select operations.
-	longLocals []longLocalEvidence
+	id           boundID
+	span         source.Span
+	execution    boundExecutionSupport
+	parameters   []boundID // Declaration order, independently of actual argument order.
+	result       boundID
+	operations   []boundOperation // Selected source order; declarations are in symbols.
+	cases        []caseEvidence   // Independent witnesses for direct Select operations.
+	longLocals   []longLocalEvidence
+	stringChains []stringChainEvidence
 }
 
 type boundCoverage struct {
@@ -602,6 +603,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	}
 	var cases []caseEvidence
 	var longLocals []longLocalEvidence
+	var stringChains []stringChainEvidence
 	var assemble func(*syntax.Item, []syntax.Item, syntax.Kind) []boundOperation
 	staticOnlyByRefCalls := make(map[source.Span]bool)
 	for _, call := range r.Calls {
@@ -712,7 +714,15 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				out = append(out, boundOperation{span: item.Span, label: label, target: boundID{label.Span, boundLabelRole}})
 			} else if a := values[item.Span]; a != nil {
 				var assignment *boundAssignment
-				if proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
+				if strings.EqualFold(proc.Type.Text, "String") && possibleStringChain(item.Arithmetic, a.expression, proc.Name) {
+					if parent == syntax.Unknown {
+						var proof stringChainEvidence
+						assignment, proof = m.bindStringChain(r, module, *proc, item, a, len(out))
+						if assignment != nil {
+							stringChains = append(stringChains, proof)
+						}
+					}
+				} else if proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
 					(!a.FunctionResult || !strings.EqualFold(item.Name.Text, proc.Name.Text)) &&
 					(rawLongResult(item.Arithmetic, proc.Name.Text) || checkedLongResult(a.expression, proc.Name)) {
 					if parent == syntax.Unknown {
@@ -760,9 +770,11 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			p.parameters = append(p.parameters, boundID{parameter.Name.Span, boundParameterRole})
 		}
 		longLocals = nil
+		stringChains = nil
 		cases = nil
 		p.operations = assemble(&proc, proc.Body, syntax.Unknown)
 		p.longLocals = longLocals
+		p.stringChains = stringChains
 		p.cases = cases
 		m.procedures = append(m.procedures, p)
 	}

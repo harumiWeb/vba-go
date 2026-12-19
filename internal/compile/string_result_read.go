@@ -25,18 +25,25 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 	for i := range proof.checks.ValueAssignments {
 		a := &proof.checks.ValueAssignments[i]
 		if a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && a.expression != nil {
-			// The selected contract has a root and two bare leaves. Copy them
-			// rather than retaining aliases to the association used by Bound.
-			a.expression = new(*a.expression)
-			if a.expression.left != nil {
-				a.expression.left = new(*a.expression.left)
-			}
-			if a.expression.right != nil {
-				a.expression.right = new(*a.expression.right)
-			}
+			// The finite contract has at most two binary levels. Retain all five
+			// nodes independently of the association consumed by Bound.
+			a.expression = cloneStringResultFact(a.expression, 2)
 		}
 	}
 	return proof
+}
+
+// Copy only the depth admitted by the finite String result contracts.
+func cloneStringResultFact(e *checkedExpression, depth int) *checkedExpression {
+	if e == nil {
+		return nil
+	}
+	copy := new(*e)
+	if depth > 0 {
+		copy.left = cloneStringResultFact(e.left, depth-1)
+		copy.right = cloneStringResultFact(e.right, depth-1)
+	}
+	return copy
 }
 
 // Run at the actual lowering boundary, including direct prepare helpers. The
@@ -167,6 +174,15 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 			if checked == nil || op.assignment == nil || !reflect.DeepEqual(op.assignment.association, checked) {
 				return fail(item.Span)
 			}
+			if possibleStringChain(item.Arithmetic, checked.expression, proc.Name) {
+				// Reconstruct from independent source and checked snapshots at
+				// this exact source-body position, not from an optional marker.
+				expected, _ := m.bindStringChain(&m.original.checks, m.original.module, *proc, item, checked, index-1)
+				if expected == nil || !reflect.DeepEqual(*op.assignment, *expected) {
+					return fail(item.Span)
+				}
+				continue
+			}
 			ctx, ok := m.resultContext(proc, &item, checked)
 			if !ok || ctx.mode != stringResultRoot || !m.validStringConcat(&m.original.checks, m.original.module, *proc, item, checked.expression) {
 				return fail(item.Span)
@@ -195,21 +211,17 @@ func retainedModuleDeclaration(item syntax.Item, src source.Snapshot) bool {
 
 // Select strict validation before trusting either operand kind or result ID.
 func mayReadStringResult(raw *syntax.Expression, fact *checkedExpression, header syntax.Atom) bool {
-	if raw != nil {
-		for _, leaf := range []*syntax.Expression{raw.Left, raw.Right} {
-			if leaf != nil && strings.EqualFold(leaf.Site.Text, header.Text) {
-				return true
-			}
-		}
+	return stringResultHint(raw, fact, header, 2)
+}
+
+// Keep the hint finite and independent on either side of the checked association.
+func stringResultHint(raw *syntax.Expression, fact *checkedExpression, header syntax.Atom, depth int) bool {
+	if raw != nil && (strings.EqualFold(raw.Site.Text, header.Text) || depth > 0 &&
+		(stringResultHint(raw.Left, nil, header, depth-1) || stringResultHint(raw.Right, nil, header, depth-1))) {
+		return true
 	}
-	if fact != nil {
-		for _, leaf := range []*checkedExpression{fact.left, fact.right} {
-			if leaf != nil && (strings.EqualFold(leaf.site.Text, header.Text) || leaf.declaration == header || leaf.result != (boundID{})) {
-				return true
-			}
-		}
-	}
-	return false
+	return fact != nil && (strings.EqualFold(fact.site.Text, header.Text) || fact.declaration == header || fact.result != (boundID{}) ||
+		depth > 0 && (stringResultHint(nil, fact.left, header, depth-1) || stringResultHint(nil, fact.right, header, depth-1)))
 }
 
 func isStringResultName(e *syntax.Expression, header syntax.Atom) bool {
@@ -218,7 +230,7 @@ func isStringResultName(e *syntax.Expression, header syntax.Atom) bool {
 
 // Prove the whole assignment before permitting either immediate leaf to read
 // the current invocation's implicit String result variable.
-func (r *Result) stringResultConcat(proc, item syntax.Item) (syntax.Item, bool) {
+func (r *Result) stringResultAssignment(proc, item syntax.Item) bool {
 	root := item.Arithmetic
 	if proc.Kind != syntax.Function || !strings.EqualFold(proc.Type.Text, "String") || proc.DynamicArrayDeclaration ||
 		len(proc.ArrayDimensions) != 0 || proc.ArrayBounds != (syntax.Atom{}) || proc.ParamArray != (syntax.Atom{}) ||
@@ -228,25 +240,34 @@ func (r *Result) stringResultConcat(proc, item syntax.Item) (syntax.Item, bool) 
 		item.ArrayAccessSpan.HasLocation() || item.Expression != nil || item.Comparison != nil ||
 		root == nil || root.Kind != syntax.BinaryExpression || root.Operator.Text != "&" || root.Site != item.Value ||
 		root.Call != nil || len(root.ArrayIndices) != 0 || root.Qualifier != (syntax.Atom{}) || root.Member != (syntax.Atom{}) {
-		return syntax.Item{}, false
+		return false
 	}
 	formal := proc.Parameters[0]
 	if formal.PassingMode != syntax.ByVal || !strings.EqualFold(formal.Passing.Text, "ByVal") ||
 		formal.Optional.Text != "" || formal.ParamArray.Text != "" || !scalarDeclaration(formal) ||
 		!strings.EqualFold(formal.Type.Text, "String") {
-		return syntax.Item{}, false
+		return false
 	}
 	key := strings.ToLower(proc.Name.Text)
 	defs := r.moduleNames.procedures[key]
 	if len(defs) != 1 || defs[0].Name != proc.Name || defs[0].Type != proc.Type || defs[0].Span != proc.Span ||
 		defs[0].Kind != syntax.Function || defs[0].Private != proc.Private || len(r.moduleNames.variables[key]) != 0 {
-		return syntax.Item{}, false
+		return false
 	}
 	for _, name := range r.unknownModuleNames {
 		if name.Span.Source() == proc.Span.Source() && strings.EqualFold(name.Text, proc.Name.Text) {
-			return syntax.Item{}, false
+			return false
 		}
 	}
+	return true
+}
+
+// Prove the existing single-concatenation shape independently of the chain.
+func (r *Result) stringResultConcat(proc, item syntax.Item) (syntax.Item, bool) {
+	if !r.stringResultAssignment(proc, item) {
+		return syntax.Item{}, false
+	}
+	root, formal := item.Arithmetic, proc.Parameters[0]
 	for _, e := range []*syntax.Expression{root.Left, root.Right} {
 		if e == nil || e.Left != nil || e.Right != nil || e.Call != nil || len(e.ArrayIndices) != 0 ||
 			e.Qualifier != (syntax.Atom{}) || e.Member != (syntax.Atom{}) || e.Operator != (syntax.Atom{}) ||
@@ -298,12 +319,7 @@ func (r *Result) stringResultConcat(proc, item syntax.Item) (syntax.Item, bool) 
 	return d, ok && d.Name == unique.Name && d.Type == unique.Type && scalarDeclaration(d) && d.Type.Span.Source() == src
 }
 
-func (m *boundModule) validStringConcat(r *Result, module syntax.Module, proc, item syntax.Item, e *checkedExpression) bool {
-	d, ok := r.stringResultConcat(proc, item)
-	owner := boundID{proc.Name.Span, boundProcedureRole}
-	if !ok || m.symbols[owner].private != proc.Private || e.left == nil || e.right == nil {
-		return false
-	}
+func uniqueStringResultMember(module syntax.Module, proc syntax.Item) bool {
 	count := 0
 	for _, member := range module.Items {
 		switch member.Kind {
@@ -317,7 +333,13 @@ func (m *boundModule) validStringConcat(r *Result, module syntax.Module, proc, i
 			}
 		}
 	}
-	if count != 1 {
+	return count == 1
+}
+
+func (m *boundModule) validStringConcat(r *Result, module syntax.Module, proc, item syntax.Item, e *checkedExpression) bool {
+	d, ok := r.stringResultConcat(proc, item)
+	owner := boundID{proc.Name.Span, boundProcedureRole}
+	if !ok || m.symbols[owner].private != proc.Private || e.left == nil || e.right == nil || !uniqueStringResultMember(module, proc) {
 		return false
 	}
 	other := e.right
