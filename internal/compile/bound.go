@@ -50,15 +50,17 @@ type boundSymbol struct {
 // checks. Only operations below carry checked binding facts. Diagnostics/holes
 // prevent the declaration inventory from masquerading as a verified program.
 type boundModule struct {
-	source         source.Snapshot
-	original       *boundSourceEvidence // Independent source and checked witnesses for actual preparation.
-	symbols        map[boundID]boundSymbol
-	procedures     []boundProcedure
-	coverage       boundCoverage // Static binding/type/shape coverage only; never implies executable support.
-	execution      boundExecutionSupport
-	byrefArguments []boundByRefArgument        // Static locations, never runtime aliases or proof of executable support.
-	mixedSites     map[source.Span]source.Span // Named statement to original RHS, independently of procedure proofs.
-	mixedCalls     map[source.Span]*Call
+	source          source.Snapshot
+	original        *boundSourceEvidence // Independent source and checked witnesses for actual preparation.
+	symbols         map[boundID]boundSymbol
+	procedures      []boundProcedure
+	coverage        boundCoverage // Static binding/type/shape coverage only; never implies executable support.
+	execution       boundExecutionSupport
+	byrefArguments  []boundByRefArgument        // Static locations, never runtime aliases or proof of executable support.
+	mixedSites      map[source.Span]source.Span // Named statement to original RHS, independently of procedure proofs.
+	mixedCalls      map[source.Span]*Call
+	selectorOrigins map[boundID]map[source.Span]selectorFormal
+	selectorCalls   []selectorCall
 }
 
 // Execution support is tracked separately from static coverage. A complete
@@ -617,6 +619,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	var stringChains []stringChainEvidence
 	var mixedNamed []mixedProof
 	var mixedDeclarations moduleDeclarations
+	m.indexSelectorOrigins(r)
 	m.indexMixedCalls(r)
 	var unbound map[source.Span]mixedOrigin
 	if len(r.mixedNamed) != 0 {
@@ -691,6 +694,9 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			} else if item.Kind == syntax.SingleCase {
 				b := &boundIf{contextType: "Boolean", elseSite: item.Else, endSite: item.End}
 				c := conditions[item.Span]
+				if f, ok := r.selectorOrigins[item.Span]; ok && !f.resultAssignments(item, values) {
+					c.conversion = nil
+				}
 				if proof, ok := m.bindCase(*proc, item, c, b); ok {
 					proof.index = len(out)
 					cases = append(cases, proof)
@@ -812,6 +818,13 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		p.stringChains = stringChains
 		p.mixedNamed = mixedNamed
 		p.cases = cases
+		if m.coverage.complete() && len(m.selectorOrigins) != 0 {
+			if site := m.forbiddenSelectorCall(&p); site.HasLocation() {
+				m.coverage.holes = append(m.coverage.holes, site)
+			} else if site := m.invalidSelectorOrigin(&p); site.HasLocation() {
+				m.coverage.holes = append(m.coverage.holes, site)
+			}
+		}
 		m.procedures = append(m.procedures, p)
 	}
 	if len(unbound) != 0 && m.coverage.complete() {

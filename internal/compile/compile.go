@@ -138,6 +138,7 @@ type Jump struct {
 // Result keeps independently proven violations separate from incomplete checks.
 // No result here constitutes whole-language acceptance or reference evidence.
 type Result struct {
+	selectorOrigins     map[source.Span]selectorFormal
 	ir                  *boundModule
 	mixedNamed          map[source.Span]mixedOrigin
 	moduleNames         moduleDeclarations // Same-module namespace only; no lower-tier absence claim.

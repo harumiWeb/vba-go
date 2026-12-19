@@ -54,6 +54,14 @@ It reports unsupported forms explicitly. Runtime errors, unsupported behavior,
 cancellation, resource limits and internal failures remain distinct. There is no
 claim of complete coercion, locale, object-lifetime, host or language coverage.
 
+The finite [String selector example](internal/compile/testdata/formal-string-selector.bas)
+compares the sole required explicit scalar `ByVal String` parameter of a Public
+Function returning Long with one literal Case and a final Else under default Binary
+comparison. It reads the raw parameter: `"A"` returns 3 and `" A "` returns 7.
+Only this parameter-selector route is entry-only; existing preceding-local String
+selectors and their eligible helper calls retain their behavior. General Case syntax,
+explicit comparison modes and additional signatures remain outside this extension.
+
 Read [architecture](docs/architecture.md), [specification inventory](conformance/spec/README.md),
 and [public verification scope](conformance/PUBLIC_SCOPE.md). Saved Microsoft
 observations, workbooks, raw logs and capture tooling are not distributed here.

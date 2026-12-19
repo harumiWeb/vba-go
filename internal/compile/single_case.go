@@ -13,6 +13,7 @@ import (
 // Keep source identity independent of the mutable symbol and operation
 // tables. No CST nodes, guest values or additional runtime slots.
 type caseEvidence struct {
+	formal                       selectorFormal
 	index                        int
 	owner, local                 boundID
 	procedure, span, declaration source.Span
@@ -122,7 +123,7 @@ func caseBodySource(proc, item syntax.Item) caseEvidence {
 }
 
 // Recheck the original declaration and statement at assembly. In particular
-// a same-name parameter or later array cannot supply the selector ID.
+// distinguish a parameter from a preceding Dim even though both are Local.
 func caseSource(proc, item syntax.Item) (caseEvidence, bool) {
 	if item.Kind != syntax.SingleCase || syntax.UnverifiedScope(item) || item.Condition != nil ||
 		(proc.Kind != syntax.Function && proc.Kind != syntax.Sub) || !caseSites(proc.Span, proc.Name) {
@@ -130,14 +131,20 @@ func caseSource(proc, item syntax.Item) (caseEvidence, bool) {
 	}
 	c := *item.Case
 	d, ok := uniqueProcedureScalar(proc, item, c.Selector.Text)
-	if !ok || d.PassingMode != syntax.UnknownPassingMode || d.Passing != (syntax.Atom{}) ||
-		d.Optional != (syntax.Atom{}) || !strings.EqualFold(d.Type.Text, "String") ||
+	if !ok || !strings.EqualFold(d.Type.Text, "String") ||
 		!caseSites(d.Span, d.Name, d.Type) || !caseSites(proc.Span, proc.Name, d.Name, d.Type, c.Selector, item.End) ||
 		!caseSites(item.Span, c.Selector, c.Header, item.Else, item.End) || !caseSites(c.Header.Span, c.Literal) {
 		return caseEvidence{}, false
 	}
+	parameter := len(proc.Parameters) == 1 && proc.Parameters[0].Name == d.Name
 	_, headerEnd := proc.Name.Span.Bounds()
-	if proc.Kind == syntax.Function {
+	if parameter {
+		if !selectorParameter(proc, d, item) {
+			return caseEvidence{}, false
+		}
+	} else if d.PassingMode != syntax.UnknownPassingMode || d.Passing != (syntax.Atom{}) || d.Optional != (syntax.Atom{}) {
+		return caseEvidence{}, false
+	} else if proc.Kind == syntax.Function {
 		if !caseSites(proc.Span, proc.Name, proc.Type, d.Name) {
 			return caseEvidence{}, false
 		}
@@ -154,24 +161,35 @@ func caseSource(proc, item syntax.Item) (caseEvidence, bool) {
 		start >= selectorStart || end != endSelect || caseStart >= literalStart || literalEnd != caseEnd {
 		return caseEvidence{}, false
 	}
-	found := false
+	found, direct := parameter, false
 	for _, stmt := range proc.Body {
 		if stmt.Kind == syntax.Label || stmt.Kind == syntax.GoTo {
 			return caseEvidence{}, false
 		}
-		if stmt.Span == item.Span && !found {
-			return caseEvidence{}, false
+		if stmt.Span == item.Span {
+			if direct || !found || stmt.Kind != syntax.SingleCase || stmt.Case == nil || *stmt.Case != c {
+				return caseEvidence{}, false
+			}
+			direct = true
 		}
 		if stmt.Kind == syntax.Local && stmt.Name == d.Name && stmt.Span == d.Span {
 			found = true
 		}
 	}
-	if !found {
+	if !direct {
 		return caseEvidence{}, false
 	}
 	p := caseBodySource(proc, item)
 	p.local, p.declaration = boundID{d.Name.Span, boundLocalRole}, d.Span
 	p.variable, p.typ = d.Name, d.Type
+	if parameter {
+		p.local.role = boundParameterRole
+		p.formal = selectorFormal{
+			owner: p.owner, id: p.local, ordinal: 0, procedure: proc.Span, declaration: d.Span,
+			name: proc.Name, result: proc.Type, variable: d.Name, typ: d.Type, passing: d.Passing, mode: d.PassingMode,
+			site: item.Span, clause: c, otherwise: item.Else, end: item.End,
+		}
+	}
 	return p, len(p.yes) > 0 && len(p.no) > 0
 }
 
@@ -180,7 +198,7 @@ func caseSource(proc, item syntax.Item) (caseEvidence, bool) {
 func checkSingleCase(r *Result, proc, item syntax.Item) *caseEvidence {
 	proof, ok := caseSource(proc, item)
 	if !ok || !r.moduleNames.complete || !r.moduleNames.explicit {
-		r.gapWithReason(diagnostic.Unverified, "compile.case-condition-unverified", item.Span, "Case requires default comparison and one preceding scalar String local")
+		r.gapWithReason(diagnostic.Unverified, "compile.case-condition-unverified", item.Span, "Case requires default comparison and a supported scalar String local or entry parameter")
 		return nil
 	}
 	c := proof.clause
@@ -191,6 +209,12 @@ func checkSingleCase(r *Result, proc, item syntax.Item) *caseEvidence {
 		r.gap("compile.case-condition-unverified", c.Header.Span, "Case operands lack checked String equality")
 		return nil
 	}
+	if proof.formal != (selectorFormal{}) {
+		if r.selectorOrigins == nil {
+			r.selectorOrigins = make(map[source.Span]selectorFormal)
+		}
+		r.selectorOrigins[item.Span] = proof.formal
+	}
 	r.conditions = append(r.conditions, checkedCondition{
 		span: item.Span, value: e, conversion: &letConversion{"Boolean", "Boolean"}, singleCase: &proof,
 	})
@@ -198,7 +222,7 @@ func checkSingleCase(r *Result, proc, item syntax.Item) *caseEvidence {
 }
 
 func (p caseEvidence) sameSource(q *caseEvidence) bool {
-	return q != nil && p.owner == q.owner && p.local == q.local && p.procedure == q.procedure &&
+	return q != nil && p.formal == q.formal && p.owner == q.owner && p.local == q.local && p.procedure == q.procedure &&
 		p.span == q.span && p.declaration == q.declaration && p.kind == q.kind && p.private == q.private && p.name == q.name &&
 		p.result == q.result && p.variable == q.variable && p.typ == q.typ && p.clause == q.clause &&
 		p.otherwise == q.otherwise && p.end == q.end && slices.Equal(p.yes, q.yes) && slices.Equal(p.no, q.no)
@@ -216,14 +240,13 @@ func (p caseEvidence) symbolsMatch(m *boundModule) bool {
 	start, _ := p.span.Bounds()
 	if p.procedure.Source() != m.source || p.span.Source() != m.source ||
 		p.declaration.Source() != m.source || declEnd >= start || !caseSites(p.declaration, p.variable, p.typ) ||
-		p.owner != (boundID{p.name.Span, boundProcedureRole}) || p.local != (boundID{p.variable.Span, boundLocalRole}) ||
+		p.owner != (boundID{p.name.Span, boundProcedureRole}) || !p.selectorSymbol(local) ||
 		owner.id != p.owner || owner.owner != p.owner || owner.kind != p.kind || owner.private != p.private ||
 		owner.name != p.name || owner.typ != p.result || local.id != p.local || local.owner != p.owner ||
 		local.kind != syntax.Local || local.name != p.variable || local.typ != p.typ ||
 		!strings.EqualFold(local.typ.Text, "String") || !strings.EqualFold(local.name.Text, p.clause.Selector.Text) ||
 		local.dynamicArray || len(local.arrayDimensions) != 0 || local.arrayBounds != (syntax.Atom{}) ||
-		local.paramArray != (syntax.Atom{}) || local.optional != (syntax.Atom{}) ||
-		local.passingMode != syntax.UnknownPassingMode || local.passing != (syntax.Atom{}) {
+		local.paramArray != (syntax.Atom{}) || local.optional != (syntax.Atom{}) || local.defaultValue != (syntax.Atom{}) {
 		return false
 	}
 	for id, s := range m.symbols {
@@ -413,6 +436,8 @@ func (m *boundModule) bindCase(proc, item syntax.Item, c checkedCondition, b *bo
 	p, ok := caseSource(proc, item)
 	e := &c.value
 	if !ok || c.span != p.span || !p.sameSource(c.singleCase) || !p.symbolsMatch(m) ||
+		m.selectorOrigins[p.owner][p.span] != p.formal ||
+		p.formal != (selectorFormal{}) && !p.matchesResult(m, boundID{proc.Name.Span, boundResultRole}) ||
 		c.conversion == nil || *c.conversion != (letConversion{"Boolean", "Boolean"}) ||
 		!caseExpression(e) || e.kind != syntax.ComparisonExpression || e.site != p.clause.Header ||
 		e.declaration != (syntax.Atom{}) || e.stringComparison != "=" || e.typ != "Boolean" || e.operandType != "String" ||
@@ -532,6 +557,10 @@ func (p caseEvidence) matchesBranch(m *boundModule, ops []boundOperation, sites 
 			op.loop != nil || op.doWhile != nil || op.jump != nil || op.exit != nil || op.label != nil || op.redim != nil {
 			return false
 		}
+		if p.formal != (selectorFormal{}) && strings.EqualFold(site.target.Text, p.name.Text) &&
+			a.target.id != (boundID{p.name.Span, boundResultRole}) {
+			return false
+		}
 		if a.integer != nil {
 			n, ok := smallInteger(site.value.Text)
 			if !ok || a.integer.Integer != n || site.kind != syntax.Assignment || len(p.rhs[site.span]) != 0 ||
@@ -575,6 +604,9 @@ func (p caseEvidence) matchesResult(m *boundModule, result boundID) bool {
 // Validate again before slot assignment, even when the module was complete
 // at assembly. A lost branch or redirected load must not become an ordinary If.
 func (m *boundModule) validateCases(proc *boundProcedure) error {
+	if site := m.invalidSelectorOrigin(proc); site.HasLocation() {
+		return unsupported("Select Case entry no longer matches its source", site)
+	}
 	// Losing the evidence list cannot turn a tokenless comparison into an
 	// explicit If. Only direct procedure children can own this origin.
 	count := 0

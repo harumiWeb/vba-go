@@ -434,7 +434,6 @@ func TestIssue72SingleStringCaseBoundaries(t *testing.T) {
 		{"qualified-selector", "Select Case mark", "Select Case SingleCase.mark"},
 		{"parenthesized-selector", "Select Case mark", "Select Case (mark)"},
 		{"call-selector", "Select Case mark", "Select Case Trim$(row)"},
-		{"parameter-selector", "Select Case mark", "Select Case row"},
 		{"undeclared-selector", "Select Case mark", "Select Case missingMark"},
 		{"dynamic-array-selector", "Dim mark As String\n" + issue72Init, "Dim mark() As String"},
 		{"fixed-length-selector", "Dim mark As String\n" + issue72Init, "Dim mark As String * 1"},
@@ -461,7 +460,7 @@ func TestIssue72SingleStringCaseBoundaries(t *testing.T) {
 					"branch-call", "byref-call-case", "byref-call-else", "direct-value-call", "non-string-selector":
 					r := issue72Checked(t, mode.check, text)
 					issue72RequireRejectedSelect(t, r, issue72SelectSpan(t, r.ir.source))
-				case "parameter-selector", "undeclared-selector", "dynamic-array-selector", "late-selector":
+				case "undeclared-selector", "dynamic-array-selector", "late-selector":
 					r := issue72Checked(t, mode.check, text)
 					site := issue72SelectSpan(t, r.ir.source)
 					issue72RequireSelectReachesBinding(t, r.ir.source, site)

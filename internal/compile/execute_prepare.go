@@ -64,6 +64,9 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 	}
 	var visit func(*boundProcedure) error
 	visit = func(procedure *boundProcedure) error {
+		if err := m.validateSelectorCalls(procedure); err != nil {
+			return err
+		}
 		if seen[procedure.id] {
 			return nil
 		}
@@ -99,6 +102,9 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 					return unsupported("reachable call target is outside the checked module", call.fact.Span)
 				}
 				targetSymbol := m.symbols[target.id]
+				if m.hasFormalSelector(target.id) {
+					return unsupported(selectorCallMessage, call.fact.Span)
+				}
 				if targetSymbol.kind == syntax.Sub {
 					if !call.fact.byrefStaticComplete || call.result != (boundID{}) {
 						return unsupported("reachable Sub call lacks complete direct ByRef bindings", call.fact.Span)
@@ -271,8 +277,19 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 			proc = candidate
 		}
 	}
-	if proc == nil || proc.result == (boundID{}) {
+	if proc == nil {
 		return nil, nil, nil, unsupported("Function has no checked result", source.Span{})
+	}
+	// Formal-origin Case identity has its own original site. Validate it
+	// before generic signature checks can report an unrelated local atom.
+	if err := m.validateFormalSelectorPreparation(proc); err != nil {
+		return nil, nil, nil, err
+	}
+	if proc.result == (boundID{}) {
+		return nil, nil, nil, unsupported("Function has no checked result", source.Span{})
+	}
+	if isCallee && m.hasFormalSelector(proc.id) {
+		return nil, nil, nil, unsupported(selectorCallMessage, proc.span)
 	}
 	procedureSymbol := m.symbols[proc.id]
 	if procedureSymbol.kind != syntax.Function || procedureSymbol.private && !isCallee {
@@ -418,7 +435,13 @@ func prepareNoArgumentSubWithTargets(m *boundModule, id boundID, callTargets map
 }
 
 func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Location, error) {
+	if err := m.validateFormalSelectorPreparation(proc); err != nil {
+		return nil, err
+	}
 	if err := m.validateMixedNamed(proc); err != nil {
+		return nil, err
+	}
+	if err := m.validateSelectorCalls(proc); err != nil {
 		return nil, err
 	}
 	if err := m.validateCases(proc); err != nil {

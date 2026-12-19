@@ -47,6 +47,13 @@ validを意味しません。JSON schema 1/2/3はローカル契約です。lowe
 入力ごとの適用条件の下で扱います。未対応を明示し、guest実行時エラー、未対応、cancel、資源上限、
 内部失敗を区別します。全coercion・locale・object lifetime・host・言語網羅は主張しません。
 
+限定された[String selector例](internal/compile/testdata/formal-string-selector.bas)では、
+Longを返すPublic Functionの唯一の必須・明示・scalar `ByVal String`仮引数を、
+既定Binaryで単一の文字列リテラルCaseと末尾Elseに分類します。元の仮引数を読むため、
+`"A"`は3、`" A "`は7です。この仮引数selector経路だけを公開入口に限定し、
+既存の先行String局所selectorと適格helper呼び出しの動作は維持します。
+Case全般、明示比較mode、追加署名はこの拡張の範囲外です。
+
 [設計](docs/architecture.md)、[仕様inventory](conformance/spec/README.md)、
 [公開検証範囲](conformance/PUBLIC_SCOPE.md)を参照してください。Microsoft実機観測、ブック、
 rawログ、実機採取ツールは含めません。合成比較はOracle replayの代替証明ではありません。
