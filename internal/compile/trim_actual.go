@@ -22,6 +22,7 @@ type trimActualEvidence struct {
 	target, value, member, actual, trim   syntax.Atom
 	leaf                                  syntax.Atom
 	leafKind                              syntax.ExpressionKind
+	arrayCandidate                        bool // Normalizer's optional index-shaped syntax; never an array binding.
 	leafDeclaration                       longLocalDeclaration
 }
 
@@ -119,12 +120,19 @@ func (r *Result) trimActualSource(proc, call syntax.Item) (trimActualEvidence, b
 		return p, false
 	}
 	l := expressionForStringCallArgument(leaf)
+	// The parser's arithmetic-only index candidate admits a bare name, but
+	// deliberately does not normalize an ordinary String literal as an index.
+	var indices []*syntax.Expression
+	if l.Kind == syntax.NameExpression {
+		indices = []*syntax.Expression{{Kind: syntax.NameExpression, Site: leaf.Value}}
+	}
 	if l.Kind != syntax.NameExpression && l.Kind != syntax.StringExpression ||
 		!reflect.DeepEqual(l, &syntax.Expression{Kind: l.Kind, Site: leaf.Value}) ||
-		len(e.ArrayIndices) != 1 || !reflect.DeepEqual(e.ArrayIndices[0], l) {
+		!reflect.DeepEqual(e.ArrayIndices, indices) || len(indices) > 1 || len(indices) == 1 && !reflect.DeepEqual(indices[0], l) {
 		return p, false
 	}
 	p.actual, p.trim, p.leaf, p.leafKind = a.Value, inner.Name, leaf.Value, l.Kind
+	p.arrayCandidate = len(indices) == 1
 	if l.Kind == syntax.StringExpression {
 		if _, ok := decodeStringLiteral(l.Site.Text); !ok {
 			return p, false
@@ -268,9 +276,12 @@ func (p trimActualEvidence) matchesCall(c *Call) bool {
 		return false
 	}
 	l := inner.Arguments[0]
+	indices := []*syntax.Expression(nil)
+	if p.arrayCandidate {
+		indices = []*syntax.Expression{{Kind: p.leafKind, Site: p.leaf}}
+	}
 	return l.Label == (syntax.Atom{}) && l.Omitted == (syntax.Atom{}) && l.Group == nil && l.Value == p.leaf &&
-		reflect.DeepEqual(expressionForStringCallArgument(l), &syntax.Expression{Kind: p.leafKind, Site: p.leaf}) &&
-		len(e.ArrayIndices) == 1 && reflect.DeepEqual(e.ArrayIndices[0], &syntax.Expression{Kind: p.leafKind, Site: p.leaf})
+		reflect.DeepEqual(expressionForStringCallArgument(l), &syntax.Expression{Kind: p.leafKind, Site: p.leaf}) && reflect.DeepEqual(e.ArrayIndices, indices)
 }
 
 func (p trimActualEvidence) assignmentCall(a *ValueAssignment) *Call {

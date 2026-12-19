@@ -187,6 +187,31 @@ func TestTrimActualLocalAndEachEdgeStructure(t *testing.T) {
 	}
 }
 
+func TestTrimActualLiteralOriginalStructure(t *testing.T) {
+	for _, tc := range []struct {
+		literal string
+		want    int32
+	}{{`" 猫😀 "`, 3}, {`""`, 0}, {`" A "`, 1}} {
+		text := strings.Replace(trimActualText(t), "Trim$(row)", "Trim$("+tc.literal+")", 1)
+		for _, mode := range issue72Modes {
+			r := issue72Checked(t, mode.check, text)
+			if !r.ir.coverage.complete() || len(r.ir.original.trimActuals) != 1 {
+				raw := r.ir.original.module.Items[1].Body[0].Expression.Arguments[0].Expression
+				t.Fatalf("literal gaps: %+v %+v raw=%+v inner=%+v leaf=%+v", r.Gaps, r.Violations, raw, raw.Call, raw.Call.Arguments[0])
+			}
+			for _, p := range r.ir.original.trimActuals {
+				if p.leafKind != syntax.StringExpression || p.leaf.Text != tc.literal || p.leafDeclaration != (longLocalDeclaration{}) || p.arrayCandidate {
+					t.Fatalf("literal source witness: %+v", p)
+				}
+			}
+			got, err := ExecuteFunction(t.Context(), issue72Input(text), "Main", issue72Args("unused"), 100000, mode.mode)
+			if err != nil || got.Value != (ExecutionValue{Type: "Long", Long: tc.want}) {
+				t.Fatalf("literal %s: %+v %v", tc.literal, got, err)
+			}
+		}
+	}
+}
+
 func TestTrimActualNormalSourceBoundaries(t *testing.T) {
 	base := trimActualText(t)
 	for name, text := range map[string]string{
