@@ -17,9 +17,11 @@ type boundSourceEvidence struct {
 }
 
 func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvidence {
-	proof := &boundSourceEvidence{module: module, checks: *r}
-	proof.checks.ir = nil
-	proof.checks.ValueAssignments = slices.Clone(r.ValueAssignments)
+	proof := &boundSourceEvidence{module: module, checks: Result{
+		moduleNames:        r.moduleNames,
+		unknownModuleNames: slices.Clone(r.unknownModuleNames),
+		ValueAssignments:   slices.Clone(r.ValueAssignments),
+	}}
 	for i := range proof.checks.ValueAssignments {
 		a := &proof.checks.ValueAssignments[i]
 		if a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && a.expression != nil {
