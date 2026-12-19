@@ -319,6 +319,9 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 			return nil, nil, nil, unsupported("Function requires a required ByVal Long parameter or one String entry parameter", formal.name.Span)
 		}
 	}
+	if err := m.validateStringResultPreparation(proc); err != nil {
+		return nil, nil, nil, err
+	}
 	locations, err := procedureLocations(m, proc)
 	if err != nil {
 		return nil, nil, nil, err

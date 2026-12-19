@@ -51,6 +51,7 @@ type boundSymbol struct {
 // prevent the declaration inventory from masquerading as a verified program.
 type boundModule struct {
 	source         source.Snapshot
+	original       *boundSourceEvidence // Independent source and checked witnesses for actual preparation.
 	symbols        map[boundID]boundSymbol
 	procedures     []boundProcedure
 	coverage       boundCoverage // Static binding/type/shape coverage only; never implies executable support.
@@ -469,6 +470,7 @@ func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment)
 func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol) *boundModule {
 	m := &boundModule{
 		source:    module.Source,
+		original:  retainBoundSourceEvidence(module, r),
 		symbols:   symbols,
 		coverage:  boundCoverage{gaps: slices.Clone(r.Gaps), violations: slices.Clone(r.Violations)},
 		execution: boundExecutionSupport{state: boundExecutionNotImplemented},

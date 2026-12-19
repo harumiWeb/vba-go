@@ -1,11 +1,180 @@
 package compile
 
 import (
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/source"
 	"github.com/harumiWeb/vba-go/internal/syntax"
 )
+
+// These witnesses are retained independently of the mutable Bound operations
+// and their association pointers. Absence is never permission to skip a proof.
+type boundSourceEvidence struct {
+	module syntax.Module
+	checks Result
+}
+
+func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvidence {
+	proof := &boundSourceEvidence{module: module, checks: *r}
+	proof.checks.ir = nil
+	proof.checks.ValueAssignments = slices.Clone(r.ValueAssignments)
+	for i := range proof.checks.ValueAssignments {
+		a := &proof.checks.ValueAssignments[i]
+		if a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && a.expression != nil {
+			// The selected contract has a root and two bare leaves. Copy them
+			// rather than retaining aliases to the association used by Bound.
+			a.expression = new(*a.expression)
+			if a.expression.left != nil {
+				a.expression.left = new(*a.expression.left)
+			}
+			if a.expression.right != nil {
+				a.expression.right = new(*a.expression.right)
+			}
+		}
+	}
+	return proof
+}
+
+// Run at the actual lowering boundary, including direct prepare helpers. The
+// source body determines every operation's ancestry and ordinal; a source span
+// by itself cannot prove that an operation still occupies its author's place.
+func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
+	fail := func(span source.Span) error {
+		return unsupported("String result preparation lacks matching source, checked and Bound evidence", span)
+	}
+	if m.original == nil || m.original.module.Source != m.source {
+		return fail(p.span)
+	}
+	var proc *syntax.Item
+	for i := range m.original.module.Items {
+		item := &m.original.module.Items[i]
+		if item.Kind == syntax.Function && (boundID{item.Name.Span, boundProcedureRole}) == p.id {
+			if proc != nil {
+				return fail(p.span)
+			}
+			proc = item
+		}
+	}
+	if proc == nil {
+		return fail(p.span)
+	}
+	if !strings.EqualFold(proc.Type.Text, "String") {
+		return nil
+	}
+	if p.span != proc.Span || p.result != (boundID{proc.Name.Span, boundResultRole}) || len(p.parameters) != len(proc.Parameters) {
+		return fail(p.span)
+	}
+	for i, formal := range proc.Parameters {
+		if p.parameters[i] != (boundID{formal.Name.Span, boundParameterRole}) {
+			return fail(formal.Name.Span)
+		}
+	}
+	// Compare the complete declaration records, including role, owner, type,
+	// passing mode and source snapshot; no invented same-span local is a result.
+	originalSymbols := boundSymbols(m.original.module)
+	for id, symbol := range originalSymbols {
+		if symbol.owner == p.id && !reflect.DeepEqual(m.symbols[id], symbol) {
+			return fail(symbol.name.Span)
+		}
+	}
+	for id, symbol := range m.symbols {
+		if symbol.owner == p.id {
+			if _, ok := originalSymbols[id]; !ok {
+				return fail(symbol.name.Span)
+			}
+		}
+	}
+	var walk func([]syntax.Item, []boundOperation) error
+	walk = func(items []syntax.Item, ops []boundOperation) error {
+		index := 0
+		for _, item := range items {
+			if item.Kind == syntax.Local {
+				continue
+			}
+			if index >= len(ops) || ops[index].span != item.Span {
+				return fail(item.Span)
+			}
+			op := ops[index]
+			index++
+			// An operation must not hide a second payload that lowerOperations
+			// might select instead of the one matched to the source statement.
+			payloads := 0
+			for _, present := range []bool{op.assignment != nil, op.call != nil, op.jump != nil, op.label != nil, op.branch != nil, op.loop != nil, op.doWhile != nil, op.exit != nil, op.redim != nil} {
+				if present {
+					payloads++
+				}
+			}
+			if payloads != 1 {
+				return fail(item.Span)
+			}
+			switch item.Kind {
+			case syntax.BlockIf:
+				if op.branch == nil || op.branch.elseSite != item.Else || op.branch.endSite != item.End {
+					return fail(item.Span)
+				}
+				if err := walk(item.Body, op.branch.then); err != nil {
+					return err
+				}
+				if err := walk(item.Alternative, op.branch.otherwise); err != nil {
+					return err
+				}
+			case syntax.ForNext:
+				if op.loop == nil {
+					return fail(item.Span)
+				}
+				if err := walk(item.Body, op.loop.body); err != nil {
+					return err
+				}
+			case syntax.DoWhile, syntax.DoUntil:
+				if op.doWhile == nil || op.doWhile.until != (item.Kind == syntax.DoUntil) {
+					return fail(item.Span)
+				}
+				if err := walk(item.Body, op.doWhile.body); err != nil {
+					return err
+				}
+			default:
+				if op.branch != nil || op.loop != nil || op.doWhile != nil {
+					return fail(item.Span)
+				}
+			}
+			if !mayReadStringResult(item.Arithmetic, nil, proc.Name) {
+				continue
+			}
+			var checked *ValueAssignment
+			for i := range m.original.checks.ValueAssignments {
+				a := &m.original.checks.ValueAssignments[i]
+				if a.Span == item.Span {
+					if checked != nil {
+						return fail(item.Span)
+					}
+					checked = a
+				}
+			}
+			if checked == nil || op.assignment == nil || !reflect.DeepEqual(op.assignment.association, checked) {
+				return fail(item.Span)
+			}
+			ctx, ok := m.resultContext(proc, &item, checked)
+			if !ok || ctx.mode != stringResultRoot || !m.validStringConcat(&m.original.checks, m.original.module, *proc, item, checked.expression) {
+				return fail(item.Span)
+			}
+			value, ok := makeBoundOperand(checked.expression, m.symbols, ctx)
+			expected := boundAssignment{
+				target: boundLocation{id: p.result, site: item.Name, typ: "String"},
+				value:  value, association: checked, conversion: letConversion{"String", "String"},
+			}
+			if !ok || !reflect.DeepEqual(*op.assignment, expected) {
+				return fail(item.Span)
+			}
+		}
+		if index != len(ops) {
+			return fail(ops[index].span)
+		}
+		return nil
+	}
+	return walk(proc.Body, p.operations)
+}
 
 func retainedModuleDeclaration(item syntax.Item, src source.Snapshot) bool {
 	return item.Kind == syntax.Unknown && item.Name.Text != "" && item.Type.Text != "" &&
