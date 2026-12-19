@@ -212,6 +212,26 @@ func TestTrimActualLiteralOriginalStructure(t *testing.T) {
 	}
 }
 
+func TestTrimActualWithExistingNamedCall(t *testing.T) {
+	text := "Option Explicit\nPublic Function Main(ByVal row As String) As Long\nDim width As Long\nwidth = WidthOf(Trim$(row))\nMain = EchoCount(token:=row, count:=width)\nEnd Function\nPrivate Function WidthOf(ByVal token As String) As Long\nWidthOf = Len(token)\nEnd Function\nPrivate Function EchoCount(ByVal token As String, ByVal count As Long) As Long\nEchoCount = count\nEnd Function\n"
+	for _, mode := range issue72Modes {
+		r := issue72Checked(t, mode.check, text)
+		if !r.ir.coverage.complete() || len(r.Calls) != 2 || len(r.ir.original.checks.Calls) != 2 {
+			t.Fatalf("combined normal calls: %+v %+v", r.Gaps, r.Violations)
+		}
+		for i := range r.Calls {
+			original, retained := &r.Calls[i], &r.ir.original.checks.Calls[i]
+			if len(original.Arguments) == 0 || !reflect.DeepEqual(original, retained) || &original.Arguments[0] == &retained.Arguments[0] || &original.associations[0] == &retained.associations[0] {
+				t.Fatal("new retention replaced existing independent named-call evidence")
+			}
+		}
+		got, err := ExecuteFunction(t.Context(), issue72Input(text), "Main", issue72Args(" 猫😀 "), 100000, mode.mode)
+		if err != nil || got.Value != (ExecutionValue{Type: "Long", Long: 3}) {
+			t.Fatalf("combined normal calls: %+v %v", got, err)
+		}
+	}
+}
+
 func TestTrimActualNormalSourceBoundaries(t *testing.T) {
 	base := trimActualText(t)
 	for name, text := range map[string]string{

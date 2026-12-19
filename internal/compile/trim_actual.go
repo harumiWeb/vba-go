@@ -233,7 +233,10 @@ func retainTrimActuals(dst *boundSourceEvidence, src *Result) {
 	if len(dst.trimActuals) == 0 {
 		return
 	}
-	dst.checks.Calls = slices.Clone(src.Calls)
+	// Preserve any independent named-call copies already retained above.
+	if dst.checks.Calls == nil {
+		dst.checks.Calls = slices.Clone(src.Calls)
+	}
 	for i := range dst.checks.Calls {
 		if trimExpressionCall(&src.Calls[i]) {
 			dst.checks.Calls[i] = *cloneTrimCall(&src.Calls[i])
