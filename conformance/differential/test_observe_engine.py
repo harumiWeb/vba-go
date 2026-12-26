@@ -7,19 +7,35 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from time import sleep
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from compare_compile import compare, digest, load, validate
 from observe_engine import FIXTURES, REPO, fixture_case, observe
+
+
+def _cleanup_probe_dir(directory, probe, *, windows):
+    for delay in (0.05, 0.10, 0.20, 0.40):
+        try:
+            directory.cleanup()
+        except PermissionError as exc:
+            if (not windows or getattr(exc, "winerror", None) != 32
+                    or not isinstance(exc.filename, str) or Path(exc.filename) != probe):
+                raise
+        else:
+            return
+        sleep(delay)
+    directory.cleanup()
 
 
 class EngineObservationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(cls.temp.cleanup)
-        cls.probe = Path(cls.temp.name) / ("probe.exe" if os.name == "nt" else "probe")
+        windows = os.name == "nt"
+        cls.probe = Path(cls.temp.name) / ("probe.exe" if windows else "probe")
+        cls.addClassCleanup(_cleanup_probe_dir, cls.temp, cls.probe, windows=windows)
         subprocess.run([os.environ.get("VBA_GO_TOOL", "go"), "build", "-o", str(cls.probe),
                         "./internal/cmd/compileobserve"], cwd=REPO, check=True)
 
@@ -198,6 +214,86 @@ class EngineObservationTests(unittest.TestCase):
                                     capture_output=True, encoding="utf-8")
         self.assertEqual(comparison.returncode, 2)
         self.assertEqual(json.loads(comparison.stdout)["status"], "incomparable")
+
+
+class ProbeCleanupTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = Mock()
+        self.directory.name = "class-temp"
+        self.probe = Path(self.directory.name) / "probe.exe"
+
+    @staticmethod
+    def sharing_violation(path, *, winerror=32):
+        error = PermissionError(13, "cannot delete temporary file", str(path))
+        error.winerror = winerror
+        return error
+
+    @patch("test_observe_engine.sleep")
+    def test_immediate_success_does_not_wait(self, wait):
+        _cleanup_probe_dir(self.directory, self.probe, windows=True)
+        self.directory.cleanup.assert_called_once_with()
+        wait.assert_not_called()
+
+    @patch("test_observe_engine.sleep")
+    def test_windows_probe_sharing_violation_recovers(self, wait):
+        self.directory.cleanup.side_effect = [
+            self.sharing_violation(self.probe), self.sharing_violation(self.probe), None
+        ]
+        _cleanup_probe_dir(self.directory, self.probe, windows=True)
+        self.assertEqual(self.directory.cleanup.call_count, 3)
+        self.assertEqual(wait.call_args_list, [call(0.05), call(0.10)])
+
+    @patch("test_observe_engine.sleep")
+    def test_persistent_sharing_violation_propagates_after_four_retries(self, wait):
+        failures = [self.sharing_violation(self.probe) for _ in range(5)]
+        self.directory.cleanup.side_effect = failures
+        with self.assertRaises(PermissionError) as raised:
+            _cleanup_probe_dir(self.directory, self.probe, windows=True)
+        self.assertIs(raised.exception, failures[-1])
+        self.assertEqual(self.directory.cleanup.call_count, 5)
+        self.assertEqual(wait.call_args_list, [call(0.05), call(0.10), call(0.20), call(0.40)])
+
+    @patch("test_observe_engine.sleep")
+    def test_other_windows_cleanup_errors_propagate_immediately(self, wait):
+        for error in (
+                self.sharing_violation(self.probe.with_name("vba.exe")),
+                self.sharing_violation(Path("another-temp") / self.probe.name),
+                self.sharing_violation(self.probe, winerror=5),
+                PermissionError("no filename or Windows error code"),
+                RuntimeError("unrelated failure")):
+            with self.subTest(error=error):
+                self.directory.cleanup.reset_mock()
+                self.directory.cleanup.side_effect = error
+                with self.assertRaises(type(error)) as raised:
+                    _cleanup_probe_dir(self.directory, self.probe, windows=True)
+                self.assertIs(raised.exception, error)
+                self.directory.cleanup.assert_called_once_with()
+                wait.assert_not_called()
+
+    @patch("test_observe_engine.sleep")
+    def test_non_windows_keeps_single_cleanup_attempt(self, wait):
+        error = self.sharing_violation(self.probe)
+        self.directory.cleanup.side_effect = error
+        with self.assertRaises(PermissionError) as raised:
+            _cleanup_probe_dir(self.directory, self.probe, windows=False)
+        self.assertIs(raised.exception, error)
+        self.directory.cleanup.assert_called_once_with()
+        wait.assert_not_called()
+
+    def test_build_failure_keeps_class_cleanup_registered(self):
+        class BuildFailure(EngineObservationTests):
+            pass
+
+        self.addCleanup(BuildFailure.doClassCleanups)
+        error = subprocess.CalledProcessError(1, ["go", "build"])
+        with patch("test_observe_engine.tempfile.TemporaryDirectory", return_value=self.directory),                 patch("test_observe_engine.subprocess.run", side_effect=error):
+            with self.assertRaises(subprocess.CalledProcessError) as raised:
+                BuildFailure.setUpClass()
+        self.assertIs(raised.exception, error)
+        self.directory.cleanup.assert_not_called()
+        BuildFailure.doClassCleanups()
+        self.assertEqual(BuildFailure.tearDown_exceptions, [])
+        self.directory.cleanup.assert_called_once_with()
 
 
 if __name__ == "__main__":
