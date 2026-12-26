@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"reflect"
 	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/intrinsic"
@@ -266,9 +267,7 @@ func (p *stringChainEvidence) uniqueNames(m *boundModule, owner boundID) bool {
 	return true
 }
 
-// A copied operation may lose its result load independently of the checked
-// tree. Neither a surviving site nor a checked result read grants permission.
-func unwitnessedStringChain(op *boundOperation, origins map[source.Span]source.Span, header *boundSymbol) (source.Span, bool) {
+func stringChainOrigin(op *boundOperation, origins map[source.Span]source.Span) (source.Span, bool) {
 	a := op.assignment
 	if a == nil {
 		return source.Span{}, false
@@ -286,6 +285,20 @@ func unwitnessedStringChain(op *boundOperation, origins map[source.Span]source.S
 			return original, true
 		}
 	}
+	return source.Span{}, false
+}
+
+// A copied operation may lose its result load independently of the checked
+// tree. Neither a surviving site nor a checked result read grants permission.
+func unwitnessedStringChain(op *boundOperation, origins map[source.Span]source.Span, header *boundSymbol) (source.Span, bool) {
+	if site, ok := stringChainOrigin(op, origins); ok {
+		return site, true
+	}
+	a := op.assignment
+	if a == nil {
+		return source.Span{}, false
+	}
+	f := a.association
 	b := a.value.binary
 	nested := a.value.typ == "String" && b != nil && b.left.binary != nil
 	if f != nil && f.SourceType == "String" && (nested || checkedStringChainShape(f.expression)) {
@@ -308,7 +321,7 @@ func unwitnessedStringChain(op *boundOperation, origins map[source.Span]source.S
 
 // Called after validateLongLocals has checked structural revisits. Proof
 // indices refer to direct operations only, never to a branch or loop body.
-func (m *boundModule) validateStringChains(proc *boundProcedure) error {
+func (m *boundModule) validateStringChains(proc *boundProcedure, wraps map[int]*boundAssignment) error {
 	// Keep origin lookup independent of the consuming direct-index cursor,
 	// including when a copy has been moved to another procedure.
 	origins := make(map[source.Span]source.Span)
@@ -319,11 +332,26 @@ func (m *boundModule) validateStringChains(proc *boundProcedure) error {
 			origins[p.span], origins[p.nodes[4].site.Span] = p.span, p.span
 		}
 	}
+	if m.original != nil {
+		for span, proof := range m.original.stringResultWraps {
+			origins[span], origins[proof.nodes[4].site.Span] = span, span
+		}
+	}
 	header := m.symbols[proc.id]
-	var walk func([]boundOperation, []stringChainEvidence) error
-	walk = func(ops []boundOperation, proofs []stringChainEvidence) error {
+	var walk func([]boundOperation, []stringChainEvidence, bool) error
+	walk = func(ops []boundOperation, proofs []stringChainEvidence, direct bool) error {
 		for i := range ops {
 			op := &ops[i]
+			if direct && wraps[i] != nil {
+				expected := wraps[i]
+				if (len(proofs) != 0 && proofs[0].index == i) ||
+					*op != (boundOperation{span: expected.association.Span, assignment: op.assignment}) ||
+					!reflect.DeepEqual(op.assignment, expected) {
+					return unsupported("String wrapper lacks a matching direct operation", op.span)
+				}
+				delete(wraps, i)
+				continue
+			}
 			if len(proofs) != 0 && proofs[0].index == i {
 				p := &proofs[0]
 				proofs = proofs[1:]
@@ -339,20 +367,20 @@ func (m *boundModule) validateStringChains(proc *boundProcedure) error {
 				return unsupported("String chain has no direct source witness", site)
 			}
 			if b := op.branch; b != nil {
-				if err := walk(b.then, nil); err != nil {
+				if err := walk(b.then, nil, false); err != nil {
 					return err
 				}
-				if err := walk(b.otherwise, nil); err != nil {
+				if err := walk(b.otherwise, nil, false); err != nil {
 					return err
 				}
 			}
 			if op.loop != nil {
-				if err := walk(op.loop.body, nil); err != nil {
+				if err := walk(op.loop.body, nil, false); err != nil {
 					return err
 				}
 			}
 			if op.doWhile != nil {
-				if err := walk(op.doWhile.body, nil); err != nil {
+				if err := walk(op.doWhile.body, nil, false); err != nil {
 					return err
 				}
 			}
@@ -362,5 +390,11 @@ func (m *boundModule) validateStringChains(proc *boundProcedure) error {
 		}
 		return nil
 	}
-	return walk(proc.operations, proc.stringChains)
+	if err := walk(proc.operations, proc.stringChains, true); err != nil {
+		return err
+	}
+	if len(wraps) != 0 {
+		return unsupported("missing String wrapper operation", proc.span)
+	}
+	return nil
 }

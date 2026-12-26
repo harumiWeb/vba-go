@@ -82,8 +82,14 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item) {
 			mode = stringChainRoot
 		}
 	} else if !a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && strings.EqualFold(proc.Type.Text, "String") {
-		if _, ok := r.stringLocalSource(proc, item); ok {
-			mode = stringResultRoot
+		decision := r.stringLocalAssignmentSource(proc, item)
+		if decision.kind == stringLocalProven {
+			switch decision.shape {
+			case stringLocalSingleConcat:
+				mode = stringResultRoot
+			case stringLocalFixedWrap:
+				mode = stringChainRoot
+			}
 		}
 	} else if longTarget != nil && proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
 		rawLongResult(item.Arithmetic, proc.Name.Text) {

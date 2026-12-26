@@ -77,19 +77,49 @@ profile has one required explicit scalar `ByVal String` parameter. Either leaf
 may be the bare result name; its peer is a String literal, eligible parameter or
 preceding local. A destination used as the peer reads its old value before the
 store, and later result writes preserve the saved local. Grouping, two result
-reads, longer local-target chains, bare result copies and new child placements
-are outside this addition; existing own-result chains and callability are retained.
+reads, longer local-target chains and new child placements are outside this addition;
+existing own-result chains and callability are retained.
 
-The finite [Trim$ actual example](internal/compile/testdata/trim-actual.bas) passes
-one positional `Trim$(leaf)` directly to a unique unqualified same-module Private
+The finite [String result-copy example](internal/compile/testdata/string-result-copy.bas)
+adds a direct simple Assignment/Let that copies the owning Function's bare String
+result into a different preceding unique scalar String local. It uses the same
+one required explicit scalar `ByVal String` parameter and applies only to a
+supported Public entry or an already-callable Private helper. Grouping, other
+Function names, calls, child-body placement and broader lookup or signatures
+remain outside this route.
+
+The fixed-literal wrapper saves `"[" & Main & "]"` as the whole RHS of a
+direct assignment to a different preceding unique scalar String local in
+the same Function. It uses the same String entry or Private-helper signature
+as the bare-result copy. The result is the single middle operand of two
+left-associated concatenations. Both ends are ordinary String literals,
+including empty and escaped literals. An explicit Let is supported when it
+normalizes to the same assignment. Other operand positions, peer operands,
+grouping and child-body placements are outside this addition.
+
+A direct assignment such as `saved = Main` can also copy the current Long
+result to a distinct, preceding unique scalar `Dim ... As Long` local.
+The eligible entry is an explicitly Public Function returning Long with
+required explicit scalar `ByVal String` and `ByVal Long` parameters in that
+order. An explicit Let uses the same normalized assignment. The copy uses
+the current frame's value, including the initial Long zero, and keeps that
+value when the Function result is subsequently overwritten. The existing
+binary arithmetic rules also apply to separate statements.
+
+The finite [Trim$ actual example](internal/compile/testdata/trim-actual.bas) and
+[side-trim example](internal/compile/testdata/trim-sides-actual.bas) pass
+one positional `Trim$(leaf)`, `LTrim$(leaf)` or `RTrim$(leaf)` directly to a unique unqualified same-module Private
 Function with one required explicit scalar `ByVal String` parameter and a Long result.
 The whole RHS must be that call in a direct-body assignment to the existing own
-Long result or a preceding unique Long local. The unshadowed Trim$ reads an eligible
+Long result or a preceding unique Long local. The selected unshadowed intrinsic reads an eligible
 String formal, preceding unique String local or ordinary String literal once; the
 existing ByVal frame copies its value once. Grouped/concatenated/nested operands,
-other intrinsics, named expression actuals, Public-helper Trim$ calls and new child
+other intrinsics, named expression actuals, Public-helper calls in this profile and new child
 placements are outside this addition. Existing bare/literal calls, Private String-return
-expression actuals and signature/body restrictions are retained.
+expression actuals and signature/body restrictions are retained. The three suffixed
+names form a closed set with source-derived IDs; unsuffixed forms remain outside it.
+They remove U+0020 at both ends, the left end or the right end, respectively, while
+preserving tabs/NBSP and UTF-16 units. Their scan and copy charges can differ.
 
 The finite [named String literal example](internal/compile/testdata/named-string-literal.bas)
 passes one ordinary ungrouped String literal and one pure Long name, both named,
