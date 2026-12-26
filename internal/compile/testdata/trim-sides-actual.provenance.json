@@ -1,0 +1,6 @@
+{
+  "origin": "Self-authored synthetic ordinary VBA; no captured workbook or specification text.",
+  "source": "trim-sides-actual.bas",
+  "sha256": "4f9abff5de24101820717b90d2b7bb24c26b1640ed267108013ae90f95a30ef1",
+  "scope": "Finite closed Trim$/LTrim$/RTrim$ direct positional actual profile; no Microsoft observation."
+}

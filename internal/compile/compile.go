@@ -113,6 +113,7 @@ type ValueAssignment struct {
 	expression        *checkedExpression
 	longLiteral       *int32 // Exact source token value in the unambiguous decimal Long range; not evaluated code.
 	arrayTarget       *checkedArrayElement
+	longResultCopy    bool // Private source origin for the bare Long result copy.
 }
 
 // Argument records source type and association in source order. The exported
@@ -523,6 +524,12 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 				if local.PassingMode == syntax.ByRef {
 					if _, ok := r.bodyLongBinding(proc, item, item.Name.Text); !ok {
 						r.gapWithReason(diagnostic.Unsupported, "compile.byref-parameter-unverified", item.Span, "ByRef target has no unique supported required Long parameter binding")
+						continue
+					}
+				}
+				if parent == syntax.Unknown && proc.Kind == syntax.Function && strings.EqualFold(item.Value.Text, proc.Name.Text) {
+					if proof, ok := r.longResultCopyOrigin(proc, item); ok && proof.destination.declaration == local.Name.Span {
+						r.ValueAssignments = append(r.ValueAssignments, proof.assignment())
 						continue
 					}
 				}

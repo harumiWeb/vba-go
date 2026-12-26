@@ -238,7 +238,7 @@ func TestTrimActualNormalSourceBoundaries(t *testing.T) {
 		"group-leaf":       strings.Replace(base, "Trim$(row)", "Trim$((row))", 1),
 		"group-actual":     strings.Replace(base, "Trim$(row)", "(Trim$(row))", 1),
 		"concat-leaf":      strings.Replace(base, "Trim$(row)", `Trim$(row & "")`, 1),
-		"other-intrinsic":  strings.Replace(base, "Trim$(row)", "LTrim$(row)", 1),
+		"other-intrinsic":  strings.Replace(base, "Trim$(row)", "Left$(row, 1)", 1),
 		"Len-actual":       strings.Replace(base, "Trim$(row)", "Len(row)", 1),
 		"named-actual":     strings.Replace(base, "WidthOf(Trim$(row))", "WidthOf(token:=Trim$(row))", 1),
 		"inner-named":      strings.Replace(base, "Trim$(row)", "Trim$(string:=row)", 1),
