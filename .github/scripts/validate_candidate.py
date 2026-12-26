@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -13,15 +14,49 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
 
+    def http_error_302(self, *args, **kwargs):
+        # Use urllib's default HTTP error without parsing Location or URI.
+        return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def http_failure(error):
+    details = {'status': error.code}
+    for field, header in (
+        ('rate_limit_limit', 'X-RateLimit-Limit'),
+        ('rate_limit_remaining', 'X-RateLimit-Remaining'),
+        ('rate_limit_reset', 'X-RateLimit-Reset'),
+    ):
+        values = error.headers.get_all(header, [])
+        if len(values) == 1 and re.fullmatch(r'[0-9]{1,12}', values[0]):
+            details[field] = int(values[0])
+    request_ids = error.headers.get_all('X-GitHub-Request-Id', [])
+    if len(request_ids) == 1 and re.fullmatch(r'[0-9A-Fa-f]{1,16}(?::[0-9A-Fa-f]{1,16}){2,5}', request_ids[0]):
+        details['request_id'] = request_ids[0]
+    if error.headers.get_all('X-RateLimit-Resource', []) == ['core']:
+        details['rate_limit_resource'] = 'core'
+    return 'GitHub API request failed: ' + json.dumps(details, sort_keys=True)
+
 
 def get_json(path):
+    token = os.environ.get('CANDIDATE_API_TOKEN', '')
+    if not token:
+        raise SystemExit('Missing GitHub Actions candidate API token')
+    request = urllib.request.Request('https://api.github.com/repos/' + REPO + path,
+                                     headers={'Accept': 'application/vnd.github+json',
+                                              'X-GitHub-Api-Version': '2022-11-28',
+                                              'User-Agent': 'vba-go-candidate-ci'})
+    request.add_unredirected_header('Authorization', 'Bearer ' + token)
     opener = urllib.request.build_opener(NoRedirect())
-    req = urllib.request.Request('https://api.github.com/repos/' + REPO + path,
-                                 headers={'Accept': 'application/vnd.github+json',
-                                          'X-GitHub-Api-Version': '2022-11-28',
-                                          'User-Agent': 'vba-go-candidate-ci'})
-    with opener.open(req, timeout=30) as response:
-        return json.load(response)
+    try:
+        with opener.open(request, timeout=30) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        raise SystemExit(http_failure(error)) from None
+    except Exception:
+        # Transport and decoding exceptions can contain untrusted response text.
+        raise SystemExit('GitHub API request failed') from None
 
 
 def validate(values, get=get_json):
