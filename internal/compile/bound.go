@@ -787,9 +787,9 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 							stringChains = append(stringChains, proof)
 						}
 					}
-				} else if proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
+				} else if a.longResultCopy || proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
 					(!a.FunctionResult || !strings.EqualFold(item.Name.Text, proc.Name.Text)) &&
-					(rawLongResult(item.Arithmetic, proc.Name.Text) || checkedLongResult(a.expression, proc.Name)) {
+					(longLocalReadSite(*proc, item) || checkedLongResult(a.expression, proc.Name)) {
 					if parent == syntax.Unknown {
 						var proof longLocalEvidence
 						assignment, proof = m.bindLongLocal(r, module, *proc, item, a, len(out))

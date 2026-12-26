@@ -80,6 +80,9 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 		} else if err := m.validateStringLocalPreparation(procedure); err != nil {
 			return err
 		}
+		if err := m.validateLongLocals(procedure); err != nil {
+			return err
+		}
 		if seen[procedure.id] {
 			return nil
 		}

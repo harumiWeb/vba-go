@@ -80,6 +80,14 @@ Case全般、明示比較mode、追加署名はこの拡張の範囲外です。
 リテラルを使えます。明示的な Let は同じ代入に正規化される場合に使えます。
 結果の別位置、他の変数を端に置く式、括弧、子ブロック内の代入は対象外です。
 
+明示的な Public Function が Long を返し、必須の明示スカラー引数を
+`ByVal String`、`ByVal Long` の順に取る場合、手続き直下の `saved = Main`
+で現在の Long 結果を先行する別の一意なスカラー `Dim ... As Long` 局所へ
+退避できます。既存の正規化で同じ代入になる明示 Let も対象です。
+初期 Long 0 を含む現在のフレームの値をコピーするので、その後に
+Function の結果を上書きしても退避値は保たれます。別文には既存の
+二項算術の規則が適用されます。
+
 限定された[Trim$実引数の例](internal/compile/testdata/trim-actual.bas)と
 [片側trimの例](internal/compile/testdata/trim-sides-actual.bas)では、一つのpositional
 `Trim$(leaf)`・`LTrim$(leaf)`・`RTrim$(leaf)`を、同moduleの一意・unqualifiedなPrivate Functionへ直接渡します。

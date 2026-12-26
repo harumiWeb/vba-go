@@ -13,6 +13,7 @@ import (
 // and their association pointers. Absence is never permission to skip a proof.
 type boundSourceEvidence struct {
 	module             syntax.Module
+	longLocalModule    syntax.Module
 	checks             Result
 	formalCases        map[boundID][]caseEvidence
 	formalCalls        []selectorSourceCall
@@ -29,6 +30,7 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 		moduleNames:        r.moduleNames,
 		unknownModuleNames: slices.Clone(r.unknownModuleNames),
 		ValueAssignments:   slices.Clone(r.ValueAssignments),
+		Assignments:        slices.Clone(r.Assignments),
 	}}
 	proof.checks.moduleNames.literalCandidates = slices.Clone(r.moduleNames.literalCandidates)
 	proof.checks.moduleNames.stringTokens = slices.Clone(r.moduleNames.stringTokens)
@@ -39,9 +41,23 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 	retainStringLocals(proof)
 	retainStringResultWraps(proof)
 	retainTrimActuals(proof, r)
+	// Only modules with one of the two direct syntactic Long shapes need
+	// a separate normalized source copy for the Long proof.
+	for _, proc := range module.Items {
+		for _, item := range proc.Body {
+			if longLocalReadSite(proc, item) {
+				if !proof.longLocalModule.Source.IsValid() {
+					proof.longLocalModule = retainLongLocalModule(module)
+				}
+				break
+			}
+		}
+	}
 	for i := range proof.checks.ValueAssignments {
 		a := &proof.checks.ValueAssignments[i]
-		if a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && a.expression != nil {
+		if a.longResultCopy || !a.FunctionResult && a.SourceType == "Long" && checkedContainsLongResult(a.expression) {
+			a.expression = cloneLongLocalCheckedOperand(a.expression)
+		} else if a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && a.expression != nil {
 			// The finite contract has at most two binary levels. Retain all five
 			// nodes independently of the association consumed by Bound.
 			a.expression = cloneStringResultFact(a.expression, 2)

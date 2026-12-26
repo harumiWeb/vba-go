@@ -97,6 +97,15 @@ including empty and escaped literals. An explicit Let is supported when it
 normalizes to the same assignment. Other operand positions, peer operands,
 grouping and child-body placements are outside this addition.
 
+A direct assignment such as `saved = Main` can also copy the current Long
+result to a distinct, preceding unique scalar `Dim ... As Long` local.
+The eligible entry is an explicitly Public Function returning Long with
+required explicit scalar `ByVal String` and `ByVal Long` parameters in that
+order. An explicit Let uses the same normalized assignment. The copy uses
+the current frame's value, including the initial Long zero, and keeps that
+value when the Function result is subsequently overwritten. The existing
+binary arithmetic rules also apply to separate statements.
+
 The finite [Trim$ actual example](internal/compile/testdata/trim-actual.bas) and
 [side-trim example](internal/compile/testdata/trim-sides-actual.bas) pass
 one positional `Trim$(leaf)`, `LTrim$(leaf)` or `RTrim$(leaf)` directly to a unique unqualified same-module Private

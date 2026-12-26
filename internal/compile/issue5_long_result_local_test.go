@@ -50,6 +50,7 @@ func TestLongLocalResultValues(t *testing.T) {
 		{product, "R", 2147483647, 0, 134},
 		{issue5Dim + "delta = 10 - Balance" + issue5End, "R", 7, 10, 0},
 		{issue5Dim + "delta = (Balance + 1)" + issue5End, "R", 7, 1, 0},
+		{issue5Dim + "delta = Balance" + issue5End, "R", 7, 0, 0},
 		{issue5Dim + "delta = 4\nBalance = 3\ndelta = ((Balance) + delta) * bALANCE" + issue5End, "", 7, 21, 0},
 		{inner, "", 7, 0, strings.LastIndex(inner, "+")},
 		{earlier, "", 7, 0, strings.Index(earlier, "*")},
@@ -99,7 +100,7 @@ func TestLongLocalResultBoundaries(t *testing.T) {
 	const stmt = "delta = Balance + 1"
 	const tail = "\nEnd Function\n"
 	for _, body := range []string{
-		"delta = Balance", "delta = (Balance)", "delta = -Balance + 1", "delta = Balance + -1",
+		"delta = (Balance)", "delta = -Balance + 1", "delta = Balance + -1",
 		"delta = Balance + Len(row)", "delta = Balance + Results.x", "delta = Balance + row",
 		"delta = Balance + Balance(row, n)", "delta = Balance + 32768",
 		"Dim items(0 To 1) As Long\ndelta = Balance + items(0)",

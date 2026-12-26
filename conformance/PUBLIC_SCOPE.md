@@ -115,3 +115,13 @@ compiler's execution spans.
 The verification inputs are self-authored VBA and typed VM executions. The
 66ee baseline covers 12 source files and 24 typed pairs. Independent review,
 candidate operating-system CI and Microsoft Excel observations are separate.
+
+## Direct Long result copy
+
+Issue #27 covers a whole direct assignment from the owning Function's bare
+result name to a different preceding unique scalar Long local. The Function
+is an explicitly Public standard-module entry with required explicit scalar
+ByVal String and Long parameters, in that order, and a scalar Long result.
+An explicit Let uses the same existing normalization. The copy preserves
+the initial Long zero and both signed 32-bit endpoints. The separate binary
+arithmetic boundary and the whole-project static verdict remain in force.

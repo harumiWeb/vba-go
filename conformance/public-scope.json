@@ -130,5 +130,13 @@
     "baseline_source_count": 12,
     "baseline_pair_count": 24,
     "microsoft_observation_records": 0
+  },
+  "long_result_copy_profile": {
+    "issue": 27,
+    "base_commit": "ba82816a156d64255bbe3507dbe3fca113c818cf",
+    "profile": "Direct whole Assignment or normalized Let from the bare owning Long result into a distinct preceding unique scalar Long local, in an explicit Public entry with required scalar ByVal String then ByVal Long.",
+    "baseline_source_count": 12,
+    "baseline_pair_count": 24,
+    "microsoft_observation_records": 0
   }
 }
