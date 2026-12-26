@@ -109,6 +109,9 @@ func (m *boundModule) bindStringChain(owner *boundProcedure, proc *syntax.Item, 
 	if stmt == nil {
 		return nil, stringChainEvidence{}
 	}
+	if _, ok := m.original.checks.stringChainProof(*proc, item); !ok {
+		return nil, stringChainEvidence{}
+	}
 	proof, ok := m.original.checks.stringChainProof(*original, *stmt)
 	if !ok {
 		return nil, stringChainEvidence{}

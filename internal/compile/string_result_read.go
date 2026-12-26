@@ -385,6 +385,9 @@ func (m *boundModule) bindStringResultConcat(owner *boundProcedure, proc *syntax
 	if stmt == nil {
 		return nil
 	}
+	if _, ok := m.original.checks.stringResultConcat(*proc, item); !ok {
+		return nil
+	}
 	proof, ok := m.original.checks.stringResultConcat(*original, *stmt)
 	if !ok {
 		return nil

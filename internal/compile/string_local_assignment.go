@@ -311,6 +311,10 @@ func (m *boundModule) bindStringLocalAssignment(owner *boundProcedure, proc *syn
 	if stmt == nil {
 		return nil
 	}
+	// Check the live destination and signature before using the frozen proof.
+	if live := m.original.checks.stringLocalAssignmentSource(*proc, item); live.kind != stringLocalProven {
+		return nil
+	}
 	decision := m.original.checks.stringLocalAssignmentSource(*original, *stmt)
 	if decision.kind != stringLocalProven || !m.retainsStringLocalProof(decision.proof) {
 		return nil
