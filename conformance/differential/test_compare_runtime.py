@@ -48,6 +48,86 @@ def pair(outcome="return", value=None, error=None):
 
 
 class RuntimeComparisonTests(unittest.TestCase):
+    def test_unpaired_surrogates_are_incomparable_at_runtime_value_boundaries(self):
+        fields = {
+            "source": ("input", "source"),
+            "entry": ("input", "entry"),
+            "argument 0 String value": ("input", "arguments", 0, "value"),
+            "return value String value": ("observation", "value", "value"),
+            "declared effect name": ("input", "effects_declared", 0, "name"),
+            "declared effect value String value": ("input", "effects_declared", 0, "value", "value"),
+            "observed effect name": ("observation", "effects_observed", 0, "name"),
+            "observed effect value String value": ("observation", "effects_observed", 0, "value", "value"),
+        }
+        for surrogate in ("\ud800", "\udfff"):
+            for label, path in fields.items():
+                with self.subTest(surrogate=repr(surrogate), field=label):
+                    ref, engine = pair(value={"type": "String", "value": "\ufffd"})
+                    engine["input"]["arguments"] = [{"type": "String", "value": "\ufffd"}]
+                    for container, key in ((engine["input"], "effects_declared"),
+                                           (engine["observation"], "effects_observed")):
+                        container[key] = [{"name": "effect", "value": {"type": "String", "value": "\ufffd"}}]
+                    ref["input"] = copy.deepcopy(engine["input"])
+                    ref["input_sha256"] = hashlib.sha256(canonical(ref["input"])).hexdigest()
+                    target = engine
+                    for key in path[:-1]:
+                        target = target[key]
+                    target[path[-1]] = surrogate
+                    engine["input_sha256"] = hashlib.sha256(canonical(engine["input"])).hexdigest()
+                    original = canonical(engine)
+                    result = compare(ref, engine)
+                    self.assertEqual(result["status"], "incomparable")
+                    self.assertEqual(result["differences"], [])
+                    self.assertEqual(result["reasons"],
+                                     [f"invalid record: {label} cannot be represented losslessly as UTF-8"])
+                    self.assertEqual(canonical(engine), original)
+
+    def test_lossless_json_values_keep_identity_and_effect_order(self):
+        value = "😀𝄞漢\ufffd\x00\\ud800"
+        ref, engine = pair(value={"type": "String", "value": value})
+        effects = [{"name": value, "value": {"type": "String", "value": value}},
+                   {"name": "end", "value": {"type": "String", "value": ""}}]
+        for item in (ref, engine):
+            inputs = item["input"]
+            inputs["source"] += "' " + value + "\n"
+            inputs["source_sha256"] = hashlib.sha256(inputs["source"].encode("utf-8")).hexdigest()
+            inputs["entry"] = value
+            inputs["arguments"] = [{"type": "String", "value": value}]
+            inputs["effects_declared"] = effects
+            item["input_sha256"] = hashlib.sha256(canonical(inputs)).hexdigest()
+            item["observation"]["effects_observed"] = effects
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "engine.json"
+            raw = canonical(engine)
+            path.write_bytes(raw)
+            decoded = load(path)
+            self.assertEqual(decoded, engine)
+            self.assertEqual(path.read_bytes(), raw)
+            self.assertEqual(compare(ref, decoded)["status"], "matched")
+            decoded["observation"]["effects_observed"].reverse()
+            self.assertEqual(compare(ref, decoded)["differences"], ["effects.candidate.value"])
+
+    def test_invalid_utf8_file_is_incomparable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "invalid.json"
+            raw = b'{"input":{"source":"\xed\xa0\x80"}}'
+            path.write_bytes(raw)
+            run = subprocess.run([sys.executable, str(ROOT / "compare_runtime.py"), str(path), str(path)],
+                                 capture_output=True, text=True, check=False)
+            self.assertEqual(run.returncode, 2)
+            result = json.loads(run.stdout)
+            self.assertEqual(result["status"], "incomparable")
+            self.assertTrue(result["reasons"][0].startswith("cannot load record:"))
+            self.assertEqual(path.read_bytes(), raw)
+
+    def test_lossless_pending_and_uncompared_metadata_keep_existing_scope(self):
+        ref, engine = pair(value={"type": "String", "value": "\ufffd"})
+        ref["capture"]["method"] += "\ud800"  # Opaque metadata is outside the String value check.
+        self.assertEqual(compare(ref, engine)["status"], "matched")
+        ref["capture"]["status"] = "pending"
+        ref["observation"] = {"outcome": None, "effects_observed": None}
+        self.assertIn("reference: observation is pending", compare(ref, engine)["reasons"])
+
     def test_shared_canonical_json_golden_vectors(self):
         vectors = load(ROOT / "runtime-canonical-vectors.json")
         for vector in vectors:

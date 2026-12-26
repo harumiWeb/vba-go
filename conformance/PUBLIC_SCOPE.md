@@ -32,6 +32,26 @@ The old report generator and saved runtime replay commands are deliberately not
 CI checks in this package. The inventory retains its full feature denominator,
 but resets non-excluded public evidence states to planned and removes private
 evidence mappings. This does not change the product's implementation support.
+
+## Saved runtime v1 comparison
+
+Runtime v1 comparisons require lossless UTF-8 for source text, entry identity,
+typed String arguments and return values, and the names and typed String
+values of declared and observed effects. Valid supplementary characters
+(including escaped surrogate pairs), U+FFFD, embedded NUL and literal
+backslash-u text retain their exact values. The canonical input digest still
+binds the original source digest, entry, typed arguments and ordered declared
+effects.
+
+The engine observer checks the original JSON input before decoding these
+fields for hashing or execution. Malformed UTF-8 or an unpaired surrogate in
+an execution input produces an input error with no observation. The offline
+comparator reports a record with such a value as incomparable. When a
+collector cannot preserve an observation losslessly, the capture stays
+pending. A String produced by execution that cannot cross the existing API
+boundary retains its unsupported outcome. A genuine U+FFFD cannot establish
+whether an earlier collector replaced a value.
+
 ## Recorded Linux validation
 
 The finite direct positional String actual profile now includes the closed

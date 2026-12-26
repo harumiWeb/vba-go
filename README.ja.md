@@ -123,6 +123,11 @@ byte同一です。文書更新後にinventory/packagingを再検査し、全Go 
 Windows/macOS、remote CI、Microsoft Oracle replay（公開記録0件）、binary配布とlicense closureは未検証です。
 初期container設定失敗は別記録として保全し、成功したrunには含めていません。
 
+保存済み runtime v1 の比較では、ソース、入口名、型付き String の引数と戻り値、
+宣言および観測した効果の名前と String 値を可逆な UTF-8 で扱います。
+表現できない値を含む記録は比較不能です。採取時に元の値を保持できない場合は、
+観測を保留します。[runtime v1 の比較契約](conformance/PUBLIC_SCOPE.md#saved-runtime-v1-comparison)
+
 ## CIとライセンス
 
 CI案はmain向けPR/main pushをUbuntuで検査し、信頼済みmainの手動実行でWindows/macOSも

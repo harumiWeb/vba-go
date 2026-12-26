@@ -155,6 +155,12 @@ distribution/license closure remain unverified. Earlier container setup failures
 were retained separately and are not counted as successful runs.
 
 
+Saved runtime v1 comparisons require lossless UTF-8 for source, entry, typed
+String arguments and returns, and declared and observed effect names and
+String values. Records with unrepresentable values are incomparable. If a
+collector cannot preserve a value, its observation stays pending.
+[Runtime v1 comparison contract](conformance/PUBLIC_SCOPE.md#saved-runtime-v1-comparison)
+
 ## CI and license
 
 The proposed workflow checks main PRs and main pushes on Ubuntu. Trusted main
