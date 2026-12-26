@@ -67,23 +67,16 @@ func (r *Result) stringLocalDestinationSource(proc, item syntax.Item) (stringLoc
 	if !ok || formal.Name != f.Name || formal.Type != f.Type || formal.Passing != f.Passing {
 		return p, false
 	}
-	direct, ordinal := false, 0
-	for i, stmt := range proc.Body {
-		if stmt.Span == item.Span {
-			if direct || !reflect.DeepEqual(stmt, item) {
-				return p, false
-			}
-			direct, p.sourceIndex, p.index = true, i, ordinal
-		}
-		if stmt.Kind != syntax.Local {
-			ordinal++
-		}
+	site, direct := r.directStringLocalSite(proc, item)
+	if !direct {
+		return p, false
 	}
 	local, ok := chainPeer(proc, item, item.Name.Text)
-	if !direct || !ok || local.id.role != boundLocalRole {
+	if !ok || local.id.role != boundLocalRole {
 		return p, false
 	}
 	p.procedure, p.statement, p.target, p.private = proc.Span, item.Span, item.Name, proc.Private
+	p.sourceIndex, p.index = site.sourceIndex, site.opIndex
 	p.result = longLocalDeclaration{boundID{proc.Name.Span, boundResultRole}, proc.Name, proc.Type, syntax.Atom{}}
 	p.formal = longLocalDeclaration{boundID{f.Name.Span, boundParameterRole}, f.Name, f.Type, f.Passing}
 	p.local = local
@@ -96,56 +89,18 @@ func (r *Result) stringLocalSource(proc, item syntax.Item) (stringLocalEvidence,
 	if !ok {
 		return p, false
 	}
-	root := item.Arithmetic
-	src := proc.Span.Source()
-	_, afterTarget := item.Name.Span.Bounds()
-	_, stop := item.Span.Bounds()
-	reads := 0
-	for i, e := range []*syntax.Expression{root.Left, root.Right, root} {
-		n := &p.nodes[i]
-		n.kind, n.site, n.operator = e.Kind, e.Site, e.Operator
-		if i == 2 {
-			continue
-		}
-		if !plainChainNode(e) || e.Left != nil || e.Right != nil || e.Operator != (syntax.Atom{}) ||
-			!longLocalToken(src, e.Site, afterTarget, stop) {
-			return p, false
-		}
-		switch {
-		case isStringResultName(e, proc.Name):
-			reads++
-			n.decl = p.result
-		case e.Kind == syntax.StringExpression:
-			if _, ok := decodeStringLiteral(e.Site.Text); !ok {
-				return p, false
-			}
-		case e.Kind == syntax.NameExpression:
-			d, ok := chainPeer(proc, item, e.Site.Text)
-			if !ok {
-				return p, false
-			}
-			n.decl = d
-		default:
-			return p, false
-		}
+	proof, ok := r.proveStringLocalAssignment(proc, item, dest, stringLocalSingleConcat)
+	if !ok {
+		return p, false
 	}
-	return p, reads == 1
+	p.nodes = stringLocalNodes3(proof)
+	return p, true
 }
 
 // Build a fresh checked tree from the fixed three source nodes. This is also
 // the independent expected shape at the actual preparation boundary.
 func (p stringLocalEvidence) assignment() ValueAssignment {
-	var facts [3]*checkedExpression
-	for i, n := range p.nodes {
-		f := &checkedExpression{kind: n.kind, site: n.site, operator: n.operator, typ: "String", declaration: n.decl.name}
-		if n.decl.id.role == boundResultRole {
-			f.result = n.decl.id
-		}
-		facts[i] = f
-	}
-	facts[2].left, facts[2].right = facts[0], facts[1]
-	return ValueAssignment{Span: p.statement, Target: p.target, Declaration: p.local.name, TargetType: p.local.typ,
-		Value: p.nodes[2].site, SourceType: "String", expression: facts[2]}
+	return stringLocalProofFromNodes(p.stringLocalDestination, stringLocalSingleConcat, "", p.nodes[:]).assignment()
 }
 
 func retainStringLocals(dst *boundSourceEvidence) {

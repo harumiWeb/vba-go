@@ -27,6 +27,7 @@ type boundSourceEvidence struct {
 func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvidence {
 	module.NamedStringCandidates = slices.Clone(module.NamedStringCandidates)
 	proof := &boundSourceEvidence{module: module, checks: Result{
+		sourceModule:       module,
 		moduleNames:        r.moduleNames,
 		unknownModuleNames: slices.Clone(r.unknownModuleNames),
 		ValueAssignments:   slices.Clone(r.ValueAssignments),
