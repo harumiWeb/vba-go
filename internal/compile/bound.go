@@ -536,8 +536,11 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			return m.bindPublicStringCopy(*proc, *item, a)
 		}
 		ctx, valid := m.resultContext(proc, item, a)
-		if !valid || ctx.mode == stringResultRoot && !m.validStringConcat(r, module, *proc, *item, a.expression) {
+		if !valid {
 			return nil
+		}
+		if ctx.mode == stringResultRoot {
+			return m.bindStringResultConcat(*proc, *item, a)
 		}
 		target := boundStorage(symbols, a.Declaration)
 		if a.FunctionResult {
@@ -782,7 +785,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				} else if strings.EqualFold(proc.Type.Text, "String") && possibleStringChain(item.Arithmetic, a.expression, proc.Name) {
 					if parent == syntax.Unknown {
 						var proof stringChainEvidence
-						assignment, proof = m.bindStringChain(r, module, *proc, item, a, len(out))
+						assignment, proof = m.bindStringChain(*proc, item, a, len(out))
 						if assignment != nil {
 							stringChains = append(stringChains, proof)
 						}

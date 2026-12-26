@@ -244,7 +244,7 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 			wrapProofs[item.Span] = wrapProof
 		case isChain:
 			var proof stringChainEvidence
-			expected, proof = m.bindStringChain(&m.original.checks, m.original.module, *raw, item, checked, index)
+			expected, proof = m.bindStringChain(*raw, item, checked, index)
 			if chainIndex >= len(proc.stringChains) || proc.stringChains[chainIndex] != proof || !proof.uniqueNames(m, proc.id) {
 				return fail(item.Span)
 			}

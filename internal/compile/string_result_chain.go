@@ -60,8 +60,8 @@ func chainBinary(src source.Snapshot, e *syntax.Expression) bool {
 
 // MS-VBAL 5.6.9.1: only the exact left-associated tree (a & b) & c.
 // Require a direct assignment before propagating any result-read context.
-func (r *Result) stringChainProof(proc, item syntax.Item) (stringLocalAssignmentProof, bool) {
-	var p stringLocalAssignmentProof
+func (r *Result) stringChainProof(proc, item syntax.Item) (stringConcatProof, bool) {
+	var p stringConcatProof
 	root := item.Arithmetic
 	src := proc.Span.Source()
 	if !proc.Span.HasLocation() ||
@@ -95,40 +95,27 @@ func (r *Result) stringChainProof(proc, item syntax.Item) (stringLocalAssignment
 		}
 		_, from = token.Span.Bounds()
 	}
-	dest := stringLocalDestination{
-		procedure: proc.Span, statement: item.Span, target: item.Name, private: proc.Private,
-		result: longLocalDeclaration{boundID{proc.Name.Span, boundResultRole}, proc.Name, proc.Type, syntax.Atom{}},
-		formal: longLocalDeclaration{boundID{f.Name.Span, boundParameterRole}, f.Name, f.Type, f.Passing},
-	}
-	return proveStringConcat(proc, item, dest, stringResultDoubleConcat)
+	dest := stringResultConcatDestination(proc, item)
+	return proveStringConcat(proc, item, dest, dest.result, stringResultDoubleConcat)
 }
 
-func stringChainEvidenceFromProof(proof stringLocalAssignmentProof) stringChainEvidence {
+func stringChainEvidenceFromProof(proof stringConcatProof) stringChainEvidence {
 	d := proof.destination
 	return stringChainEvidence{span: d.statement, procedure: d.procedure, target: d.target,
 		private: d.private, result: d.result, formal: d.formal, nodes: stringLocalNodes5(proof)}
 }
 
-func (m *boundModule) bindStringChain(r *Result, module syntax.Module, proc, item syntax.Item, a *ValueAssignment, index int) (*boundAssignment, stringChainEvidence) {
-	sourceProof, ok := r.stringChainProof(proc, item)
-	p := stringChainEvidenceFromProof(sourceProof)
-	if !ok || !uniqueStringResultMember(module, proc) || !reflect.DeepEqual(*a, sourceProof.assignment()) {
-		return nil, p
+func (m *boundModule) bindStringChain(proc, item syntax.Item, a *ValueAssignment, index int) (*boundAssignment, stringChainEvidence) {
+	if m.original == nil {
+		return nil, stringChainEvidence{}
 	}
-	ctx, ok := m.resultContext(&proc, &item, a)
-	if !ok || ctx.mode != stringResultRoot {
-		return nil, p
-	}
-	ctx.mode = stringChainRoot
-	value, ok := makeBoundOperand(a.expression, m.symbols, ctx)
+	proof, ok := m.original.checks.stringChainProof(proc, item)
 	if !ok {
-		return nil, p
+		return nil, stringChainEvidence{}
 	}
+	p := stringChainEvidenceFromProof(proof)
 	p.index = index
-	b := &boundAssignment{
-		target: boundLocation{id: boundID{a.Declaration.Span, boundResultRole}, site: a.Target, typ: basicLocalType(a.TargetType.Text)},
-		value:  value, association: a, conversion: letConversion{a.SourceType, basicLocalType(a.TargetType.Text)},
-	}
+	b := m.bindStringConcatAssignment(proc, item, proof, a)
 	if !p.valid(m, b) {
 		return nil, p
 	}
