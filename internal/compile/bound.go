@@ -481,7 +481,7 @@ func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment)
 			return resultContext{}, false
 		}
 	}
-	return resultContext{proc.Name, item.Arithmetic, mode}, true
+	return resultContext{header: proc.Name, raw: item.Arithmetic, mode: mode, resultType: proc.Type}, true
 }
 
 func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol) *boundModule {
@@ -525,14 +525,22 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		values[r.ValueAssignments[i].Span] = &r.ValueAssignments[i]
 	}
 	bindValue := func(proc, item *syntax.Item, a *ValueAssignment) *boundAssignment {
+		if m.original != nil {
+			if _, ok := m.original.stringResultCopies[item.Span]; ok {
+				return m.bindStringResultCopy(*proc, *item, a)
+			}
+		}
 		if !proc.Private && !a.FunctionResult && a.arrayTarget == nil && basicLocalType(a.TargetType.Text) == "String" &&
 			a.SourceType == "String" && a.SourceDeclaration.Span.HasLocation() &&
 			publicStringFormalName(*proc, item.Value.Text) {
 			return m.bindPublicStringCopy(*proc, *item, a)
 		}
 		ctx, valid := m.resultContext(proc, item, a)
-		if !valid || ctx.mode == stringResultRoot && !m.validStringConcat(r, module, *proc, *item, a.expression) {
+		if !valid {
 			return nil
+		}
+		if ctx.mode == stringResultRoot {
+			return m.bindStringResultConcat(*proc, *item, a)
 		}
 		target := boundStorage(symbols, a.Declaration)
 		if a.FunctionResult {
@@ -621,6 +629,9 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	}
 	var cases []caseEvidence
 	var longLocals []longLocalEvidence
+	// A failed source inventory supplies no Long origins. The existing
+	// assembly path records a coverage hole for a read without a witness.
+	longOrigins, _ := m.longLocalOrigins()
 	var stringChains []stringChainEvidence
 	var mixedNamed []mixedProof
 	var mixedDeclarations moduleDeclarations
@@ -766,22 +777,25 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				} else if proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "String") && !a.FunctionResult &&
 					mayReadStringResult(item.Arithmetic, a.expression, proc.Name) {
 					if parent == syntax.Unknown {
-						assignment = m.bindStringLocal(*proc, item, a)
+						assignment = m.bindStringResultCopy(*proc, item, a)
+						if assignment == nil {
+							assignment = m.bindStringLocalAssignment(*proc, item, a)
+						}
 					}
 				} else if strings.EqualFold(proc.Type.Text, "String") && possibleStringChain(item.Arithmetic, a.expression, proc.Name) {
 					if parent == syntax.Unknown {
 						var proof stringChainEvidence
-						assignment, proof = m.bindStringChain(r, module, *proc, item, a, len(out))
+						assignment, proof = m.bindStringChain(*proc, item, a, len(out))
 						if assignment != nil {
 							stringChains = append(stringChains, proof)
 						}
 					}
-				} else if proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
+				} else if a.longResultCopy || proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
 					(!a.FunctionResult || !strings.EqualFold(item.Name.Text, proc.Name.Text)) &&
-					(rawLongResult(item.Arithmetic, proc.Name.Text) || checkedLongResult(a.expression, proc.Name)) {
+					(longLocalReadSite(*proc, item) || checkedLongResult(a.expression, proc.Name)) {
 					if parent == syntax.Unknown {
 						var proof longLocalEvidence
-						assignment, proof = m.bindLongLocal(r, module, *proc, item, a, len(out))
+						assignment, proof = m.bindLongLocal(longOrigins, *proc, item, a, len(out))
 						if assignment != nil {
 							longLocals = append(longLocals, proof)
 						}

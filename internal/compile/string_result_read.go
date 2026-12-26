@@ -12,37 +12,74 @@ import (
 // These witnesses are retained independently of the mutable Bound operations
 // and their association pointers. Absence is never permission to skip a proof.
 type boundSourceEvidence struct {
-	module       syntax.Module
-	checks       Result
-	formalCases  map[boundID][]caseEvidence
-	formalCalls  []selectorSourceCall
-	publicCopies map[source.Span]publicStringCopyEvidence
-	stringLocals map[source.Span]stringLocalEvidence
-	trimActuals  map[source.Span]trimActualEvidence
+	module             syntax.Module
+	longLocalModule    syntax.Module
+	checks             Result
+	formalCases        map[boundID][]caseEvidence
+	formalCalls        []selectorSourceCall
+	publicCopies       map[source.Span]publicStringCopyEvidence
+	stringResultCopies map[source.Span]stringResultCopyEvidence
+	stringLocals       map[source.Span]stringLocalEvidence
+	stringResultWraps  map[source.Span]stringResultWrapEvidence
+	trimActuals        map[source.Span]trimActualEvidence
 }
 
 func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvidence {
 	module.NamedStringCandidates = slices.Clone(module.NamedStringCandidates)
+	// The K proof resolves its owner from this inventory and inspects that
+	// Function's signature and direct body. Keep those containers owned here.
+	module.Items = slices.Clone(module.Items)
+	for i := range module.Items {
+		proc := &module.Items[i]
+		if stringResultCopySignature(*proc) {
+			proc.Parameters = cloneLongLocalItems(proc.Parameters)
+			proc.Body = cloneLongLocalItems(proc.Body)
+		}
+	}
 	proof := &boundSourceEvidence{module: module, checks: Result{
+		sourceModule:       module,
+		stringLocalSites:   cloneStringLocalDirectSites(r.stringLocalSites),
 		moduleNames:        r.moduleNames,
 		unknownModuleNames: slices.Clone(r.unknownModuleNames),
 		ValueAssignments:   slices.Clone(r.ValueAssignments),
+		Assignments:        slices.Clone(r.Assignments),
 	}}
 	proof.checks.moduleNames.literalCandidates = slices.Clone(r.moduleNames.literalCandidates)
 	proof.checks.moduleNames.stringTokens = slices.Clone(r.moduleNames.stringTokens)
 	retainMixedNamedChecks(&proof.checks, r)
 	retainFormalSelectorSource(proof, r)
 	retainPublicStringCopies(proof)
-	retainStringLocals(proof)
+	retainStringResultCopies(proof)
+	retainStringLocalAssignments(proof)
 	retainTrimActuals(proof, r)
+	// Only modules with one of the two direct syntactic Long shapes need
+	// a separate normalized source copy for the Long proof.
+	for _, proc := range module.Items {
+		for _, item := range proc.Body {
+			if longLocalReadSite(proc, item) {
+				if !proof.longLocalModule.Source.IsValid() {
+					proof.longLocalModule = retainLongLocalModule(module)
+				}
+				break
+			}
+		}
+	}
 	for i := range proof.checks.ValueAssignments {
 		a := &proof.checks.ValueAssignments[i]
-		if a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && a.expression != nil {
+		if a.longResultCopy || !a.FunctionResult && a.SourceType == "Long" && checkedContainsLongResult(a.expression) {
+			a.expression = cloneLongLocalCheckedOperand(a.expression)
+		} else if a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && a.expression != nil {
 			// The finite contract has at most two binary levels. Retain all five
 			// nodes independently of the association consumed by Bound.
 			a.expression = cloneStringResultFact(a.expression, 2)
 		} else if _, ok := proof.stringLocals[a.Span]; ok {
 			a.expression = cloneStringResultFact(a.expression, 1)
+		} else if _, ok := proof.stringResultWraps[a.Span]; ok {
+			a.expression = cloneStringResultFact(a.expression, 2)
+		} else if read := a.expression; !a.FunctionResult && a.SourceType == "String" &&
+			read != nil && read.kind == syntax.NameExpression {
+			// The reverse inventory also examines bare reads without a copy record.
+			a.expression = cloneStringResultFact(read, 0)
 		}
 	}
 	return proof
@@ -84,6 +121,9 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 	if proc == nil {
 		return fail(p.span)
 	}
+	if err := m.validateStringLocalPreparation(p); err != nil {
+		return err
+	}
 	if !strings.EqualFold(proc.Type.Text, "String") {
 		return nil
 	}
@@ -110,6 +150,7 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 			}
 		}
 	}
+	consumed := make(map[source.Span]bool)
 	var walk func([]syntax.Item, []boundOperation) error
 	walk = func(items []syntax.Item, ops []boundOperation) error {
 		index := 0
@@ -173,24 +214,30 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 					return fail(item.Span)
 				}
 			}
-			if !mayReadStringResult(item.Arithmetic, nil, proc.Name) {
+			if copy, ok := m.original.stringResultCopies[item.Span]; ok && copy.owner == p.id {
+				// The complete K source/checked/Bound bijection was reconstructed
+				// above; its direct assignment is not a concat or local-chain case.
 				continue
 			}
-			var checked *ValueAssignment
-			for i := range m.original.checks.ValueAssignments {
-				a := &m.original.checks.ValueAssignments[i]
-				if a.Span == item.Span {
-					if checked != nil {
-						return fail(item.Span)
-					}
-					checked = a
+			if !mayReadStringResult(item.Arithmetic, nil, proc.Name) {
+				if a := op.assignment; a != nil && a.association != nil &&
+					mayReadStringResult(nil, a.association.expression, proc.Name) {
+					return fail(item.Span)
 				}
+				continue
 			}
-			if checked == nil || op.assignment == nil || !reflect.DeepEqual(op.assignment.association, checked) {
+			checked := checkedStringAssignment(&m.original.checks, item.Span)
+			if checked == nil || consumed[item.Span] || op.assignment == nil || !reflect.DeepEqual(op.assignment.association, checked) {
 				return fail(item.Span)
 			}
+			consumed[item.Span] = true
 			if !checked.FunctionResult {
-				expected := m.bindStringLocal(*proc, item, checked)
+				decision := m.original.checks.stringLocalAssignmentSource(*proc, item)
+				if decision.kind != stringLocalProven {
+					return fail(item.Span)
+				}
+				projected := decision.proof.assignment()
+				expected := m.bindStringLocalAssignment(*proc, item, &projected)
 				if expected == nil || !reflect.DeepEqual(op.assignment, expected) {
 					return fail(item.Span)
 				}
@@ -199,22 +246,24 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 			if possibleStringChain(item.Arithmetic, checked.expression, proc.Name) {
 				// Reconstruct from independent source and checked snapshots at
 				// this exact source-body position, not from an optional marker.
-				expected, _ := m.bindStringChain(&m.original.checks, m.original.module, *proc, item, checked, index-1)
+				proof, ok := m.original.checks.stringChainProof(*proc, item)
+				if !ok {
+					return fail(item.Span)
+				}
+				projected := proof.assignment()
+				expected, _ := m.bindStringChain(*proc, item, &projected, index-1)
 				if expected == nil || !reflect.DeepEqual(*op.assignment, *expected) {
 					return fail(item.Span)
 				}
 				continue
 			}
-			ctx, ok := m.resultContext(proc, &item, checked)
-			if !ok || ctx.mode != stringResultRoot || !m.validStringConcat(&m.original.checks, m.original.module, *proc, item, checked.expression) {
+			proof, ok := m.original.checks.stringResultConcat(*proc, item)
+			if !ok {
 				return fail(item.Span)
 			}
-			value, ok := makeBoundOperand(checked.expression, m.symbols, ctx)
-			expected := boundAssignment{
-				target: boundLocation{id: p.result, site: item.Name, typ: "String"},
-				value:  value, association: checked, conversion: letConversion{"String", "String"},
-			}
-			if !ok || !reflect.DeepEqual(*op.assignment, expected) {
+			projected := proof.assignment()
+			expected := m.bindStringConcatAssignment(*proc, item, proof, &projected)
+			if expected == nil || !reflect.DeepEqual(op.assignment, expected) {
 				return fail(item.Span)
 			}
 		}
@@ -223,7 +272,16 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 		}
 		return nil
 	}
-	return walk(proc.Body, p.operations)
+	if err := walk(proc.Body, p.operations); err != nil {
+		return err
+	}
+	for i := range m.original.checks.ValueAssignments {
+		a := &m.original.checks.ValueAssignments[i]
+		if a.FunctionResult && a.Declaration == proc.Name && mayReadStringResult(nil, a.expression, proc.Name) && !consumed[a.Span] {
+			return fail(a.Span)
+		}
+	}
+	return nil
 }
 
 func retainedModuleDeclaration(item syntax.Item, src source.Snapshot) bool {
@@ -244,10 +302,6 @@ func stringResultHint(raw *syntax.Expression, fact *checkedExpression, header sy
 	}
 	return fact != nil && (strings.EqualFold(fact.site.Text, header.Text) || fact.declaration == header || fact.result != (boundID{}) ||
 		depth > 0 && (stringResultHint(nil, fact.left, header, depth-1) || stringResultHint(nil, fact.right, header, depth-1)))
-}
-
-func isStringResultName(e *syntax.Expression, header syntax.Atom) bool {
-	return e != nil && e.Kind == syntax.NameExpression && strings.EqualFold(e.Site.Text, header.Text)
 }
 
 // Prove the whole assignment before permitting either immediate leaf to read
@@ -284,61 +338,44 @@ func (r *Result) stringResultAssignment(proc, item syntax.Item) bool {
 	return true
 }
 
-// Prove the existing single-concatenation shape independently of the chain.
-func (r *Result) stringResultConcat(proc, item syntax.Item) (syntax.Item, bool) {
+func stringResultConcatDestination(proc, item syntax.Item) stringLocalDestination {
+	formal := proc.Parameters[0]
+	return stringLocalDestination{
+		procedure: proc.Span, statement: item.Span, target: item.Name, private: proc.Private,
+		result: longLocalDeclaration{boundID{proc.Name.Span, boundResultRole}, proc.Name, proc.Type, syntax.Atom{}},
+		formal: longLocalDeclaration{boundID{formal.Name.Span, boundParameterRole}, formal.Name, formal.Type, formal.Passing},
+	}
+}
+
+// Unlike a two-operator result chain, the single concatenation can occur
+// inside a structured body. Its header and statement tokens still have to
+// match the original source in their declared order.
+func (r *Result) stringResultConcat(proc, item syntax.Item) (stringConcatProof, bool) {
+	var empty stringConcatProof
 	if !r.stringResultAssignment(proc, item) {
-		return syntax.Item{}, false
+		return empty, false
 	}
-	root, formal := item.Arithmetic, proc.Parameters[0]
-	for _, e := range []*syntax.Expression{root.Left, root.Right} {
-		if e == nil || e.Left != nil || e.Right != nil || e.Call != nil || len(e.ArrayIndices) != 0 ||
-			e.Qualifier != (syntax.Atom{}) || e.Member != (syntax.Atom{}) || e.Operator != (syntax.Atom{}) ||
-			(e.Kind != syntax.NameExpression && e.Kind != syntax.StringExpression) {
-			return syntax.Item{}, false
-		}
-	}
-	if isStringResultName(root.Left, proc.Name) == isStringResultName(root.Right, proc.Name) {
-		return syntax.Item{}, false
-	}
-	// Check source identity and ordering without reparsing source text.
 	src := proc.Span.Source()
 	if !proc.Span.HasLocation() || item.Span.Source() != src {
-		return syntax.Item{}, false
+		return empty, false
 	}
 	start, end := proc.Span.Bounds()
 	stmt, stop := item.Span.Bounds()
-	from, to := root.Site.Span.Bounds()
-	left, _ := root.Left.Site.Span.Bounds()
-	_, right := root.Right.Site.Span.Bounds()
-	if start > stmt || stop > end || from != left || to != right || to > stop || root.Site.Span.Source() != src {
-		return syntax.Item{}, false
-	}
-	for _, atom := range []syntax.Atom{proc.Name, formal.Passing, formal.Name, formal.Type, proc.Type, item.Name, root.Left.Site, root.Operator, root.Right.Site} {
-		lo, hi := atom.Span.Bounds()
-		if atom.Span.Source() != src || lo < start || hi <= lo || hi > end || src.Text()[lo:hi] != atom.Text {
-			return syntax.Item{}, false
-		}
-		start = hi
-	}
 	_, headerEnd := proc.Type.Span.Bounds()
-	target, _ := item.Name.Span.Bounds()
-	if headerEnd > stmt || target < stmt || src.Text()[from:to] != root.Site.Text {
-		return syntax.Item{}, false
+	target, afterTarget := item.Name.Span.Bounds()
+	if start > stmt || stop > end || headerEnd > stmt || target < stmt ||
+		!longLocalToken(src, item.Name, stmt, stop) || !longLocalToken(src, item.Value, afterTarget, stop) {
+		return empty, false
 	}
-	other := root.Right
-	if isStringResultName(other, proc.Name) {
-		other = root.Left
+	formal := proc.Parameters[0]
+	for _, atom := range []syntax.Atom{proc.Name, formal.Passing, formal.Name, formal.Type, proc.Type} {
+		if !longLocalToken(src, atom, start, target) {
+			return empty, false
+		}
+		_, start = atom.Span.Bounds()
 	}
-	if other.Kind == syntax.StringExpression {
-		_, ok := decodeStringLiteral(other.Site.Text)
-		return syntax.Item{}, ok
-	}
-	unique, ok := uniqueProcedureScalar(proc, item, other.Site.Text)
-	if !ok {
-		return syntax.Item{}, false
-	}
-	d, ok := bodyStringBinding(proc, item, other.Site.Text)
-	return d, ok && d.Name == unique.Name && d.Type == unique.Type && scalarDeclaration(d) && d.Type.Span.Source() == src
+	dest := stringResultConcatDestination(proc, item)
+	return proveStringConcat(proc, item, dest, dest.result, stringResultSingleConcat)
 }
 
 func uniqueStringResultMember(module syntax.Module, proc syntax.Item) bool {
@@ -358,29 +395,13 @@ func uniqueStringResultMember(module syntax.Module, proc syntax.Item) bool {
 	return count == 1
 }
 
-func (m *boundModule) validStringConcat(r *Result, module syntax.Module, proc, item syntax.Item, e *checkedExpression) bool {
-	d, ok := r.stringResultConcat(proc, item)
-	owner := boundID{proc.Name.Span, boundProcedureRole}
-	if !ok || m.symbols[owner].private != proc.Private || e.left == nil || e.right == nil || !uniqueStringResultMember(module, proc) {
-		return false
+func (m *boundModule) bindStringResultConcat(proc, item syntax.Item, actual *ValueAssignment) *boundAssignment {
+	if m.original == nil {
+		return nil
 	}
-	other := e.right
-	if isStringResultName(item.Arithmetic.Right, proc.Name) {
-		other = e.left
+	proof, ok := m.original.checks.stringResultConcat(proc, item)
+	if !ok {
+		return nil
 	}
-	if other.declaration != d.Name || other.result != (boundID{}) {
-		return false
-	}
-	if d.Name == (syntax.Atom{}) {
-		return other.kind == syntax.StringExpression
-	}
-	role := boundLocalRole
-	if d.Name == proc.Parameters[0].Name {
-		role = boundParameterRole
-	}
-	id := boundID{d.Name.Span, role}
-	s, found := m.symbols[id]
-	return found && boundStorage(m.symbols, d.Name) == id && s.id == id && s.owner == owner &&
-		s.name == d.Name && s.typ == d.Type && s.kind == d.Kind && s.passingMode == d.PassingMode &&
-		s.passing == d.Passing && !s.dynamicArray && len(s.arrayDimensions) == 0 && s.arrayBounds.Text == "" && s.paramArray.Text == ""
+	return m.bindStringConcatAssignment(proc, item, proof, actual)
 }

@@ -1,0 +1,125 @@
+package compile
+
+import (
+	"reflect"
+	"strings"
+
+	"github.com/harumiWeb/vba-go/internal/intrinsic"
+	"github.com/harumiWeb/vba-go/internal/source"
+	"github.com/harumiWeb/vba-go/internal/syntax"
+)
+
+// A result reference carries the original use and declaration, including the
+// result role that distinguishes the storage from the procedure name.
+type typedResultRead struct {
+	use         syntax.Atom
+	declaration longLocalDeclaration
+	typ         string
+}
+
+func functionResultRead(use, name, typ syntax.Atom, canonicalType string) typedResultRead {
+	return typedResultRead{
+		use:         use,
+		declaration: longLocalDeclaration{id: boundID{name.Span, boundResultRole}, name: name, typ: typ},
+		typ:         canonicalType,
+	}
+}
+
+func (read typedResultRead) checkedLeaf() *checkedExpression {
+	return &checkedExpression{kind: syntax.NameExpression, site: read.use,
+		declaration: read.declaration.name, result: read.declaration.id, typ: read.typ}
+}
+
+type directStatementPosition struct {
+	sourceIndex, ordinal int
+}
+
+func directStatementSite(proc, item syntax.Item) (directStatementPosition, bool) {
+	var position directStatementPosition
+	found, ordinal := false, 0
+	for index, stmt := range proc.Body {
+		if stmt.Span == item.Span {
+			if found || !reflect.DeepEqual(stmt, item) {
+				return directStatementPosition{}, false
+			}
+			position, found = directStatementPosition{index, ordinal}, true
+		}
+		if stmt.Kind != syntax.Local {
+			ordinal++
+		}
+	}
+	return position, found
+}
+
+func bareResultCopyProjection(span source.Span, target syntax.Atom, local longLocalDeclaration, read typedResultRead) ValueAssignment {
+	return ValueAssignment{Span: span, Target: target, Declaration: local.name, TargetType: local.typ,
+		Value: read.use, SourceDeclaration: read.declaration.name, SourceType: read.typ,
+		expression: read.checkedLeaf(), longResultCopy: read.typ == "Long"}
+}
+
+// Atom and ID equality keep the original snapshot handle in the comparison.
+func (read typedResultRead) matchesCheckedLeaf(actual *checkedExpression) bool {
+	return actual != nil && actual.kind == syntax.NameExpression && actual.typ == read.typ &&
+		actual.site == read.use && actual.declaration == read.declaration.name && actual.result == read.declaration.id &&
+		actual.operator == (syntax.Atom{}) && actual.stringComparison == "" && actual.operandType == "" &&
+		actual.left == nil && actual.right == nil && actual.operand == nil && actual.call == nil &&
+		actual.intrinsic == intrinsic.Invalid && actual.arguments == nil && actual.array == nil && actual.arrayBound == nil
+}
+
+func (read typedResultRead) matchesBoundLeaf(actual boundValue) bool {
+	return actual.site == read.use && actual.declaration == read.declaration.id && actual.typ == read.typ &&
+		actual.call == nil && actual.binary == nil && actual.group == nil && actual.unary == nil &&
+		actual.unarySpan == (source.Span{}) && actual.array == nil && actual.intrinsic == intrinsic.Invalid &&
+		actual.arguments == nil && !actual.arrayBound && !actual.arrayBoundUpper && !actual.arrayBoundVariant
+}
+
+func (read typedResultRead) matchesCopyAssignment(actual *ValueAssignment, projected ValueAssignment) bool {
+	if actual == nil || !read.matchesCheckedLeaf(actual.expression) {
+		return false
+	}
+	checked := *actual
+	checked.expression, projected.expression = nil, nil
+	return checked == projected
+}
+
+// Bind the checked use only after it agrees with the independently resolved
+// result. A result ID is never looked up through ordinary local storage.
+func (read typedResultRead) bind(symbols map[boundID]boundSymbol, actual *checkedExpression) (boundValue, bool) {
+	d := read.declaration
+	owner := boundID{d.name.Span, boundProcedureRole}
+	src := d.name.Span.Source()
+	start, end := read.use.Span.Bounds()
+	if !read.matchesCheckedLeaf(actual) ||
+		d.typ.Span.Source() != src || !longLocalToken(src, read.use, start, end) ||
+		!strings.EqualFold(read.use.Text, d.name.Text) || !strings.EqualFold(d.typ.Text, read.typ) ||
+		!d.matchesSymbol(symbols, owner, false) {
+		return boundValue{}, false
+	}
+	return boundValue{site: actual.site, typ: actual.typ, declaration: actual.result}, true
+}
+
+type typedResultDestination struct {
+	owner       boundID
+	declaration longLocalDeclaration
+	use         syntax.Atom
+}
+
+func (dst typedResultDestination) bindLet(m *boundModule, actual *ValueAssignment, value boundValue) *boundAssignment {
+	d := dst.declaration
+	start, end := actual.Span.Bounds()
+	if actual.Span.Source() != m.source || d.name.Span.Source() != m.source || d.typ.Span.Source() != m.source ||
+		!longLocalToken(m.source, dst.use, start, end) || !strings.EqualFold(dst.use.Text, d.name.Text) ||
+		!d.matchesSymbol(m.symbols, dst.owner, false) || actual.Declaration != d.name || actual.Target != dst.use ||
+		actual.TargetType != d.typ || actual.arrayTarget != nil ||
+		actual.FunctionResult != (d.id.role == boundResultRole) ||
+		(d.id.role != boundResultRole && (d.id.role != boundLocalRole || boundStorage(m.symbols, d.name) != d.id)) ||
+		actual.SourceType != value.typ || !strings.EqualFold(d.typ.Text, value.typ) {
+		return nil
+	}
+	return &boundAssignment{
+		target:      boundLocation{id: d.id, site: dst.use, typ: value.typ},
+		value:       value,
+		association: actual,
+		conversion:  letConversion{value.typ, value.typ},
+	}
+}

@@ -57,57 +57,15 @@ func chainBinary(src source.Snapshot, e *syntax.Expression) bool {
 		longLocalToken(src, e.Operator, afterLeft, beforeRight)
 }
 
-func chainPeer(proc, item syntax.Item, name string) (longLocalDeclaration, bool) {
-	d, ok := uniqueProcedureScalar(proc, item, name)
-	src := proc.Span.Source()
-	if !ok || !strings.EqualFold(d.Type.Text, "String") || d.Span.Source() != src {
-		return longLocalDeclaration{}, false
-	}
-	binding, ok := bodyStringBinding(proc, item, name)
-	if !ok || binding.Name != d.Name || binding.Type != d.Type {
-		return longLocalDeclaration{}, false
-	}
-	start, end := d.Span.Bounds()
-	_, afterName := d.Name.Span.Bounds()
-	if !longLocalToken(src, d.Name, start, end) || !longLocalToken(src, d.Type, afterName, end) {
-		return longLocalDeclaration{}, false
-	}
-	role := boundLocalRole
-	if d.Name == proc.Parameters[0].Name {
-		role = boundParameterRole
-	} else {
-		_, headerEnd := proc.Type.Span.Bounds()
-		if start < headerEnd || d.PassingMode != syntax.UnknownPassingMode || d.Passing != (syntax.Atom{}) ||
-			d.Optional != (syntax.Atom{}) || d.Value != (syntax.Atom{}) {
-			return longLocalDeclaration{}, false
-		}
-		found := false
-		for _, stmt := range proc.Body {
-			if stmt.Span == item.Span {
-				break
-			}
-			if stmt.Kind == syntax.Local && stmt.Span == d.Span && stmt.Name == d.Name && stmt.Type == d.Type {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return longLocalDeclaration{}, false
-		}
-	}
-	return longLocalDeclaration{boundID{d.Name.Span, role}, d.Name, d.Type, d.Passing}, true
-}
-
 // MS-VBAL 5.6.9.1: only the exact left-associated tree (a & b) & c.
 // Require a direct assignment before propagating any result-read context.
-func (r *Result) stringChainSource(proc, item syntax.Item) (stringChainEvidence, bool) {
-	var p stringChainEvidence
+func (r *Result) stringChainProof(proc, item syntax.Item) (stringConcatProof, bool) {
+	var p stringConcatProof
 	root := item.Arithmetic
 	src := proc.Span.Source()
-	if root == nil || root.Left == nil || root.Left.Kind != syntax.BinaryExpression || !proc.Span.HasLocation() ||
+	if !proc.Span.HasLocation() ||
 		!r.stringResultAssignment(proc, item) || !plainLongLocalTarget(item) || item.Span.Source() != src ||
-		item.Condition != nil || item.Case != nil || item.For != nil || len(item.Arguments) != 0 ||
-		!chainBinary(src, root) || !chainBinary(src, root.Left) {
+		item.Condition != nil || item.Case != nil || item.For != nil || len(item.Arguments) != 0 {
 		return p, false
 	}
 	direct := false
@@ -136,60 +94,27 @@ func (r *Result) stringChainSource(proc, item syntax.Item) (stringChainEvidence,
 		}
 		_, from = token.Span.Bounds()
 	}
-	p.span, p.procedure, p.target, p.private = item.Span, proc.Span, item.Name, proc.Private
-	p.result = longLocalDeclaration{boundID{proc.Name.Span, boundResultRole}, proc.Name, proc.Type, syntax.Atom{}}
-	p.formal = longLocalDeclaration{boundID{f.Name.Span, boundParameterRole}, f.Name, f.Type, f.Passing}
-	reads := 0
-	for i, e := range []*syntax.Expression{root.Left.Left, root.Left.Right, root.Left, root.Right, root} {
-		n := &p.nodes[i]
-		n.kind, n.site, n.operator = e.Kind, e.Site, e.Operator
-		if i == 2 || i == 4 {
-			continue
-		}
-		if !plainChainNode(e) || e.Left != nil || e.Right != nil || e.Operator != (syntax.Atom{}) ||
-			!longLocalToken(src, e.Site, afterTarget, stop) {
-			return p, false
-		}
-		switch {
-		case isStringResultName(e, proc.Name):
-			reads++
-			n.decl = p.result
-		case e.Kind == syntax.StringExpression:
-			if _, ok := decodeStringLiteral(e.Site.Text); !ok {
-				return p, false
-			}
-		case e.Kind == syntax.NameExpression:
-			d, ok := chainPeer(proc, item, e.Site.Text)
-			if !ok {
-				return p, false
-			}
-			n.decl = d
-		default:
-			return p, false
-		}
-	}
-	return p, reads == 1
+	dest := stringResultConcatDestination(proc, item)
+	return proveStringConcat(proc, item, dest, dest.result, stringResultDoubleConcat)
 }
 
-func (m *boundModule) bindStringChain(r *Result, module syntax.Module, proc, item syntax.Item, a *ValueAssignment, index int) (*boundAssignment, stringChainEvidence) {
-	p, ok := r.stringChainSource(proc, item)
-	if !ok || !uniqueStringResultMember(module, proc) {
-		return nil, p
+func stringChainEvidenceFromProof(proof stringConcatProof) stringChainEvidence {
+	d := proof.destination
+	return stringChainEvidence{span: d.statement, procedure: d.procedure, target: d.target,
+		private: d.private, result: d.result, formal: d.formal, nodes: stringLocalNodes5(proof)}
+}
+
+func (m *boundModule) bindStringChain(proc, item syntax.Item, a *ValueAssignment, index int) (*boundAssignment, stringChainEvidence) {
+	if m.original == nil {
+		return nil, stringChainEvidence{}
 	}
-	ctx, ok := m.resultContext(&proc, &item, a)
-	if !ok || ctx.mode != stringResultRoot {
-		return nil, p
-	}
-	ctx.mode = stringChainRoot
-	value, ok := makeBoundOperand(a.expression, m.symbols, ctx)
+	proof, ok := m.original.checks.stringChainProof(proc, item)
 	if !ok {
-		return nil, p
+		return nil, stringChainEvidence{}
 	}
+	p := stringChainEvidenceFromProof(proof)
 	p.index = index
-	b := &boundAssignment{
-		target: boundLocation{id: boundID{a.Declaration.Span, boundResultRole}, site: a.Target, typ: basicLocalType(a.TargetType.Text)},
-		value:  value, association: a, conversion: letConversion{a.SourceType, basicLocalType(a.TargetType.Text)},
-	}
+	b := m.bindStringConcatAssignment(proc, item, proof, a)
 	if !p.valid(m, b) {
 		return nil, p
 	}
@@ -266,9 +191,7 @@ func (p *stringChainEvidence) uniqueNames(m *boundModule, owner boundID) bool {
 	return true
 }
 
-// A copied operation may lose its result load independently of the checked
-// tree. Neither a surviving site nor a checked result read grants permission.
-func unwitnessedStringChain(op *boundOperation, origins map[source.Span]source.Span, header *boundSymbol) (source.Span, bool) {
+func stringChainOrigin(op *boundOperation, origins map[source.Span]source.Span) (source.Span, bool) {
 	a := op.assignment
 	if a == nil {
 		return source.Span{}, false
@@ -286,6 +209,20 @@ func unwitnessedStringChain(op *boundOperation, origins map[source.Span]source.S
 			return original, true
 		}
 	}
+	return source.Span{}, false
+}
+
+// A copied operation may lose its result load independently of the checked
+// tree. Neither a surviving site nor a checked result read grants permission.
+func unwitnessedStringChain(op *boundOperation, origins map[source.Span]source.Span, header *boundSymbol) (source.Span, bool) {
+	if site, ok := stringChainOrigin(op, origins); ok {
+		return site, true
+	}
+	a := op.assignment
+	if a == nil {
+		return source.Span{}, false
+	}
+	f := a.association
 	b := a.value.binary
 	nested := a.value.typ == "String" && b != nil && b.left.binary != nil
 	if f != nil && f.SourceType == "String" && (nested || checkedStringChainShape(f.expression)) {
@@ -308,7 +245,7 @@ func unwitnessedStringChain(op *boundOperation, origins map[source.Span]source.S
 
 // Called after validateLongLocals has checked structural revisits. Proof
 // indices refer to direct operations only, never to a branch or loop body.
-func (m *boundModule) validateStringChains(proc *boundProcedure) error {
+func (m *boundModule) validateStringChains(proc *boundProcedure, wraps map[int]source.Span) error {
 	// Keep origin lookup independent of the consuming direct-index cursor,
 	// including when a copy has been moved to another procedure.
 	origins := make(map[source.Span]source.Span)
@@ -319,11 +256,27 @@ func (m *boundModule) validateStringChains(proc *boundProcedure) error {
 			origins[p.span], origins[p.nodes[4].site.Span] = p.span, p.span
 		}
 	}
+	if m.original != nil {
+		for span, proof := range m.original.stringResultWraps {
+			origins[span], origins[proof.nodes[4].site.Span] = span, span
+		}
+	}
 	header := m.symbols[proc.id]
-	var walk func([]boundOperation, []stringChainEvidence) error
-	walk = func(ops []boundOperation, proofs []stringChainEvidence) error {
+	var walk func([]boundOperation, []stringChainEvidence, bool) error
+	walk = func(ops []boundOperation, proofs []stringChainEvidence, direct bool) error {
 		for i := range ops {
 			op := &ops[i]
+			if span, ok := wraps[i]; direct && ok {
+				// The source/checked/payload comparison already succeeded in
+				// the bijection. This cursor checks its direct location.
+				if (len(proofs) != 0 && proofs[0].index == i) || op.assignment == nil ||
+					op.assignment.association == nil || op.assignment.association.Span != span ||
+					*op != (boundOperation{span: span, assignment: op.assignment}) {
+					return unsupported("String wrapper lacks a matching direct operation", op.span)
+				}
+				delete(wraps, i)
+				continue
+			}
 			if len(proofs) != 0 && proofs[0].index == i {
 				p := &proofs[0]
 				proofs = proofs[1:]
@@ -339,20 +292,20 @@ func (m *boundModule) validateStringChains(proc *boundProcedure) error {
 				return unsupported("String chain has no direct source witness", site)
 			}
 			if b := op.branch; b != nil {
-				if err := walk(b.then, nil); err != nil {
+				if err := walk(b.then, nil, false); err != nil {
 					return err
 				}
-				if err := walk(b.otherwise, nil); err != nil {
+				if err := walk(b.otherwise, nil, false); err != nil {
 					return err
 				}
 			}
 			if op.loop != nil {
-				if err := walk(op.loop.body, nil); err != nil {
+				if err := walk(op.loop.body, nil, false); err != nil {
 					return err
 				}
 			}
 			if op.doWhile != nil {
-				if err := walk(op.doWhile.body, nil); err != nil {
+				if err := walk(op.doWhile.body, nil, false); err != nil {
 					return err
 				}
 			}
@@ -362,5 +315,11 @@ func (m *boundModule) validateStringChains(proc *boundProcedure) error {
 		}
 		return nil
 	}
-	return walk(proc.operations, proc.stringChains)
+	if err := walk(proc.operations, proc.stringChains, true); err != nil {
+		return err
+	}
+	if len(wraps) != 0 {
+		return unsupported("missing String wrapper operation", proc.span)
+	}
+	return nil
 }

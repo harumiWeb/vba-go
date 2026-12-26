@@ -113,6 +113,7 @@ type ValueAssignment struct {
 	expression        *checkedExpression
 	longLiteral       *int32 // Exact source token value in the unambiguous decimal Long range; not evaluated code.
 	arrayTarget       *checkedArrayElement
+	longResultCopy    bool // Private source origin for the bare Long result copy.
 }
 
 // Argument records source type and association in source order. The exported
@@ -142,6 +143,8 @@ type Result struct {
 	selectorOrigins     map[source.Span]selectorFormal
 	ir                  *boundModule
 	mixedNamed          map[source.Span]mixedOrigin
+	sourceModule        syntax.Module // Immutable direct-body inventory for source-origin proofs.
+	stringLocalSites    map[source.Span][]stringLocalDirectSite
 	moduleNames         moduleDeclarations // Same-module namespace only; no lower-tier absence claim.
 	unknownModuleNames  []syntax.Atom      // Collision evidence for String result reads.
 	qualifiedLong       func(syntax.Item, syntax.Item, syntax.Atom, syntax.Atom) (syntax.Item, bool)
@@ -272,7 +275,8 @@ func checkWithBindings(input Input, module syntax.Module, bind func(*Result, syn
 			r.gap("compile.call-project-unverified", call.Span, "Qualified call requires project declarations and complete reference project names")
 		}
 	}
-	r := Result{moduleNames: declarations, qualifiedLong: bindVariable, runtimeVariantSlice: runtimeVariantSlice}
+	r := Result{sourceModule: module, stringLocalSites: stringLocalDirectSites(module), moduleNames: declarations,
+		qualifiedLong: bindVariable, runtimeVariantSlice: runtimeVariantSlice}
 	for _, item := range module.Items {
 		if retainedModuleDeclaration(item, module.Source) {
 			r.unknownModuleNames = append(r.unknownModuleNames, item.Name)
@@ -524,6 +528,19 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 					if _, ok := r.bodyLongBinding(proc, item, item.Name.Text); !ok {
 						r.gapWithReason(diagnostic.Unsupported, "compile.byref-parameter-unverified", item.Span, "ByRef target has no unique supported required Long parameter binding")
 						continue
+					}
+				}
+				if parent == syntax.Unknown && proc.Kind == syntax.Function && strings.EqualFold(item.Value.Text, proc.Name.Text) {
+					declared, unique := uniqueProcedureScalar(proc, item, item.Name.Text)
+					if unique && declared.Name == local.Name && declared.Type == local.Type && declared.Span == local.Span {
+						if _, ok := r.longResultCopySite(proc, item, local); ok {
+							r.ValueAssignments = append(r.ValueAssignments, ValueAssignment{
+								Span: item.Span, Target: item.Name, Declaration: local.Name, TargetType: local.Type,
+								Value: item.Value, SourceDeclaration: proc.Name, SourceType: "Long", longResultCopy: true,
+								expression: functionResultRead(item.Value, proc.Name, proc.Type, "Long").checkedLeaf(),
+							})
+							continue
+						}
 					}
 				}
 				if syntax.IsPlainIdentifier(item.Value.Text) {
