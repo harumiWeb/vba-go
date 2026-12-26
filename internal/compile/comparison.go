@@ -65,11 +65,11 @@ func checkComparison(r *Result, proc, item syntax.Item, expr *syntax.Expression)
 			return nil
 		}
 		if e.left.typ == "String" && e.right.typ == "String" {
-			if expr.Operator.Text != "=" && expr.Operator.Text != "<>" {
+			if !setStringComparison(e, expr.Operator.Text) {
 				r.gapWithReason(diagnostic.Unsupported, "compile.comparison-unverified", expr.Operator.Span, "String comparison supports only equality and inequality in the binary comparison slice")
 				return nil
 			}
-			e.operandType = "String"
+			return e
 		} else if e.left.typ == "Integer" || e.left.typ == "Long" {
 			if e.right.typ != "Integer" && e.right.typ != "Long" {
 				r.gapWithReason(diagnostic.Unsupported, "compile.comparison-unverified", expr.Operator.Span, "Comparison operands must both be String or numeric in the supported subset")
@@ -89,6 +89,16 @@ func checkComparison(r *Result, proc, item syntax.Item, expr *syntax.Expression)
 		return nil
 	}
 	return e
+}
+
+// MS-VBAL 5.6.9.5. Case uses implicit equality with no operator token.
+func setStringComparison(e *checkedExpression, op string) bool {
+	if e.left == nil || e.right == nil || e.left.typ != "String" || e.right.typ != "String" ||
+		(op != "=" && op != "<>") {
+		return false
+	}
+	e.stringComparison, e.operandType, e.typ = op, "String", "Boolean"
+	return true
 }
 
 func checkComparisonOperand(r *Result, proc, item syntax.Item, expr *syntax.Expression) *checkedExpression {

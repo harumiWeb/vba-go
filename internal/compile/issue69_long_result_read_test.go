@@ -230,7 +230,6 @@ func TestIssue69Boundaries(t *testing.T) {
 		strings.Replace(base, "Tally + 1", "Other + 1", 1) + "Private Function Other() As Long\nEnd Function\n",
 		strings.Replace(base, ") As Long", ") As Long()", 1),
 		strings.Replace(base, ") As Long", ") As Double", 1),
-		issue69Header + "Dim a As Long\na = Tally + 1\nEnd Function\n",
 		issue69Header + "Dim a(0 To 1) As Long\nTally = a(Tally + 1) + 1\nEnd Function\n",
 		issue69Header + "Dim a(0 To 1) As Long\na(0) = Tally + 1\nEnd Function\n",
 		issue69Header + "If Tally + 1 > 0 Then\nEnd If\nEnd Function\n",
@@ -239,7 +238,6 @@ func TestIssue69Boundaries(t *testing.T) {
 		issue69Header + "Dim Tally As Long\nTally = Tally + 1\nEnd Function\n",
 		issue69Header + "Tally = Tally + 1\nDim Tally As Long\nEnd Function\n",
 		"Option Explicit\nPublic Sub Tally()\nTally = Tally + 1\nEnd Sub\n",
-		"Option Explicit\nPublic Function Tally(ByVal row As String) As String\nTally = Tally & row\nEnd Function\n",
 	} {
 		for _, r := range issue69Checks(t, text) {
 			if len(r.ValueAssignments) != 0 || r.ir.coverage.complete() || len(r.Gaps) == 0 {

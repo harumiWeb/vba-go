@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/diagnostic"
@@ -10,14 +11,18 @@ import (
 // Declaration completeness is separate from body check coverage: an unsupported
 // statement cannot introduce a module member, but an unknown module item can.
 type moduleDeclarations struct {
-	complete   bool
-	explicit   bool
-	procedures map[string][]syntax.Item
-	variables  map[string][]syntax.Item
+	complete          bool
+	explicit          bool
+	procedures        map[string][]syntax.Item
+	variables         map[string][]syntax.Item
+	literalCandidates []syntax.NamedStringCandidate
+	stringTokens      []syntax.Atom
 }
 
 func collectDeclarations(input projectModule, module syntax.Module) moduleDeclarations {
 	d := moduleDeclarations{complete: input.attributesKnownEmpty && len(module.Recovery) == 0, procedures: map[string][]syntax.Item{}, variables: map[string][]syntax.Item{}}
+	d.literalCandidates = slices.Clone(module.NamedStringCandidates)
+	d.stringTokens = slices.Clone(module.StringDateTokens)
 	codeSection := false
 	for _, item := range module.Items {
 		switch item.Kind {
@@ -132,10 +137,11 @@ func bindResolvedCall(r *Result, proc, call, declaration syntax.Item) {
 
 const entryOnlyCallCode diagnostic.Code = "compile.entry-only-function-call"
 
-// Normalization admits only explicit Public and Private required ByVal Long
-// triples returning Long at this arity. Only the Private form is a helper.
+// Keep self-call lookup and resolved call policy in sync. Only the new
+// parameter-origin Case route restricts an otherwise callable String entry.
 func entryOnlyFunction(declaration syntax.Item) bool {
-	return declaration.Kind == syntax.Function && !declaration.Private && len(declaration.Parameters) == 3
+	return declaration.Kind == syntax.Function && !declaration.Private &&
+		(len(declaration.Parameters) == 3 || usesParameterSelector(declaration))
 }
 
 // Share argument/index classification after the resolver has selected a target.
@@ -145,7 +151,11 @@ func bindResolvedCallInContext(r *Result, proc, call, declaration syntax.Item, a
 	if entryOnlyFunction(declaration) {
 		// Preserve the resolved declaration without claiming an argument
 		// mapping or deriving violations from an unsupported invocation.
-		r.gapWithReason(diagnostic.Unsupported, entryOnlyCallCode, call.Span, "three-argument Function calls require a Private Long Function")
+		message := "three-argument Function calls require a Private Long Function"
+		if len(declaration.Parameters) == 1 {
+			message = selectorCallMessage
+		}
+		r.gapWithReason(diagnostic.Unsupported, entryOnlyCallCode, call.Span, message)
 		return
 	}
 	if call.Kind == syntax.SimpleValueCall && call.Qualifier == (syntax.Atom{}) && !declaration.Private && stringLongFunctionSignature(declaration) {

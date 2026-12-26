@@ -44,6 +44,8 @@ type Assignment struct {
 // value evaluation. ProcedureKind retains the Function/Sub classification.
 // Declaration belongs to the target module's snapshot, independently of Span.
 type Call struct {
+	trimStatement       source.Span   // Finite positional Trim$ actual; direct assignment only.
+	mixedStatement      source.Span   // Direct named String/Long assignment, also retained independently on Result.
 	parameters          []syntax.Item // Resolved normalized signature, not checked argument values.
 	associations        []argumentAssociation
 	omitted             []omittedArgument    // Formal order; real explicit-omission sites, never fabricated values/spans.
@@ -137,12 +139,16 @@ type Jump struct {
 // Result keeps independently proven violations separate from incomplete checks.
 // No result here constitutes whole-language acceptance or reference evidence.
 type Result struct {
+	selectorOrigins     map[source.Span]selectorFormal
 	ir                  *boundModule
+	mixedNamed          map[source.Span]mixedOrigin
 	moduleNames         moduleDeclarations // Same-module namespace only; no lower-tier absence claim.
+	unknownModuleNames  []syntax.Atom      // Collision evidence for String result reads.
 	qualifiedLong       func(syntax.Item, syntax.Item, syntax.Atom, syntax.Atom) (syntax.Item, bool)
 	typeBindings        []externalTypeBinding
 	labels              []syntax.Atom
 	conditions          []checkedCondition
+	uncheckedCaseBodies map[source.Span]*caseEvidence // Branch source witnesses when the selector condition was rejected.
 	loops               []checkedFor
 	dynamicRedims       []checkedRedim
 	exits               []checkedExit
@@ -267,6 +273,11 @@ func checkWithBindings(input Input, module syntax.Module, bind func(*Result, syn
 		}
 	}
 	r := Result{moduleNames: declarations, qualifiedLong: bindVariable, runtimeVariantSlice: runtimeVariantSlice}
+	for _, item := range module.Items {
+		if retainedModuleDeclaration(item, module.Source) {
+			r.unknownModuleNames = append(r.unknownModuleNames, item.Name)
+		}
+	}
 	checkModuleVariableCollisions(&r, module)
 	r.Gaps = append(r.Gaps, module.Recovery...)
 	whole, _ := module.Source.Span(0, len(module.Source.Text()))
@@ -387,6 +398,14 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 				r.gap(bodyGap, item.Span, "Structured body declarations, labels, jumps, nesting and unsupported statements remain unchecked")
 				continue
 			}
+			if parent == syntax.SingleCase && !caseScalarLocal(proc, item.Name.Text) {
+				r.gap("compile.case-body-unverified", item.Name.Span, "Case assignment requires a scalar destination")
+				continue
+			}
+			if parent == syntax.SingleCase && !caseScalarRHS(proc, item) {
+				r.gapWithReason(diagnostic.Unsupported, bodyGap, item.Span, "Case assignment requires scalar operands")
+				continue
+			}
 			switch item.Kind {
 			case syntax.ReDim:
 				checkDynamicRedim(r, proc, item)
@@ -399,6 +418,20 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 			case syntax.DoUntil:
 				checkDoUntilCondition(r, proc, item)
 				checkItems(item.Body, syntax.DoUntil, "compile.do-until-body-unverified")
+			case syntax.SingleCase:
+				proof := checkSingleCase(r, proc, item)
+				first := len(r.ValueAssignments)
+				checkItems(item.Body, item.Kind, "compile.case-body-unverified")
+				checkItems(item.Alternative, item.Kind, "compile.case-body-unverified")
+				if proof == nil {
+					body := caseBodySource(proc, item)
+					if r.uncheckedCaseBodies == nil {
+						r.uncheckedCaseBodies = make(map[source.Span]*caseEvidence)
+					}
+					r.uncheckedCaseBodies[item.Span] = &body
+					proof = &body
+				}
+				proof.recordOperands(r, proc, item, r.ValueAssignments[first:])
 			case syntax.BlockIf:
 				checkIfCondition(r, proc, item)
 				// Ordinary If never selects a branch during compilation, including

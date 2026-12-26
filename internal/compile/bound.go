@@ -50,12 +50,17 @@ type boundSymbol struct {
 // checks. Only operations below carry checked binding facts. Diagnostics/holes
 // prevent the declaration inventory from masquerading as a verified program.
 type boundModule struct {
-	source         source.Snapshot
-	symbols        map[boundID]boundSymbol
-	procedures     []boundProcedure
-	coverage       boundCoverage // Static binding/type/shape coverage only; never implies executable support.
-	execution      boundExecutionSupport
-	byrefArguments []boundByRefArgument // Static locations, never runtime aliases or proof of executable support.
+	source          source.Snapshot
+	original        *boundSourceEvidence // Independent source and checked witnesses for actual preparation.
+	symbols         map[boundID]boundSymbol
+	procedures      []boundProcedure
+	coverage        boundCoverage // Static binding/type/shape coverage only; never implies executable support.
+	execution       boundExecutionSupport
+	byrefArguments  []boundByRefArgument        // Static locations, never runtime aliases or proof of executable support.
+	mixedSites      map[source.Span]source.Span // Named statement to original RHS, independently of procedure proofs.
+	mixedCalls      map[source.Span]*Call
+	selectorOrigins map[boundID]map[source.Span]selectorFormal
+	selectorCalls   []selectorCall
 }
 
 // Execution support is tracked separately from static coverage. A complete
@@ -73,12 +78,16 @@ const (
 )
 
 type boundProcedure struct {
-	id         boundID
-	span       source.Span
-	execution  boundExecutionSupport
-	parameters []boundID // Declaration order, independently of actual argument order.
-	result     boundID
-	operations []boundOperation // Selected source order; declarations are in symbols.
+	id           boundID
+	span         source.Span
+	execution    boundExecutionSupport
+	parameters   []boundID // Declaration order, independently of actual argument order.
+	result       boundID
+	operations   []boundOperation // Selected source order; declarations are in symbols.
+	cases        []caseEvidence   // Independent witnesses for direct Select operations.
+	longLocals   []longLocalEvidence
+	stringChains []stringChainEvidence
+	mixedNamed   []mixedProof
 }
 
 type boundCoverage struct {
@@ -162,6 +171,7 @@ type letConversion struct{ from, to string }
 
 type boundBinary struct {
 	operator                        syntax.Atom
+	stringComparison                string
 	left, right                     boundValue
 	leftConversion, rightConversion letConversion
 }
@@ -297,6 +307,14 @@ func boundStorage(symbols map[boundID]boundSymbol, declaration syntax.Atom) boun
 }
 
 func makeBoundCall(fact *Call, symbols map[boundID]boundSymbol, preserveStaticByRef bool) *boundCall {
+	// Named mixed calls need their independently witnessed enclosing assignment.
+	if fact == nil || markedMixedFact(fact) || trimExpressionCall(fact) {
+		return nil
+	}
+	return assembleBoundCall(fact, symbols, preserveStaticByRef)
+}
+
+func assembleBoundCall(fact *Call, symbols map[boundID]boundSymbol, preserveStaticByRef bool) *boundCall {
 	if !fact.ArgumentsChecked && fact.paramArray == nil && !(preserveStaticByRef && fact.byrefStaticComplete) {
 		return nil
 	}
@@ -438,7 +456,14 @@ func buildBoundProject(modules []syntax.Module, result *ProjectResult) *boundPro
 // currently being assembled and its original statement as independent
 // witnesses, even if the target and operand agree on a foreign declaration.
 func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment) (resultContext, bool) {
-	if !a.FunctionResult || item.Kind != syntax.ArithmeticAssignment || !strings.EqualFold(proc.Type.Text, "Long") {
+	mode := resultAssignmentRoot
+	if strings.EqualFold(proc.Type.Text, "String") && mayReadStringResult(item.Arithmetic, a.expression, proc.Name) {
+		mode = stringResultRoot
+		if !a.FunctionResult || item.Kind != syntax.ArithmeticAssignment || a.Span != item.Span ||
+			a.SourceType != "String" || a.SourceDeclaration != (syntax.Atom{}) || a.Call != nil || a.longLiteral != nil {
+			return resultContext{}, false
+		}
+	} else if !a.FunctionResult || item.Kind != syntax.ArithmeticAssignment || !strings.EqualFold(proc.Type.Text, "Long") {
 		return resultContext{}, true
 	}
 	if proc.Kind != syntax.Function || proc.Span.Source() != m.source || proc.Name.Span.Source() != m.source || proc.Type.Span.Source() != m.source ||
@@ -456,12 +481,13 @@ func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment)
 			return resultContext{}, false
 		}
 	}
-	return resultContext{proc.Name, item.Arithmetic, resultAssignmentRoot}, true
+	return resultContext{proc.Name, item.Arithmetic, mode}, true
 }
 
 func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol) *boundModule {
 	m := &boundModule{
 		source:    module.Source,
+		original:  retainBoundSourceEvidence(module, r),
 		symbols:   symbols,
 		coverage:  boundCoverage{gaps: slices.Clone(r.Gaps), violations: slices.Clone(r.Violations)},
 		execution: boundExecutionSupport{state: boundExecutionNotImplemented},
@@ -499,8 +525,13 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		values[r.ValueAssignments[i].Span] = &r.ValueAssignments[i]
 	}
 	bindValue := func(proc, item *syntax.Item, a *ValueAssignment) *boundAssignment {
+		if !proc.Private && !a.FunctionResult && a.arrayTarget == nil && basicLocalType(a.TargetType.Text) == "String" &&
+			a.SourceType == "String" && a.SourceDeclaration.Span.HasLocation() &&
+			publicStringFormalName(*proc, item.Value.Text) {
+			return m.bindPublicStringCopy(*proc, *item, a)
+		}
 		ctx, valid := m.resultContext(proc, item, a)
-		if !valid {
+		if !valid || ctx.mode == stringResultRoot && !m.validStringConcat(r, module, *proc, *item, a.expression) {
 			return nil
 		}
 		target := boundStorage(symbols, a.Declaration)
@@ -588,12 +619,47 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	for _, c := range r.loops {
 		loops[c.span] = c
 	}
+	var cases []caseEvidence
+	var longLocals []longLocalEvidence
+	var stringChains []stringChainEvidence
+	var mixedNamed []mixedProof
+	var mixedDeclarations moduleDeclarations
+	m.indexSelectorOrigins(r)
+	m.indexMixedCalls(r)
+	var unbound map[source.Span]mixedOrigin
+	if len(r.mixedNamed) != 0 {
+		unbound = make(map[source.Span]mixedOrigin, len(r.mixedNamed))
+		for site, origin := range r.mixedNamed {
+			unbound[site] = origin
+		}
+		mixedDeclarations = collectDeclarations(projectModule{attributesKnownEmpty: r.moduleNames.complete}, module)
+	}
 	var assemble func(*syntax.Item, []syntax.Item, syntax.Kind) []boundOperation
 	staticOnlyByRefCalls := make(map[source.Span]bool)
 	for _, call := range r.Calls {
 		if call.byrefStaticComplete {
 			staticOnlyByRefCalls[call.Span] = true
 		}
+	}
+	assembleCaseBranch := func(proc *syntax.Item, items []syntax.Item, before, after source.Span, original []caseStatement, rhs map[source.Span][]caseOperand) []boundOperation {
+		sites, ok := caseStatements(items, before, after)
+		if !ok {
+			return nil
+		}
+		var out []boundOperation
+		for i, site := range sites {
+			// Only an independently witnessed statement in this branch may
+			// reach the shared indexes, even if the parent Case was rejected.
+			if i >= len(original) || site != original[i] {
+				continue
+			}
+			if !m.caseOperandsMatch(r, *proc, items[i], values[site.span], rhs[site.span]) {
+				m.coverage.holes = append(m.coverage.holes, site.span)
+				continue
+			}
+			out = append(out, assemble(proc, items[i:i+1], syntax.SingleCase)...)
+		}
+		return out
 	}
 	assemble = func(proc *syntax.Item, items []syntax.Item, parent syntax.Kind) []boundOperation {
 		var out []boundOperation
@@ -630,6 +696,27 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				}
 				b.body = assemble(proc, item.Body, syntax.DoWhile)
 				out = append(out, boundOperation{span: item.Span, doWhile: b})
+			} else if item.Kind == syntax.SingleCase {
+				b := &boundIf{contextType: "Boolean", elseSite: item.Else, endSite: item.End}
+				c := conditions[item.Span]
+				if f, ok := r.selectorOrigins[item.Span]; ok && !f.resultAssignments(item, values) {
+					c.conversion = nil
+				}
+				if proof, ok := m.bindCase(*proc, item, c, b); ok {
+					proof.index = len(out)
+					cases = append(cases, proof)
+				} else {
+					m.coverage.holes = append(m.coverage.holes, item.Span)
+				}
+				original := c.singleCase
+				if original == nil {
+					original = r.uncheckedCaseBodies[item.Span]
+				}
+				if original.ownsCase(*proc, item) {
+					b.then = assembleCaseBranch(proc, item.Body, original.clause.Header.Span, original.otherwise.Span, original.yes, original.rhs)
+					b.otherwise = assembleCaseBranch(proc, item.Alternative, original.otherwise.Span, original.end.Span, original.no, original.rhs)
+				}
+				out = append(out, boundOperation{span: item.Span, branch: b})
 			} else if item.Kind == syntax.BlockIf {
 				b := &boundIf{contextType: "Boolean", elseSite: item.Else, endSite: item.End}
 				if c, ok := conditions[item.Span]; ok {
@@ -659,7 +746,50 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			} else if label, ok := labels[item.Name.Span]; item.Kind == syntax.Label && ok {
 				out = append(out, boundOperation{span: item.Span, label: label, target: boundID{label.Span, boundLabelRole}})
 			} else if a := values[item.Span]; a != nil {
-				if assignment := bindValue(proc, &item, a); assignment != nil {
+				var assignment *boundAssignment
+				if origin, ok := unbound[item.Span]; ok {
+					delete(unbound, item.Span)
+					if parent == syntax.Unknown {
+						var proof mixedProof
+						assignment, proof = m.bindMixedNamed(r, mixedDeclarations, *proc, item, a, origin, len(out))
+						if assignment != nil {
+							mixedNamed = append(mixedNamed, proof)
+						}
+					}
+				} else if _, duplicate := r.mixedNamed[item.Span]; duplicate || m.mixedAssignmentMarked(item.Span, item.Value.Span, a) || rawMixedNamed(r.moduleNames, item) {
+					// Missing named evidence must not become ordinary positional storage.
+					assignment = nil
+				} else if rawLongExpression(r.moduleNames, item) || trimExpressionCall(a.Call) || a.expression != nil && trimExpressionCall(a.expression.call) {
+					if parent == syntax.Unknown && item.Expression != nil {
+						assignment = m.bindTrimActual(*proc, item, a)
+					}
+				} else if proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "String") && !a.FunctionResult &&
+					mayReadStringResult(item.Arithmetic, a.expression, proc.Name) {
+					if parent == syntax.Unknown {
+						assignment = m.bindStringLocal(*proc, item, a)
+					}
+				} else if strings.EqualFold(proc.Type.Text, "String") && possibleStringChain(item.Arithmetic, a.expression, proc.Name) {
+					if parent == syntax.Unknown {
+						var proof stringChainEvidence
+						assignment, proof = m.bindStringChain(r, module, *proc, item, a, len(out))
+						if assignment != nil {
+							stringChains = append(stringChains, proof)
+						}
+					}
+				} else if proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
+					(!a.FunctionResult || !strings.EqualFold(item.Name.Text, proc.Name.Text)) &&
+					(rawLongResult(item.Arithmetic, proc.Name.Text) || checkedLongResult(a.expression, proc.Name)) {
+					if parent == syntax.Unknown {
+						var proof longLocalEvidence
+						assignment, proof = m.bindLongLocal(r, module, *proc, item, a, len(out))
+						if assignment != nil {
+							longLocals = append(longLocals, proof)
+						}
+					}
+				} else {
+					assignment = bindValue(proc, &item, a)
+				}
+				if assignment != nil {
 					out = append(out, boundOperation{span: item.Span, assignment: assignment})
 				} else {
 					m.coverage.holes = append(m.coverage.holes, item.Span)
@@ -693,8 +823,26 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		for _, parameter := range proc.Parameters {
 			p.parameters = append(p.parameters, boundID{parameter.Name.Span, boundParameterRole})
 		}
+		longLocals = nil
+		stringChains = nil
+		mixedNamed = nil
+		cases = nil
 		p.operations = assemble(&proc, proc.Body, syntax.Unknown)
+		p.longLocals = longLocals
+		p.stringChains = stringChains
+		p.mixedNamed = mixedNamed
+		p.cases = cases
+		if m.coverage.complete() && len(m.selectorOrigins) != 0 {
+			if site := m.forbiddenSelectorCall(&p); site.HasLocation() {
+				m.coverage.holes = append(m.coverage.holes, site)
+			} else if site := m.invalidSelectorOrigin(&p); site.HasLocation() {
+				m.coverage.holes = append(m.coverage.holes, site)
+			}
+		}
 		m.procedures = append(m.procedures, p)
+	}
+	if len(unbound) != 0 && m.coverage.complete() {
+		m.coverage.holes = append(m.coverage.holes, firstMixedStatement(unbound))
 	}
 	return m
 }

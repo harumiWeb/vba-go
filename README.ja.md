@@ -47,6 +47,47 @@ validを意味しません。JSON schema 1/2/3はローカル契約です。lowe
 入力ごとの適用条件の下で扱います。未対応を明示し、guest実行時エラー、未対応、cancel、資源上限、
 内部失敗を区別します。全coercion・locale・object lifetime・host・言語網羅は主張しません。
 
+限定された[String selector例](internal/compile/testdata/formal-string-selector.bas)では、
+Longを返すPublic Functionの唯一の必須・明示・scalar `ByVal String`仮引数を、
+既定Binaryで単一の文字列リテラルCaseと末尾Elseに分類します。元の仮引数を読むため、
+`"A"`は3、`" A "`は7です。この仮引数selector経路だけを公開入口に限定し、
+既存の先行String局所selectorと適格helper呼び出しの動作は維持します。
+Case全般、明示比較mode、追加署名はこの拡張の範囲外です。
+
+限定された[String copy例](internal/compile/testdata/public-string-copy.bas)では、既存のPublic Functionの
+必須・明示・scalar `ByVal String`仮引数の裸名を、直接procedure bodyの先行一意String局所へコピーします。
+元の値、別の局所storage、既存callabilityを保持し、適格なPublic内部呼出しをentry-onlyにはしません。
+括弧と空文字連結は既存の独立経路のままです。仮引数への書込、後方局所、structured-child配置、
+追加署名をこのコピー経路から許可することはありません。
+
+限定された[String result-to-local例](internal/compile/testdata/string-result-local.bas)では、
+現在のFunctionのString結果を単一`&`で一度読み、直接bodyの先行一意scalar String局所へ代入します。
+既存の適格Functionは一つの必須・明示scalar `ByVal String`仮引数を持ちます。
+裸の結果名は左右どちらでもよく、他方はStringリテラル、適格仮引数、先行局所です。
+宛先局所を他方にも使う場合はstore前の旧値を読み、後から結果を書き換えても保存局所を保ちます。
+括弧、結果の二回読出し、長いlocal宛てchain、裸の結果copy、新child配置は追加せず、
+既存own-result chainとcallabilityは維持します。
+
+限定された[Trim$実引数の例](internal/compile/testdata/trim-actual.bas)では、一つのpositional
+`Trim$(leaf)`を、同moduleの一意・unqualifiedなPrivate Functionへ直接渡します。
+helperは一つの必須・明示scalar `ByVal String`仮引数とLong結果を持つ既存署名です。
+直接bodyの代入whole RHSがそのcallで、宛先は既存own Long結果又は先行一意Long局所です。
+非shadowedなTrim$は適格String仮引数・先行一意String局所・通常Stringリテラルを一度評価し、
+既存ByVal frameが値を一度コピーします。括弧・連結・nested operand、別intrinsic、named expression actual、
+Public helperへのTrim$ call、新child配置は追加しません。既存bare/literal call、Private String戻りhelperの
+expression actual、既存署名・body制約は維持します。
+
+限定された[named Stringリテラルの例](internal/compile/testdata/named-string-literal.bas)では、
+通常の括弧なしStringリテラル一つとpure Long裸名一つを、両方namedで同moduleの一意な
+Private `ByVal String, ByVal Long`・Long戻りFunctionへ渡します。直接bodyのwhole RHS代入で、
+宛先はown Long結果又は先行一意Long局所、label順序は両方に対応します。
+空文字・escaped quote・Unicodeは既存decoderを使います。一般の引数known/unknownは維持し、
+独立した構文候補だけでbindingを確定しません。同じ適格配置・署名では、Stringリテラル一つと
+既知String/Long/Boolean名zero〜twoの一〜三実引数を、最終実行gateより先に既存source順
+association診断へ送ります。正しいlabelのBooleanやmapped型不一致は未対応のままです。
+既存name-only診断とpositional成功を維持し、一般式・named Longリテラル・新署名・coercion・
+call statement・qualified call・array・child配置は追加しません。
+
 [設計](docs/architecture.md)、[仕様inventory](conformance/spec/README.md)、
 [公開検証範囲](conformance/PUBLIC_SCOPE.md)を参照してください。Microsoft実機観測、ブック、
 rawログ、実機採取ツールは含めません。合成比較はOracle replayの代替証明ではありません。

@@ -46,6 +46,7 @@ func (d *Document) SyntaxWithProjectConditionalBooleans(constants map[string]boo
 		}
 		result.MissingLetExpressions = missingLetExpressions(root, snapshot)
 		result.Items = normalizeList(root, snapshot, constants)
+		collectNamedStringCandidates(root, &result)
 	})
 	return result, err
 }
@@ -315,6 +316,7 @@ func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants ma
 				return out
 			}
 			out.Body = normalizeList(body, s, constants)
+			normalizeProcedureCases(body, out.Body, s)
 		} else if !strings.Contains(s.Text()[name.EndByte():end.StartByte()], "\n") {
 			out.Kind = syntax.Unknown
 		}

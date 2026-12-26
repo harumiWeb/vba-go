@@ -16,6 +16,7 @@ import (
 type checkedExpression struct {
 	kind                        syntax.ExpressionKind
 	site, operator, declaration syntax.Atom
+	stringComparison            string // Semantic operation. Only explicit comparisons have an operator token.
 	result                      boundID
 	typ                         string
 	operandType                 string // Numeric comparison coercions; distinct from Boolean result.
@@ -74,6 +75,21 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item) {
 		if len(candidates) == 1 && candidates[0].Name == proc.Name && len(r.moduleNames.variables[key]) == 0 {
 			mode = resultAssignmentRoot
 		}
+	} else if a.FunctionResult && strings.EqualFold(proc.Type.Text, "String") {
+		if _, ok := r.stringResultConcat(proc, item); ok {
+			mode = stringResultRoot
+		} else if _, ok := r.stringChainSource(proc, item); ok {
+			mode = stringChainRoot
+		}
+	} else if !a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && strings.EqualFold(proc.Type.Text, "String") {
+		if _, ok := r.stringLocalSource(proc, item); ok {
+			mode = stringResultRoot
+		}
+	} else if longTarget != nil && proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
+		rawLongResult(item.Arithmetic, proc.Name.Text) {
+		if _, ok := r.longLocalSource(proc, item, &a); ok {
+			mode = resultAssignmentRoot
+		}
 	}
 	firstCall := len(r.Calls)
 	var e *checkedExpression
@@ -113,7 +129,27 @@ const (
 	noResultRead resultReadMode = iota
 	resultAssignmentRoot
 	resultOperand
+	stringResultRoot
+	stringResultLeaf
+	stringChainRoot
 )
+
+// Only an independently proved chain permits a second binary node, on the left.
+func (mode resultReadMode) childModes(operator string) (resultReadMode, resultReadMode) {
+	if mode == stringChainRoot && operator == "&" {
+		return stringResultRoot, stringResultLeaf
+	}
+	child := mode.children(operator)
+	return child, child
+}
+
+// String result context stops after the two immediate leaves of a single &.
+func (mode resultReadMode) children(operator string) resultReadMode {
+	if mode == stringResultRoot && operator == "&" {
+		return stringResultLeaf
+	}
+	return mode.binary(operator)
+}
 
 func (mode resultReadMode) binary(operator string) resultReadMode {
 	if mode != noResultRead && (operator == "+" || operator == "-" || operator == "*") {
@@ -157,9 +193,9 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 	case syntax.BooleanExpression:
 		e.typ = "Boolean"
 	case syntax.NameExpression:
-		if mode == resultOperand && strings.EqualFold(proc.Name.Text, expr.Site.Text) {
+		if (mode == resultOperand || mode == stringResultLeaf) && strings.EqualFold(proc.Name.Text, expr.Site.Text) {
 			// MS-VBAL 5.6.10, 5.6.2.1: implicit local, no argument list.
-			e.typ, e.declaration = "Long", proc.Name
+			e.typ, e.declaration = executionTypeName(proc.Type.Text), proc.Name
 			e.result = boundID{proc.Name.Span, boundResultRole}
 			return e
 		}
@@ -292,9 +328,9 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 			r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", expr.Site.Span, "Unsupported arithmetic operator")
 			return nil
 		}
-		childMode := mode.binary(expr.Operator.Text)
-		e.left = checkArithmeticIn(r, proc, item, expr.Left, childMode)
-		e.right = checkArithmeticIn(r, proc, item, expr.Right, childMode)
+		leftMode, rightMode := mode.childModes(expr.Operator.Text)
+		e.left = checkArithmeticIn(r, proc, item, expr.Left, leftMode)
+		e.right = checkArithmeticIn(r, proc, item, expr.Right, rightMode)
 		if e.left == nil || e.right == nil {
 			return nil
 		}
@@ -620,9 +656,18 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 		if ctx.raw == nil || ctx.raw.Kind != e.kind || ctx.raw.Site != e.site || ctx.raw.Operator != e.operator {
 			return boundValue{}, false
 		}
+		if ctx.mode == stringChainRoot || ctx.mode == stringResultRoot || ctx.mode == stringResultLeaf {
+			if e.typ != "String" || e.operandType != "" || e.operand != nil || e.call != nil || e.intrinsic != intrinsic.Invalid ||
+				len(e.arguments) != 0 || e.array != nil || e.arrayBound != nil ||
+				ctx.mode != stringResultLeaf && e.declaration != (syntax.Atom{}) ||
+				ctx.mode == stringResultLeaf && (e.left != nil || e.right != nil) {
+				return boundValue{}, false
+			}
+		}
 		if e.kind == syntax.NameExpression && strings.EqualFold(e.site.Text, ctx.header.Text) {
-			if ctx.mode != resultOperand || e.result != (boundID{ctx.header.Span, boundResultRole}) ||
-				e.declaration != ctx.header || e.typ != "Long" || e.site.Span.Source() != ctx.header.Span.Source() {
+			typed := ctx.mode == resultOperand && e.typ == "Long" || ctx.mode == stringResultLeaf && e.typ == "String"
+			if !typed || e.result != (boundID{ctx.header.Span, boundResultRole}) ||
+				e.declaration != ctx.header || e.site.Span.Source() != ctx.header.Span.Source() {
 				return boundValue{}, false
 			}
 			v.declaration = e.result
@@ -666,9 +711,9 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 		v.unarySpan = e.operator.Span
 	case syntax.BinaryExpression, syntax.ComparisonExpression:
 		var lhs, rhs resultContext
-		if mode := ctx.mode.binary(e.operator.Text); mode != noResultRead && e.kind == syntax.BinaryExpression {
-			lhs = resultContext{ctx.header, ctx.raw.Left, mode}
-			rhs = resultContext{ctx.header, ctx.raw.Right, mode}
+		if l, r := ctx.mode.childModes(e.operator.Text); l != noResultRead && e.kind == syntax.BinaryExpression {
+			lhs = resultContext{ctx.header, ctx.raw.Left, l}
+			rhs = resultContext{ctx.header, ctx.raw.Right, r}
 		}
 		left, lok := makeBoundOperand(e.left, symbols, lhs)
 		right, rok := makeBoundOperand(e.right, symbols, rhs)
@@ -680,6 +725,7 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 			operandType = e.operandType
 		}
 		v.binary = &boundBinary{operator: e.operator, left: left, right: right, leftConversion: letConversion{left.typ, operandType}, rightConversion: letConversion{right.typ, operandType}}
+		v.binary.stringComparison = e.stringComparison
 	case syntax.FunctionCallExpression:
 		if e.call == nil {
 			if e.intrinsic == intrinsic.Invalid {

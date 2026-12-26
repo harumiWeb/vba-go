@@ -55,8 +55,24 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 		return nil, 0, unsupported("source has incomplete bound facts", firstCoverageSpan(m.coverage))
 	}
 	seen := make(map[boundID]bool)
+	var edges map[boundID][]boundID
+	for i := range m.procedures {
+		if len(m.procedures[i].mixedNamed) != 0 {
+			edges = make(map[boundID][]boundID)
+			break
+		}
+	}
 	var visit func(*boundProcedure) error
 	visit = func(procedure *boundProcedure) error {
+		if err := m.validateMixedNamed(procedure); err != nil {
+			return err
+		}
+		if err := m.validateTrimActualPreparation(procedure); err != nil {
+			return err
+		}
+		if err := m.validateSelectorCalls(procedure); err != nil {
+			return err
+		}
 		if seen[procedure.id] {
 			return nil
 		}
@@ -74,17 +90,24 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 		} else if _, _, _, err := prepareFunctionWithTargets(m, m.symbols[procedure.id].name.Text, ids, procedure.id != entry.id); err != nil {
 			return err
 		}
-		for _, operation := range procedure.operations {
+		for i, operation := range procedure.operations {
 			// Check call edges even when the target has already been visited as an entry.
 			for _, call := range operationCalls(operation) {
-				if call == nil {
+				if call == nil || call.fact == nil {
 					return unsupported("reachable call target is unavailable", operation.span)
+				}
+				if markedMixedEdge(call) && (operation.assignment == nil || operation.assignment.value.call != call ||
+					!procedure.hasMixedProof(i)) {
+					return unsupported("named mixed call outside its original assignment", call.fact.Span)
 				}
 				target := byID[call.target]
 				if target == nil {
 					return unsupported("reachable call target is outside the checked module", call.fact.Span)
 				}
 				targetSymbol := m.symbols[target.id]
+				if m.hasFormalSelector(target.id) {
+					return unsupported(selectorCallMessage, call.fact.Span)
+				}
 				if targetSymbol.kind == syntax.Sub {
 					if !call.fact.byrefStaticComplete || call.result != (boundID{}) {
 						return unsupported("reachable Sub call lacks complete direct ByRef bindings", call.fact.Span)
@@ -98,6 +121,9 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 				} else if !targetSymbol.private && stringLongParameters(m, target) {
 					return unsupported("Public String/Long Functions are entry-only", call.fact.Span)
 				}
+				if edges != nil {
+					edges[procedure.id] = append(edges[procedure.id], target.id)
+				}
 				if err := visit(target); err != nil {
 					return err
 				}
@@ -107,6 +133,15 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 	}
 	if err := visit(entry); err != nil {
 		return nil, 0, err
+	}
+	for _, proc := range m.procedures {
+		if seen[proc.id] {
+			for _, proof := range proc.mixedNamed {
+				if mixedCycle(proof.origin.helper.id, proc.id, edges) {
+					return nil, 0, unsupported("recursive named mixed call", proof.origin.value.Span)
+				}
+			}
+		}
 	}
 	programs := make(map[uint32]vm.Procedure, len(seen))
 	for id := range seen {
@@ -245,8 +280,25 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 			proc = candidate
 		}
 	}
-	if proc == nil || proc.result == (boundID{}) {
+	if proc == nil {
 		return nil, nil, nil, unsupported("Function has no checked result", source.Span{})
+	}
+	if err := m.validateTrimActualPreparation(proc); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := m.validatePublicStringCopyPreparation(proc); err != nil {
+		return nil, nil, nil, err
+	}
+	// Formal-origin Case identity has its own original site. Validate it
+	// before generic signature checks can report an unrelated local atom.
+	if err := m.validateFormalSelectorPreparation(proc); err != nil {
+		return nil, nil, nil, err
+	}
+	if proc.result == (boundID{}) {
+		return nil, nil, nil, unsupported("Function has no checked result", source.Span{})
+	}
+	if isCallee && m.hasFormalSelector(proc.id) {
+		return nil, nil, nil, unsupported(selectorCallMessage, proc.span)
 	}
 	procedureSymbol := m.symbols[proc.id]
 	if procedureSymbol.kind != syntax.Function || procedureSymbol.private && !isCallee {
@@ -319,6 +371,9 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 			return nil, nil, nil, unsupported("Function requires a required ByVal Long parameter or one String entry parameter", formal.name.Span)
 		}
 	}
+	if err := m.validateStringResultPreparation(proc); err != nil {
+		return nil, nil, nil, err
+	}
 	locations, err := procedureLocations(m, proc)
 	if err != nil {
 		return nil, nil, nil, err
@@ -389,6 +444,33 @@ func prepareNoArgumentSubWithTargets(m *boundModule, id boundID, callTargets map
 }
 
 func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Location, error) {
+	if err := m.validateTrimActualPreparation(proc); err != nil {
+		return nil, err
+	}
+	if err := m.validateStringLocalPreparation(proc); err != nil {
+		return nil, err
+	}
+	if err := m.validatePublicStringCopyPreparation(proc); err != nil {
+		return nil, err
+	}
+	if err := m.validateFormalSelectorPreparation(proc); err != nil {
+		return nil, err
+	}
+	if err := m.validateMixedNamed(proc); err != nil {
+		return nil, err
+	}
+	if err := m.validateSelectorCalls(proc); err != nil {
+		return nil, err
+	}
+	if err := m.validateCases(proc); err != nil {
+		return nil, err
+	}
+	if err := m.validateLongLocals(proc); err != nil {
+		return nil, err
+	}
+	if err := m.validateStringChains(proc); err != nil {
+		return nil, err
+	}
 	locations := make(map[boundID]vm.Location)
 	ids := make([]boundID, 0)
 	for id, symbol := range m.symbols {

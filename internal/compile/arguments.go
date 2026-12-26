@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"reflect"
 	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/diagnostic"
@@ -56,12 +57,33 @@ func checkCallArguments(r *Result, proc, call, declaration syntax.Item, bound *C
 		}
 		seen[key] = true
 	}
+	var literalNamed *mixedOrigin
+	if mixed {
+		view, candidate := mixedLiteralCall(r.moduleNames, call)
+		// Keep ordinary two-positional successes on their existing path.
+		if candidate.Count != 0 || hasMixedLabel(view) && mixedLiteralFamily(r.moduleNames, view) ||
+			len(view.Arguments) != 2 && mixedLiteralFamily(r.moduleNames, view) {
+			literalNamed = mixedNamedSource(r.moduleNames, proc, call)
+			if literalNamed != nil {
+				call = view
+			}
+		}
+	}
 	if !call.ArgumentsKnown {
 		pending("Argument shape, labels or expressions are outside this slice")
 		return
 	}
 	var mixedActuals *[2]Argument
-	if mixed {
+	var mixedNamed *mixedOrigin
+	if literalNamed != nil {
+		mixedNamed = literalNamed
+	} else if mixed && hasMixedLabel(call) {
+		mixedNamed = mixedNamedSource(r.moduleNames, proc, call)
+		if mixedNamed == nil {
+			pending("Named String/Long arguments require a direct assignment and unique scalar procedure names")
+			return
+		}
+	} else if mixed {
 		mixedActuals = stringLongActuals(proc, call)
 		if mixedActuals == nil {
 			pending("Private String/Long calls require unqualified positional scalar names or matching literals")
@@ -211,6 +233,11 @@ func checkCallArguments(r *Result, proc, call, declaration syntax.Item, bound *C
 		}
 	}
 	bound.argumentsAssociated = true
+	if mixedNamed != nil && mixedNamed.literalFamily && (len(call.Arguments) != 2 ||
+		call.Arguments[0].Label == (syntax.Atom{}) || call.Arguments[1].Label == (syntax.Atom{})) {
+		pending("New literal execution requires two named exact-type actuals")
+		return
+	}
 	// A direct, unique preceding Dim local can prove exact declared type
 	// compatibility independently of executable reference binding. Expressions,
 	// forwarded parameters and incomplete declarations remain outside this proof.
@@ -309,7 +336,14 @@ func checkCallArguments(r *Result, proc, call, declaration syntax.Item, bound *C
 		}
 		expression := actual.Value
 		argument := Argument{Label: actual.Label, Expression: expression, Parameter: declaration.Parameters[parameters[i]].Name}
-		if mixed {
+		if mixedNamed != nil {
+			a := mixedNamed.actuals[i]
+			argument.Declaration, argument.SourceType = a.decl.name, a.sourceType()
+			if argument.SourceType != executionTypeName(declaration.Parameters[parameters[i]].Type.Text) {
+				pending("Named String/Long arguments require exact types after association")
+				return
+			}
+		} else if mixed {
 			argument.Declaration, argument.SourceType = mixedActuals[i].Declaration, mixedActuals[i].SourceType
 		} else if namedThreeLongActuals != nil {
 			argument.Declaration, argument.SourceType = namedThreeLongActuals[i].Declaration, namedThreeLongActuals[i].SourceType
@@ -339,6 +373,18 @@ func checkCallArguments(r *Result, proc, call, declaration syntax.Item, bound *C
 					return
 				}
 				argument.SourceType, argument.expression = checked.typ, checked
+			} else if actual.Expression != nil && declaration.Private && singleStringLong(declaration) {
+				proof, ok := r.trimActualSource(proc, call)
+				if !ok {
+					pending("Only a uniquely bound String local/parameter or String literal is checked")
+					return
+				}
+				checked := checkArithmetic(r, proc, call, actual.Expression)
+				if checked == nil || !reflect.DeepEqual(checked, proof.expression()) {
+					return
+				}
+				argument.SourceType, argument.expression = "String", checked
+				bound.trimStatement = proof.statement
 			} else {
 				pending("Only a uniquely bound String local/parameter or String literal is checked")
 				return
@@ -368,6 +414,13 @@ func checkCallArguments(r *Result, proc, call, declaration syntax.Item, bound *C
 	}
 	bound.Arguments = arguments
 	bound.ArgumentsChecked = true
+	if mixedNamed != nil {
+		if r.mixedNamed == nil {
+			r.mixedNamed = make(map[source.Span]mixedOrigin)
+		}
+		bound.mixedStatement = mixedNamed.statement
+		r.mixedNamed[mixedNamed.statement] = *mixedNamed
+	}
 }
 
 func scalarDeclaration(d syntax.Item) bool {

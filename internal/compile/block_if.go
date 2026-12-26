@@ -11,6 +11,7 @@ import (
 // A source value's known declared type is independent of whether its Boolean
 // context conversion has been checked. No guest value is evaluated here.
 type checkedCondition struct {
+	singleCase *caseEvidence
 	span       source.Span
 	value      checkedExpression
 	conversion *letConversion // nil means unverified, never an implicit identity.

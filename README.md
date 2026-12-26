@@ -54,6 +54,57 @@ It reports unsupported forms explicitly. Runtime errors, unsupported behavior,
 cancellation, resource limits and internal failures remain distinct. There is no
 claim of complete coercion, locale, object-lifetime, host or language coverage.
 
+The finite [String selector example](internal/compile/testdata/formal-string-selector.bas)
+compares the sole required explicit scalar `ByVal String` parameter of a Public
+Function returning Long with one literal Case and a final Else under default Binary
+comparison. It reads the raw parameter: `"A"` returns 3 and `" A "` returns 7.
+Only this parameter-selector route is entry-only; existing preceding-local String
+selectors and their eligible helper calls retain their behavior. General Case syntax,
+explicit comparison modes and additional signatures remain outside this extension.
+
+The finite [String copy example](internal/compile/testdata/public-string-copy.bas)
+copies the bare name of an existing required explicit scalar Public `ByVal String`
+parameter into a preceding unique String local in the direct procedure body.
+It preserves the raw value, separate local storage and existing callability;
+eligible internal Public calls are not made entry-only. Parentheses and empty
+concatenation remain independent existing paths. Parameter writes, later locals,
+structured-child placement and additional signatures are not added by this copy.
+
+The finite [String result-to-local example](internal/compile/testdata/string-result-local.bas)
+reads the owning Function's String result once in a single `&` assigned to a
+preceding unique scalar String local in the direct body. The existing Function
+profile has one required explicit scalar `ByVal String` parameter. Either leaf
+may be the bare result name; its peer is a String literal, eligible parameter or
+preceding local. A destination used as the peer reads its old value before the
+store, and later result writes preserve the saved local. Grouping, two result
+reads, longer local-target chains, bare result copies and new child placements
+are outside this addition; existing own-result chains and callability are retained.
+
+The finite [Trim$ actual example](internal/compile/testdata/trim-actual.bas) passes
+one positional `Trim$(leaf)` directly to a unique unqualified same-module Private
+Function with one required explicit scalar `ByVal String` parameter and a Long result.
+The whole RHS must be that call in a direct-body assignment to the existing own
+Long result or a preceding unique Long local. The unshadowed Trim$ reads an eligible
+String formal, preceding unique String local or ordinary String literal once; the
+existing ByVal frame copies its value once. Grouped/concatenated/nested operands,
+other intrinsics, named expression actuals, Public-helper Trim$ calls and new child
+placements are outside this addition. Existing bare/literal calls, Private String-return
+expression actuals and signature/body restrictions are retained.
+
+The finite [named String literal example](internal/compile/testdata/named-string-literal.bas)
+passes one ordinary ungrouped String literal and one pure Long name, both named,
+to an existing unique same-module Private `ByVal String, ByVal Long` Function
+returning Long. Either label order is accepted in a direct whole-RHS assignment
+to the owning Long result or a preceding unique Long local. Empty, escaped-quote
+and Unicode literals use the existing decoder. General argument known/unknown
+normalization is preserved; a separate syntax candidate alone proves no binding.
+For the same eligible placement and signature, one literal plus zero to two known
+String/Long/Boolean names reaches existing source-order association diagnostics
+before the final execution gates. Valid-label Boolean and mismatched mapped types
+remain unsupported. Existing name-only diagnostics and positional successes remain.
+This does not add general expressions, named Long literals, new signatures,
+coercions, call statements, qualified calls, arrays or child placements.
+
 Read [architecture](docs/architecture.md), [specification inventory](conformance/spec/README.md),
 and [public verification scope](conformance/PUBLIC_SCOPE.md). Saved Microsoft
 observations, workbooks, raw logs and capture tooling are not distributed here.
