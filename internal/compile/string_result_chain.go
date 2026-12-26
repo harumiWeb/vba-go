@@ -1,7 +1,6 @@
 package compile
 
 import (
-	"reflect"
 	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/intrinsic"
@@ -246,7 +245,7 @@ func unwitnessedStringChain(op *boundOperation, origins map[source.Span]source.S
 
 // Called after validateLongLocals has checked structural revisits. Proof
 // indices refer to direct operations only, never to a branch or loop body.
-func (m *boundModule) validateStringChains(proc *boundProcedure, wraps map[int]*boundAssignment) error {
+func (m *boundModule) validateStringChains(proc *boundProcedure, wraps map[int]source.Span) error {
 	// Keep origin lookup independent of the consuming direct-index cursor,
 	// including when a copy has been moved to another procedure.
 	origins := make(map[source.Span]source.Span)
@@ -267,11 +266,12 @@ func (m *boundModule) validateStringChains(proc *boundProcedure, wraps map[int]*
 	walk = func(ops []boundOperation, proofs []stringChainEvidence, direct bool) error {
 		for i := range ops {
 			op := &ops[i]
-			if direct && wraps[i] != nil {
-				expected := wraps[i]
-				if (len(proofs) != 0 && proofs[0].index == i) ||
-					*op != (boundOperation{span: expected.association.Span, assignment: op.assignment}) ||
-					!reflect.DeepEqual(op.assignment, expected) {
+			if span, ok := wraps[i]; direct && ok {
+				// The source/checked/payload comparison already succeeded in
+				// the bijection. This cursor checks its direct location.
+				if (len(proofs) != 0 && proofs[0].index == i) || op.assignment == nil ||
+					op.assignment.association == nil || op.assignment.association.Span != span ||
+					*op != (boundOperation{span: span, assignment: op.assignment}) {
 					return unsupported("String wrapper lacks a matching direct operation", op.span)
 				}
 				delete(wraps, i)

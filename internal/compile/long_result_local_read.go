@@ -207,7 +207,7 @@ func (m *boundModule) bindLongLocal(origins map[source.Span]longLocalEvidence, p
 		return nil, p
 	}
 	p.index = index
-	return m.longLocalAssignment(p, item, a), p
+	return m.longLocalAssignment(p, item, a), p.retained()
 }
 
 func (p *longLocalEvidence) valid(m *boundModule, b *boundAssignment) bool {
@@ -233,10 +233,20 @@ func (p *longLocalEvidence) valid(m *boundModule, b *boundAssignment) bool {
 			return false
 		}
 	}
+	if p.bare {
+		result := p.declarations[p.header.Span]
+		read := functionResultRead(p.rhs.site, p.header, result.typ, "Long")
+		value, ok := read.bind(m.symbols, a.expression)
+		return ok && reflect.DeepEqual(b.value, value)
+	}
 	return p.matchesOperand(p.rhs, a.expression, b.value)
 }
 
 func (d longLocalDeclaration) matches(m *boundModule, owner boundID, private bool) bool {
+	return d.matchesSymbol(m.symbols, owner, private)
+}
+
+func (d longLocalDeclaration) matchesSymbol(symbols map[boundID]boundSymbol, owner boundID, private bool) bool {
 	kind, mode := syntax.Local, syntax.UnknownPassingMode
 	switch d.id.role {
 	case boundProcedureRole, boundResultRole:
@@ -244,7 +254,7 @@ func (d longLocalDeclaration) matches(m *boundModule, owner boundID, private boo
 	case boundParameterRole:
 		mode = syntax.ByVal
 	}
-	s, ok := m.symbols[d.id]
+	s, ok := symbols[d.id]
 	return ok && s.id == d.id && s.owner == owner && s.kind == kind && s.private == private &&
 		s.name == d.name && s.typ == d.typ && s.passing == d.passing && s.passingMode == mode &&
 		s.optional == (syntax.Atom{}) && s.defaultValue == (syntax.Atom{}) && s.paramArray == (syntax.Atom{}) &&

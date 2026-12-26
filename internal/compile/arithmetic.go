@@ -648,9 +648,10 @@ func makeBoundExpression(e *checkedExpression, symbols map[boundID]boundSymbol) 
 // Match a checked read to the original operand, even when the same name
 // appears several times. A lost result ID must never select ordinary storage.
 type resultContext struct {
-	header syntax.Atom
-	raw    *syntax.Expression
-	mode   resultReadMode
+	header     syntax.Atom
+	raw        *syntax.Expression
+	mode       resultReadMode
+	resultType syntax.Atom
 }
 
 func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx resultContext) (boundValue, bool) {
@@ -671,8 +672,10 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 			}
 		}
 		if e.kind == syntax.NameExpression && strings.EqualFold(e.site.Text, ctx.header.Text) {
-			typed := ctx.mode == resultOperand && e.typ == "Long" || ctx.mode == stringResultLeaf && e.typ == "String"
-			if !typed || e.result != (boundID{ctx.header.Span, boundResultRole}) ||
+			if ctx.mode == stringResultLeaf {
+				return functionResultRead(ctx.raw.Site, ctx.header, ctx.resultType, "String").bind(symbols, e)
+			}
+			if ctx.mode != resultOperand || e.typ != "Long" || e.result != (boundID{ctx.header.Span, boundResultRole}) ||
 				e.declaration != ctx.header || e.site.Span.Source() != ctx.header.Span.Source() {
 				return boundValue{}, false
 			}
@@ -718,8 +721,9 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 	case syntax.BinaryExpression, syntax.ComparisonExpression:
 		var lhs, rhs resultContext
 		if l, r := ctx.mode.childModes(e.operator.Text); l != noResultRead && e.kind == syntax.BinaryExpression {
-			lhs = resultContext{ctx.header, ctx.raw.Left, l}
-			rhs = resultContext{ctx.header, ctx.raw.Right, r}
+			lhs, rhs = ctx, ctx
+			lhs.raw, lhs.mode = ctx.raw.Left, l
+			rhs.raw, rhs.mode = ctx.raw.Right, r
 		}
 		left, lok := makeBoundOperand(e.left, symbols, lhs)
 		right, rok := makeBoundOperand(e.right, symbols, rhs)

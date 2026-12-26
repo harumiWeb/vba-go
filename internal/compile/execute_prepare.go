@@ -457,7 +457,7 @@ func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Lo
 	if err := m.validateTrimActualPreparation(proc); err != nil {
 		return nil, err
 	}
-	wraps := make(map[int]*boundAssignment)
+	wraps := make(map[int]source.Span)
 	if err := m.validateStringResultLocalProofBijection(proc, wraps); err != nil {
 		return nil, err
 	}

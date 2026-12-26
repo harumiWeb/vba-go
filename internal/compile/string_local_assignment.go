@@ -174,9 +174,7 @@ func resolveStringConcatLeaf(proc, item syntax.Item, expr *syntax.Expression, di
 				break
 			}
 			node.role = stringConcatResult
-			node.declaration = longLocalDeclaration{
-				id: boundID{proc.Name.Span, boundResultRole}, name: proc.Name, typ: proc.Type,
-			}
+			node.declaration = functionResultRead(expr.Site, proc.Name, proc.Type, "String").declaration
 			return node, true
 		}
 		declaration, ok := resolveStringConcatPeer(proc, item, expr.Site.Text, direct)
@@ -345,12 +343,12 @@ func (m *boundModule) bindStringConcatAssignment(proc, item syntax.Item, proof s
 	if proof.shape == stringLocalFixedWrap || proof.shape == stringResultDoubleConcat {
 		context = stringChainRoot
 	}
-	value, ok := makeBoundOperand(actual.expression, m.symbols, resultContext{proc.Name, item.Arithmetic, context})
+	value, ok := makeBoundOperand(actual.expression, m.symbols, resultContext{header: proc.Name, raw: item.Arithmetic, mode: context, resultType: proof.destination.result.typ})
 	if !ok {
 		return nil
 	}
-	return &boundAssignment{target: boundLocation{id: proof.writable.id, site: expected.Target, typ: "String"},
-		value: value, association: actual, conversion: letConversion{actual.SourceType, "String"}}
+	dst := typedResultDestination{owner, proof.writable, proof.destination.target}
+	return dst.bindLet(m, actual, value)
 }
 
 func (r *Result) proveStringLocalAssignment(proc, item syntax.Item, destination stringLocalDestination, shape stringConcatShape) (stringConcatProof, bool) {

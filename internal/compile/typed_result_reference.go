@@ -2,6 +2,7 @@ package compile
 
 import (
 	"reflect"
+	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/source"
 	"github.com/harumiWeb/vba-go/internal/syntax"
@@ -53,4 +54,46 @@ func bareResultCopyProjection(span source.Span, target syntax.Atom, local longLo
 	return ValueAssignment{Span: span, Target: target, Declaration: local.name, TargetType: local.typ,
 		Value: read.use, SourceDeclaration: read.declaration.name, SourceType: read.typ,
 		expression: read.checkedLeaf(), longResultCopy: read.typ == "Long"}
+}
+
+// Bind the checked use only after it agrees with the independently resolved
+// result. A result ID is never looked up through ordinary local storage.
+func (read typedResultRead) bind(symbols map[boundID]boundSymbol, actual *checkedExpression) (boundValue, bool) {
+	d := read.declaration
+	owner := boundID{d.name.Span, boundProcedureRole}
+	src := d.name.Span.Source()
+	start, end := read.use.Span.Bounds()
+	if actual == nil || !reflect.DeepEqual(*actual, *read.checkedLeaf()) ||
+		d.typ.Span.Source() != src || !longLocalToken(src, read.use, start, end) ||
+		!strings.EqualFold(read.use.Text, d.name.Text) || !strings.EqualFold(d.typ.Text, read.typ) ||
+		!d.matchesSymbol(symbols, owner, false) {
+		return boundValue{}, false
+	}
+	return boundValue{site: actual.site, typ: actual.typ, declaration: actual.result}, true
+}
+
+type typedResultDestination struct {
+	owner       boundID
+	declaration longLocalDeclaration
+	use         syntax.Atom
+}
+
+func (dst typedResultDestination) bindLet(m *boundModule, actual *ValueAssignment, value boundValue) *boundAssignment {
+	d := dst.declaration
+	start, end := actual.Span.Bounds()
+	if actual.Span.Source() != m.source || d.name.Span.Source() != m.source || d.typ.Span.Source() != m.source ||
+		!longLocalToken(m.source, dst.use, start, end) || !strings.EqualFold(dst.use.Text, d.name.Text) ||
+		!d.matchesSymbol(m.symbols, dst.owner, false) || actual.Declaration != d.name || actual.Target != dst.use ||
+		actual.TargetType != d.typ || actual.arrayTarget != nil ||
+		actual.FunctionResult != (d.id.role == boundResultRole) ||
+		(d.id.role != boundResultRole && (d.id.role != boundLocalRole || boundStorage(m.symbols, d.name) != d.id)) ||
+		actual.SourceType != value.typ || !strings.EqualFold(d.typ.Text, value.typ) {
+		return nil
+	}
+	return &boundAssignment{
+		target:      boundLocation{id: d.id, site: dst.use, typ: value.typ},
+		value:       value,
+		association: actual,
+		conversion:  letConversion{value.typ, value.typ},
+	}
 }

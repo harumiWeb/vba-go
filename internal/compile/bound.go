@@ -481,7 +481,7 @@ func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment)
 			return resultContext{}, false
 		}
 	}
-	return resultContext{proc.Name, item.Arithmetic, mode}, true
+	return resultContext{header: proc.Name, raw: item.Arithmetic, mode: mode, resultType: proc.Type}, true
 }
 
 func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol) *boundModule {

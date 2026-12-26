@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -152,16 +153,24 @@ func (m *boundModule) longLocalAssignment(p longLocalEvidence, item syntax.Item,
 	if a == nil || !reflect.DeepEqual(*a, p.assignment()) {
 		return nil
 	}
-	value := boundValue{site: p.rhs.site, typ: "Long", declaration: p.rhs.result}
-	if !p.bare {
-		var ok bool
-		value, ok = makeBoundOperand(p.rhs, m.symbols, resultContext{p.header, item.Arithmetic, resultAssignmentRoot})
+	var b *boundAssignment
+	if p.bare {
+		result := p.declarations[p.header.Span]
+		read := functionResultRead(item.Value, p.header, result.typ, "Long")
+		value, ok := read.bind(m.symbols, a.expression)
 		if !ok {
 			return nil
 		}
+		dst := typedResultDestination{boundID{p.header.Span, boundProcedureRole}, p.declarations[p.destination.declaration], p.target}
+		b = dst.bindLet(m, a, value)
+	} else {
+		value, ok := makeBoundOperand(p.rhs, m.symbols, resultContext{header: p.header, raw: item.Arithmetic, mode: resultAssignmentRoot})
+		if !ok {
+			return nil
+		}
+		b = &boundAssignment{target: boundLocation{id: p.destination, site: p.target, typ: "Long"},
+			value: value, association: a, conversion: letConversion{"Long", "Long"}}
 	}
-	b := &boundAssignment{target: boundLocation{id: p.destination, site: p.target, typ: "Long"},
-		value: value, association: a, conversion: letConversion{"Long", "Long"}}
 	if !p.valid(m, b) {
 		return nil
 	}
@@ -234,6 +243,13 @@ func cloneLongLocalSyntaxOperands(args []*syntax.Expression) []*syntax.Expressio
 	return out
 }
 
+func (p longLocalEvidence) retained() longLocalEvidence {
+	p.parameters = slices.Clone(p.parameters)
+	p.declarations = maps.Clone(p.declarations)
+	p.rhs = cloneLongLocalCheckedOperand(p.rhs)
+	return p
+}
+
 func cloneLongLocalCheckedOperand(e *checkedExpression) *checkedExpression {
 	if e == nil {
 		return nil
@@ -295,7 +311,7 @@ func (m *boundModule) validateLongLocals(proc *boundProcedure) error {
 	if err != nil {
 		return err
 	}
-	expected := make(map[source.Span]*boundAssignment)
+	expected := make(map[source.Span]int)
 	if m.original != nil {
 		for _, a := range m.original.checks.Assignments {
 			if _, ok := origins[a.Span]; ok {
@@ -344,7 +360,7 @@ func (m *boundModule) validateLongLocals(proc *boundProcedure) error {
 			}
 			// p.valid verifies every field of the assignment, including the
 			// association. The walker consumes the actual operation only once.
-			expected[span] = proc.operations[p.index].assignment
+			expected[span] = p.index
 		}
 	}
 	return m.validateLongLocalOps(proc.operations, origins, expected, true, make(map[*boundOperation]bool))
@@ -353,7 +369,7 @@ func (m *boundModule) validateLongLocals(proc *boundProcedure) error {
 // Source spans and actual payload independently require a match. Only direct
 // operations may consume either family, regardless of a nested operation index.
 func (m *boundModule) validateLongLocalOps(ops []boundOperation, origins map[source.Span]longLocalEvidence,
-	expected map[source.Span]*boundAssignment, direct bool, seen map[*boundOperation]bool) error {
+	expected map[source.Span]int, direct bool, seen map[*boundOperation]bool) error {
 	for i := range ops {
 		op := &ops[i]
 		p, fromSource := origins[op.span]
@@ -364,7 +380,8 @@ func (m *boundModule) validateLongLocalOps(ops []boundOperation, origins map[sou
 		}
 		if fromSource || fromFact || isBoundLongLocalRead(a) {
 			want, ok := expected[op.span]
-			if !direct || !ok || p.index != i || !reflect.DeepEqual(*op, boundOperation{span: p.span, assignment: want}) {
+			if !direct || !ok || want != i || a == nil || a.association == nil || a.association.Span != p.span ||
+				*op != (boundOperation{span: p.span, assignment: a}) {
 				return unsupported("local Long result operation has no unique direct source witness", op.span)
 			}
 			delete(expected, op.span)

@@ -125,7 +125,7 @@ func boundOperationPayloadCount(op boundOperation) int {
 // Classify the four direct String result forms from source before consuming
 // their checked facts, retained records and operations. The optional wraps
 // output carries only assignments fully verified for the chain validator.
-func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedure, wraps map[int]*boundAssignment) error {
+func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedure, wraps map[int]source.Span) error {
 	fail := func(site source.Span) error {
 		return unsupported("String result-local evidence is not a source/checked/Bound bijection", site)
 	}
@@ -181,7 +181,7 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 	copyProofs := make(map[source.Span]stringResultCopyEvidence)
 	localProofs := make(map[source.Span]stringLocalEvidence)
 	wrapProofs := make(map[source.Span]stringResultWrapEvidence)
-	expectedOps := make(map[source.Span]*boundAssignment)
+	expectedOps := make(map[source.Span]int)
 	chainIndex, operationIndex := 0, 0
 	for sourceIndex, item := range raw.Body {
 		if item.Kind == syntax.Local {
@@ -195,7 +195,7 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 		isWrap := localDecision.kind == stringLocalProven && localDecision.shape == stringLocalFixedWrap
 		localProof := stringLocalEvidenceFromProof(localDecision.proof)
 		wrapProof := stringLocalWrapEvidenceFromProof(localDecision.proof)
-		_, isChain := m.original.checks.stringChainProof(*raw, item)
+		chainProof, isChain := m.original.checks.stringChainProof(*raw, item)
 		proofCount := 0
 		for _, present := range [4]bool{isCopy, isLocal, isWrap, isChain} {
 			if present {
@@ -205,7 +205,7 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 		if proofCount == 0 {
 			continue
 		}
-		if proofCount != 1 || expectedOps[item.Span] != nil || !uniqueStringResultMember(m.original.module, *raw) {
+		if _, duplicate := expectedOps[item.Span]; proofCount != 1 || duplicate || !uniqueStringResultMember(m.original.module, *raw) {
 			return fail(item.Span)
 		}
 		checked := checkedStringAssignment(&m.original.checks, item.Span)
@@ -222,7 +222,11 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 				copyProof.result != proc.result || len(proc.parameters) != 1 || copyProof.formal != proc.parameters[0] {
 				return fail(item.Span)
 			}
-			expected = m.bindStringResultCopy(*raw, item, checked)
+			projected := copyProof.assignment()
+			if !reflect.DeepEqual(*checked, projected) {
+				return fail(item.Span)
+			}
+			expected = m.bindStringResultCopy(*raw, item, &projected)
 			copyProofs[item.Span] = copyProof
 		case isLocal:
 			retained, exists := m.original.stringLocals[item.Span]
@@ -231,7 +235,8 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 				len(proc.parameters) != 1 || localProof.formal.id != proc.parameters[0] {
 				return fail(item.Span)
 			}
-			expected = m.bindStringLocalAssignment(*raw, item, checked)
+			projected := localDecision.proof.assignment()
+			expected = m.bindStringLocalAssignment(*raw, item, &projected)
 			localProofs[item.Span] = localProof
 		case isWrap:
 			retained, exists := m.original.stringResultWraps[item.Span]
@@ -240,11 +245,13 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 				len(proc.parameters) != 1 || wrapProof.formal.id != proc.parameters[0] {
 				return fail(item.Span)
 			}
-			expected = m.bindStringLocalAssignment(*raw, item, checked)
+			projected := localDecision.proof.assignment()
+			expected = m.bindStringLocalAssignment(*raw, item, &projected)
 			wrapProofs[item.Span] = wrapProof
 		case isChain:
 			var proof stringChainEvidence
-			expected, proof = m.bindStringChain(*raw, item, checked, index)
+			projected := chainProof.assignment()
+			expected, proof = m.bindStringChain(*raw, item, &projected, index)
 			if chainIndex >= len(proc.stringChains) || proc.stringChains[chainIndex] != proof || !proof.uniqueNames(m, proc.id) {
 				return fail(item.Span)
 			}
@@ -261,9 +268,9 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 			op.assignment == nil || !reflect.DeepEqual(op.assignment, expected) {
 			return fail(item.Span)
 		}
-		expectedOps[item.Span] = expected
+		expectedOps[item.Span] = index
 		if isWrap && wraps != nil {
-			wraps[index] = expected
+			wraps[index] = item.Span
 		}
 	}
 	if chainIndex != len(proc.stringChains) {
@@ -375,8 +382,8 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 			expected, exists := expectedOps[op.span]
 			_, hasWrapOrigin := stringChainOrigin(&op, wrapOrigins)
 			if exists || hasWrapOrigin || stringResultLocalOperation(op, header) {
-				if !direct || !exists || seen[op.span] != 0 ||
-					index >= len(proc.operations) || !reflect.DeepEqual(op.assignment, expected) {
+				if !direct || !exists || seen[op.span] != 0 || index != expected ||
+					op.assignment == nil || op.assignment.association == nil || op.assignment.association.Span != op.span {
 					return fail(op.span)
 				}
 				seen[op.span]++

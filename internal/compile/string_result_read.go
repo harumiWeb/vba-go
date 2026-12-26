@@ -138,7 +138,7 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 			}
 		}
 	}
-	consumed := make(map[*ValueAssignment]bool)
+	consumed := make(map[source.Span]bool)
 	var walk func([]syntax.Item, []boundOperation) error
 	walk = func(items []syntax.Item, ops []boundOperation) error {
 		index := 0
@@ -202,7 +202,7 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 					return fail(item.Span)
 				}
 			}
-			if _, ok := m.original.stringResultCopies[item.Span]; ok {
+			if copy, ok := m.original.stringResultCopies[item.Span]; ok && copy.owner == p.id {
 				// The complete K source/checked/Bound bijection was reconstructed
 				// above; its direct assignment is not a concat or local-chain case.
 				continue
@@ -215,12 +215,17 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 				continue
 			}
 			checked := checkedStringAssignment(&m.original.checks, item.Span)
-			if checked == nil || consumed[checked] || op.assignment == nil || !reflect.DeepEqual(op.assignment.association, checked) {
+			if checked == nil || consumed[item.Span] || op.assignment == nil || !reflect.DeepEqual(op.assignment.association, checked) {
 				return fail(item.Span)
 			}
-			consumed[checked] = true
+			consumed[item.Span] = true
 			if !checked.FunctionResult {
-				expected := m.bindStringLocalAssignment(*proc, item, checked)
+				decision := m.original.checks.stringLocalAssignmentSource(*proc, item)
+				if decision.kind != stringLocalProven {
+					return fail(item.Span)
+				}
+				projected := decision.proof.assignment()
+				expected := m.bindStringLocalAssignment(*proc, item, &projected)
 				if expected == nil || !reflect.DeepEqual(op.assignment, expected) {
 					return fail(item.Span)
 				}
@@ -229,13 +234,23 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 			if possibleStringChain(item.Arithmetic, checked.expression, proc.Name) {
 				// Reconstruct from independent source and checked snapshots at
 				// this exact source-body position, not from an optional marker.
-				expected, _ := m.bindStringChain(*proc, item, checked, index-1)
+				proof, ok := m.original.checks.stringChainProof(*proc, item)
+				if !ok {
+					return fail(item.Span)
+				}
+				projected := proof.assignment()
+				expected, _ := m.bindStringChain(*proc, item, &projected, index-1)
 				if expected == nil || !reflect.DeepEqual(*op.assignment, *expected) {
 					return fail(item.Span)
 				}
 				continue
 			}
-			expected := m.bindStringResultConcat(*proc, item, checked)
+			proof, ok := m.original.checks.stringResultConcat(*proc, item)
+			if !ok {
+				return fail(item.Span)
+			}
+			projected := proof.assignment()
+			expected := m.bindStringConcatAssignment(*proc, item, proof, &projected)
 			if expected == nil || !reflect.DeepEqual(op.assignment, expected) {
 				return fail(item.Span)
 			}
@@ -250,7 +265,7 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 	}
 	for i := range m.original.checks.ValueAssignments {
 		a := &m.original.checks.ValueAssignments[i]
-		if a.FunctionResult && a.Declaration == proc.Name && mayReadStringResult(nil, a.expression, proc.Name) && !consumed[a] {
+		if a.FunctionResult && a.Declaration == proc.Name && mayReadStringResult(nil, a.expression, proc.Name) && !consumed[a.Span] {
 			return fail(a.Span)
 		}
 	}

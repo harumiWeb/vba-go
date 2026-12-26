@@ -182,15 +182,16 @@ func (m *boundModule) bindStringResultCopy(proc, item syntax.Item, a *ValueAssig
 		result.kind != syntax.Function || result.name != p.header || result.typ != p.resultType ||
 		formal.kind != syntax.Local || formal.name != p.formalName || formal.typ != p.formalType ||
 		formal.passing != p.passing || formal.passingMode != syntax.ByVal ||
-		local.kind != syntax.Local || local.name != p.localName || local.typ != p.localType ||
-		boundStorage(m.symbols, p.localName) != p.local {
+		local.kind != syntax.Local || local.name != p.localName || local.typ != p.localType {
 		return nil
 	}
-	return &boundAssignment{
-		target:      boundLocation{id: p.local, site: p.target, typ: "String"},
-		value:       boundValue{site: p.value, typ: "String", declaration: p.result},
-		association: a, conversion: letConversion{"String", "String"},
+	read := functionResultRead(p.value, p.header, p.resultType, "String")
+	value, ok := read.bind(m.symbols, a.expression)
+	if !ok {
+		return nil
 	}
+	dst := typedResultDestination{p.owner, longLocalDeclaration{id: p.local, name: p.localName, typ: p.localType}, p.target}
+	return dst.bindLet(m, a, value)
 }
 
 func isBoundStringResultCopy(a *boundAssignment, header syntax.Atom) bool {
@@ -203,114 +204,4 @@ func isBoundStringResultCopy(a *boundAssignment, header syntax.Atom) bool {
 		a.value.site == a.association.Value && a.value.binary == nil && a.value.group == nil && a.value.call == nil &&
 		a.value.unary == nil && a.value.array == nil && a.value.intrinsic == 0 &&
 		a.conversion == (letConversion{"String", "String"}) && a.integer == nil
-}
-
-// Verify both source-to-operation and operation-to-source directions. This is
-// called before the visited shortcut and again at the actual function/slot edge.
-func (m *boundModule) validateStringResultCopyPreparation(proc *boundProcedure) error {
-	fail := func(site source.Span) error {
-		return unsupported("String result copy lacks its unique direct source, checked fact and Bound operation", site)
-	}
-	if m.original == nil || m.original.module.Source != m.source {
-		for _, op := range proc.operations {
-			if op.assignment != nil && isBoundStringResultCopy(op.assignment, m.symbols[proc.id].name) {
-				return fail(op.span)
-			}
-		}
-		return nil
-	}
-	var raw *syntax.Item
-	for i := range m.original.module.Items {
-		candidate := &m.original.module.Items[i]
-		if (boundID{candidate.Name.Span, boundProcedureRole}) == proc.id {
-			if raw != nil {
-				return fail(candidate.Span)
-			}
-			raw = candidate
-		}
-	}
-	if raw == nil {
-		return fail(proc.span)
-	}
-	proofs := make(map[source.Span]stringResultCopyEvidence)
-	for sourceIndex, item := range raw.Body {
-		p, ok := m.original.checks.stringResultCopySource(*raw, item)
-		if !ok {
-			continue
-		}
-		if p.owner != proc.id || p.procedure != proc.span || p.sourceIndex != sourceIndex ||
-			p.result != proc.result || len(proc.parameters) != 1 || p.formal != proc.parameters[0] ||
-			p.operationIndex >= len(proc.operations) || !uniqueStringResultMember(m.original.module, *raw) {
-			return fail(item.Span)
-		}
-		if _, exists := proofs[p.statement]; exists {
-			return fail(p.statement)
-		}
-		retained, exists := m.original.stringResultCopies[p.statement]
-		if !exists || retained != p {
-			return fail(p.statement)
-		}
-		var checked *ValueAssignment
-		for i := range m.original.checks.ValueAssignments {
-			candidate := &m.original.checks.ValueAssignments[i]
-			if candidate.Span == p.statement {
-				if checked != nil {
-					return fail(p.statement)
-				}
-				checked = candidate
-			}
-		}
-		if checked == nil || !reflect.DeepEqual(*checked, p.assignment()) {
-			return fail(p.statement)
-		}
-		expected := m.bindStringResultCopy(*raw, item, checked)
-		op := proc.operations[p.operationIndex]
-		if expected == nil || op.span != p.statement || !reflect.DeepEqual(op.assignment, expected) ||
-			op.call != nil || op.jump != nil || op.label != nil || op.branch != nil || op.loop != nil ||
-			op.doWhile != nil || op.exit != nil || op.redim != nil {
-			return fail(p.statement)
-		}
-		proofs[p.statement] = p
-	}
-	for span, p := range m.original.stringResultCopies {
-		if p.owner == proc.id {
-			if proof, ok := proofs[span]; !ok || proof != p {
-				return fail(span)
-			}
-		}
-	}
-	var walk func([]boundOperation, bool) error
-	walk = func(ops []boundOperation, direct bool) error {
-		for index, op := range ops {
-			if isBoundStringResultCopy(op.assignment, raw.Name) {
-				p, ok := proofs[op.span]
-				if !ok || !direct || p.operationIndex != index || p.statement != op.span {
-					return fail(op.span)
-				}
-			}
-			if op.branch != nil {
-				if err := walk(op.branch.then, false); err != nil {
-					return err
-				}
-				if err := walk(op.branch.otherwise, false); err != nil {
-					return err
-				}
-			}
-			if op.loop != nil {
-				if err := walk(op.loop.body, false); err != nil {
-					return err
-				}
-			}
-			if op.doWhile != nil {
-				if err := walk(op.doWhile.body, false); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	if err := walk(proc.operations, true); err != nil {
-		return err
-	}
-	return nil
 }
