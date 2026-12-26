@@ -626,6 +626,9 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	}
 	var cases []caseEvidence
 	var longLocals []longLocalEvidence
+	// A failed source inventory supplies no Long origins. The existing
+	// assembly path records a coverage hole for a read without a witness.
+	longOrigins, _ := m.longLocalOrigins()
 	var stringChains []stringChainEvidence
 	var mixedNamed []mixedProof
 	var mixedDeclarations moduleDeclarations
@@ -792,7 +795,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 					(longLocalReadSite(*proc, item) || checkedLongResult(a.expression, proc.Name)) {
 					if parent == syntax.Unknown {
 						var proof longLocalEvidence
-						assignment, proof = m.bindLongLocal(r, module, *proc, item, a, len(out))
+						assignment, proof = m.bindLongLocal(longOrigins, *proc, item, a, len(out))
 						if assignment != nil {
 							longLocals = append(longLocals, proof)
 						}

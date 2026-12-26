@@ -191,9 +191,9 @@ func (r *Result) uniqueLongResultOwner(proc syntax.Item) bool {
 	return true
 }
 
-func (m *boundModule) bindLongLocal(r *Result, module syntax.Module, proc, item syntax.Item, a *ValueAssignment, index int) (*boundAssignment, longLocalEvidence) {
-	p, ok := r.longResultLocalOrigin(proc, item)
-	if !ok || proc.Span.Source() != module.Source || !uniqueStringResultMember(module, proc) {
+func (m *boundModule) bindLongLocal(origins map[source.Span]longLocalEvidence, proc, item syntax.Item, a *ValueAssignment, index int) (*boundAssignment, longLocalEvidence) {
+	p, ok := origins[item.Span]
+	if !ok || p.procedure != proc.Span || p.header != proc.Name || p.target != item.Name || p.rhs.site != item.Value {
 		return nil, p
 	}
 	p.index = index

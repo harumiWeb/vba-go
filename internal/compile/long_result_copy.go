@@ -242,31 +242,48 @@ func cloneLongLocalCheckedOperand(e *checkedExpression) *checkedExpression {
 	return &copy
 }
 
-// Read every whole statement of the frozen module before consulting the
-// claims in a fact or retained record, including those for unreachable owners.
+// Establish the owner of every direct statement in the frozen snapshot
+// before testing either RHS shape or consulting checked/retained claims.
 func (m *boundModule) longLocalOrigins() (map[source.Span]longLocalEvidence, error) {
-	origins := make(map[source.Span]longLocalEvidence)
-	if m.original == nil {
-		return origins, nil
+	if m.original == nil || !m.original.longLocalModule.Source.IsValid() {
+		return nil, nil
 	}
 	module := m.original.longLocalModule
-	if !module.Source.IsValid() {
-		return origins, nil
-	}
 	if module.Source != m.source {
 		return nil, unsupported("local Long result evidence has a different source snapshot", source.Span{})
 	}
-	checks := Result{moduleNames: collectDeclarations(projectModule{}, module), unknownModuleNames: m.original.checks.unknownModuleNames}
-	for _, proc := range module.Items {
-		for _, item := range proc.Body {
-			p, ok := checks.longResultLocalOrigin(proc, item)
-			if !ok {
-				continue
+	type directStatement struct {
+		procedure, statement *syntax.Item
+	}
+	statements := make(map[source.Span]directStatement)
+	checks := Result{moduleNames: collectDeclarations(projectModule{}, module)}
+	for i := range module.Items {
+		member := &module.Items[i]
+		if retainedModuleDeclaration(*member, module.Source) {
+			checks.unknownModuleNames = append(checks.unknownModuleNames, member.Name)
+		}
+		if member.Kind != syntax.Function && member.Kind != syntax.Sub {
+			continue
+		}
+		begin, end := member.Span.Bounds()
+		for j := range member.Body {
+			item := &member.Body[j]
+			start, stop := item.Span.Bounds()
+			if member.Span.Source() != module.Source || item.Span.Source() != module.Source ||
+				!item.Span.HasLocation() || start < begin || stop > end || start >= stop {
+				return nil, unsupported("local Long result source statement is outside its original procedure", item.Span)
 			}
-			if _, duplicate := origins[p.span]; duplicate || p.span.Source() != module.Source {
-				return nil, unsupported("local Long result source statement is ambiguous", p.span)
+			if _, duplicate := statements[item.Span]; duplicate {
+				return nil, unsupported("local Long result source statement is ambiguous", item.Span)
 			}
-			origins[p.span] = p
+			statements[item.Span] = directStatement{procedure: member, statement: item}
+		}
+	}
+
+	origins := make(map[source.Span]longLocalEvidence)
+	for span, site := range statements {
+		if p, ok := checks.longResultLocalOrigin(*site.procedure, *site.statement); ok {
+			origins[span] = p
 		}
 	}
 	return origins, nil
