@@ -15,6 +15,14 @@ const (
 	stringLocalFixedWrap
 )
 
+type stringLocalDecisionKind uint8
+
+const (
+	stringLocalUnrelated stringLocalDecisionKind = iota
+	stringLocalUnproven
+	stringLocalProven
+)
+
 type stringLocalLeafRole uint8
 
 const (
@@ -44,6 +52,14 @@ type stringLocalAssignmentProof struct {
 	nodes       [5]stringLocalTypedNode
 }
 
+type stringLocalAssignmentDecision struct {
+	kind   stringLocalDecisionKind
+	shape  stringLocalShape
+	proof  stringLocalAssignmentProof
+	span   source.Span
+	reason string
+}
+
 type stringLocalDirectSite struct {
 	procedure   source.Span
 	statement   syntax.Item
@@ -71,11 +87,22 @@ func stringLocalDirectSites(module syntax.Module) map[source.Span][]stringLocalD
 	return sites
 }
 
+func cloneStringLocalDirectSites(src map[source.Span][]stringLocalDirectSite) map[source.Span][]stringLocalDirectSite {
+	if src == nil {
+		return nil
+	}
+	clone := make(map[source.Span][]stringLocalDirectSite, len(src))
+	for span, sites := range src {
+		clone[span] = append([]stringLocalDirectSite(nil), sites...)
+	}
+	return clone
+}
+
 func (r *Result) directStringLocalSite(proc, item syntax.Item) (stringLocalDirectSite, bool) {
 	if proc.Span.Source() != item.Span.Source() {
 		return stringLocalDirectSite{}, false
 	}
-	sites := stringLocalDirectSites(r.sourceModule)[item.Span]
+	sites := r.stringLocalSites[item.Span]
 	if len(sites) != 1 {
 		return stringLocalDirectSite{}, false
 	}
@@ -122,6 +149,153 @@ func (r *Result) resolveStringLocalUse(proc, item syntax.Item, atom syntax.Atom)
 	return stringLocalTypedNode{}, false
 }
 
+func (r *Result) stringLocalAssignmentSource(proc, item syntax.Item) stringLocalAssignmentDecision {
+	destination, ok := r.stringLocalDestinationSource(proc, item)
+	if !ok {
+		return stringLocalAssignmentDecision{kind: stringLocalUnrelated}
+	}
+	root := item.Arithmetic
+	shape := stringLocalShape(0)
+	if root != nil && root.Left != nil && root.Right != nil && root.Kind == syntax.BinaryExpression && root.Operator.Text == "&" {
+		switch {
+		case root.Left.Kind == syntax.BinaryExpression:
+			shape = stringLocalFixedWrap
+		case root.Right.Kind != syntax.BinaryExpression:
+			shape = stringLocalSingleConcat
+		}
+	}
+	if shape == 0 {
+		return stringLocalAssignmentDecision{kind: stringLocalUnproven, span: item.Span,
+			reason: "direct String local assignment has a result-bearing concatenation candidate with an unsupported tree shape"}
+	}
+	if proof, proven := r.proveStringLocalAssignment(proc, item, destination, shape); proven {
+		return stringLocalAssignmentDecision{kind: stringLocalProven, shape: shape, proof: proof, span: item.Span}
+	}
+	return stringLocalAssignmentDecision{kind: stringLocalUnproven, span: item.Span, reason: "direct String local assignment does not match either retained concatenation form"}
+}
+
+func stringLocalEvidenceFromProof(proof stringLocalAssignmentProof) stringLocalEvidence {
+	return stringLocalEvidence{stringLocalDestination: proof.destination, nodes: stringLocalNodes3(proof)}
+}
+
+func stringLocalWrapEvidenceFromProof(proof stringLocalAssignmentProof) stringResultWrapEvidence {
+	return stringResultWrapEvidence{
+		stringLocalDestination: proof.destination,
+		owner:                  boundID{proof.destination.result.name.Span, boundProcedureRole},
+		grammar:                proof.grammar,
+		nodes:                  stringLocalNodes5(proof),
+	}
+}
+
+// Retain the existing comparable three- and five-node records as adapters, but
+// classify and prove each direct assignment through one source-derived path.
+func retainStringLocalAssignments(dst *boundSourceEvidence) {
+	for _, proc := range dst.module.Items {
+		for _, item := range proc.Body {
+			decision := dst.checks.stringLocalAssignmentSource(proc, item)
+			if decision.kind != stringLocalProven || !uniqueStringResultMember(dst.module, proc) {
+				continue
+			}
+			fact := checkedStringAssignment(&dst.checks, item.Span)
+			if fact == nil || !reflect.DeepEqual(*fact, decision.proof.assignment()) {
+				continue
+			}
+			switch decision.shape {
+			case stringLocalSingleConcat:
+				if dst.stringLocals == nil {
+					dst.stringLocals = make(map[source.Span]stringLocalEvidence)
+				}
+				dst.stringLocals[item.Span] = stringLocalEvidenceFromProof(decision.proof)
+			case stringLocalFixedWrap:
+				if dst.stringResultWraps == nil {
+					dst.stringResultWraps = make(map[source.Span]stringResultWrapEvidence)
+				}
+				dst.stringResultWraps[item.Span] = stringLocalWrapEvidenceFromProof(decision.proof)
+			}
+		}
+	}
+}
+
+func (m *boundModule) bindStringLocalAssignment(proc, item syntax.Item, actual *ValueAssignment) *boundAssignment {
+	if m.original == nil || m.original.module.Source != m.source || proc.Span.Source() != m.source || item.Span.Source() != m.source {
+		return nil
+	}
+	decision := m.original.checks.stringLocalAssignmentSource(proc, item)
+	if decision.kind != stringLocalProven || actual == nil || !reflect.DeepEqual(*actual, decision.proof.assignment()) ||
+		!uniqueStringResultMember(m.original.module, proc) {
+		return nil
+	}
+	switch decision.shape {
+	case stringLocalSingleConcat:
+		retained, exists := m.original.stringLocals[item.Span]
+		if !exists || retained != stringLocalEvidenceFromProof(decision.proof) {
+			return nil
+		}
+	case stringLocalFixedWrap:
+		retained, exists := m.original.stringResultWraps[item.Span]
+		if !exists || retained != stringLocalWrapEvidenceFromProof(decision.proof) {
+			return nil
+		}
+	default:
+		return nil
+	}
+	retainedFact := checkedStringAssignment(&m.original.checks, item.Span)
+	if retainedFact == nil || !reflect.DeepEqual(*retainedFact, decision.proof.assignment()) {
+		return nil
+	}
+
+	proof := decision.proof
+	owner := boundID{proof.destination.result.name.Span, boundProcedureRole}
+	originalSymbols := boundSymbols(m.original.module)
+	header := proof.destination.result
+	header.id = owner
+	if !header.matches(m, owner, proof.destination.private) || !reflect.DeepEqual(m.symbols[owner], originalSymbols[owner]) {
+		return nil
+	}
+	decls := []longLocalDeclaration{proof.destination.result, proof.destination.formal, proof.destination.local}
+	for i := uint8(0); i < proof.count; i++ {
+		declaration := proof.nodes[i].declaration
+		if declaration.id != (boundID{}) {
+			decls = append(decls, declaration)
+		}
+	}
+	seen := make(map[boundID]bool, len(decls))
+	for _, declaration := range decls {
+		if declaration.id == (boundID{}) || seen[declaration.id] {
+			continue
+		}
+		seen[declaration.id] = true
+		if !declaration.matches(m, owner, false) || !reflect.DeepEqual(m.symbols[declaration.id], originalSymbols[declaration.id]) {
+			return nil
+		}
+		if declaration.id.role != boundResultRole && boundStorage(m.symbols, declaration.name) != declaration.id {
+			return nil
+		}
+	}
+	if decision.shape == stringLocalFixedWrap {
+		for id, symbol := range m.symbols {
+			if symbol.owner != owner || (id.role != boundLocalRole && id.role != boundParameterRole && id.role != boundResultRole) {
+				continue
+			}
+			for _, declaration := range decls {
+				if id != declaration.id && strings.EqualFold(symbol.name.Text, declaration.name.Text) {
+					return nil
+				}
+			}
+		}
+	}
+	context := stringResultRoot
+	if decision.shape == stringLocalFixedWrap {
+		context = stringChainRoot
+	}
+	value, ok := makeBoundOperand(actual.expression, m.symbols, resultContext{proc.Name, item.Arithmetic, context})
+	if !ok {
+		return nil
+	}
+	return &boundAssignment{target: boundLocation{id: proof.destination.local.id, site: proof.destination.target, typ: "String"},
+		value: value, association: actual, conversion: letConversion{"String", "String"}}
+}
+
 func (r *Result) proveStringLocalAssignment(proc, item syntax.Item, destination stringLocalDestination, shape stringLocalShape) (stringLocalAssignmentProof, bool) {
 	p := stringLocalAssignmentProof{destination: destination, shape: shape, grammar: item.Grammar}
 	root := item.Arithmetic
@@ -135,6 +309,10 @@ func (r *Result) proveStringLocalAssignment(proc, item syntax.Item, destination 
 	} else if shape == stringLocalFixedWrap {
 		if (item.Grammar != "assignment_statement" && item.Grammar != "let_statement") ||
 			root.Left == nil || root.Left.Kind != syntax.BinaryExpression || root.Right == nil || root.Right.Kind == syntax.BinaryExpression {
+			return p, false
+		}
+		formal, ok := copyUniqueDeclaration(proc, proc.Parameters[0].Name.Text)
+		if !ok || !reflect.DeepEqual(formal, proc.Parameters[0]) {
 			return p, false
 		}
 	} else {

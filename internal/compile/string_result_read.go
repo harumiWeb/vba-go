@@ -28,6 +28,7 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 	module.NamedStringCandidates = slices.Clone(module.NamedStringCandidates)
 	proof := &boundSourceEvidence{module: module, checks: Result{
 		sourceModule:       module,
+		stringLocalSites:   cloneStringLocalDirectSites(r.stringLocalSites),
 		moduleNames:        r.moduleNames,
 		unknownModuleNames: slices.Clone(r.unknownModuleNames),
 		ValueAssignments:   slices.Clone(r.ValueAssignments),
@@ -39,8 +40,7 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 	retainFormalSelectorSource(proof, r)
 	retainPublicStringCopies(proof)
 	retainStringResultCopies(proof)
-	retainStringLocals(proof)
-	retainStringResultWraps(proof)
+	retainStringLocalAssignments(proof)
 	retainTrimActuals(proof, r)
 	// Only modules with one of the two direct syntactic Long shapes need
 	// a separate normalized source copy for the Long proof.
@@ -223,10 +223,7 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 				return fail(item.Span)
 			}
 			if !checked.FunctionResult {
-				expected := m.bindStringLocal(*proc, item, checked)
-				if expected == nil {
-					expected = m.bindStringResultWrap(*proc, item, checked)
-				}
+				expected := m.bindStringLocalAssignment(*proc, item, checked)
 				if expected == nil || !reflect.DeepEqual(op.assignment, expected) {
 					return fail(item.Span)
 				}
