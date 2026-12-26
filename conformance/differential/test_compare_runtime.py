@@ -82,6 +82,38 @@ class RuntimeComparisonTests(unittest.TestCase):
                                      [f"invalid record: {label} cannot be represented losslessly as UTF-8"])
                     self.assertEqual(canonical(engine), original)
 
+    def test_input_digest_does_not_mask_lossless_field_diagnostics(self):
+        replacement = {"type": "String", "value": "\ufffd"}
+        counter = {"type": "Long", "value": 1}
+        cases = (
+            ("argument", [replacement], [], "\ud800",
+             "argument 0 String value cannot be represented losslessly as UTF-8"),
+            ("effect name", [], [{"name": "\ufffd", "value": counter}], "\ud800",
+             "declared effect name cannot be represented losslessly as UTF-8"),
+            ("effect value", [], [{"name": "counter", "value": replacement}], "\ud800",
+             "declared effect value String value cannot be represented losslessly as UTF-8"),
+            ("digest mismatch", [replacement], [], "漢", "input SHA-256 mismatch"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "synthetic-case.json"
+            for label, arguments, effects, actual, reason in cases:
+                with self.subTest(field=label):
+                    item = record("synthetic", value={"type": "Long", "value": 7})
+                    item["input"].update(arguments=arguments, effects_declared=effects)
+                    item["input_sha256"] = hashlib.sha256(canonical(item["input"])).hexdigest()
+                    raw = canonical(item).replace(br'"\ufffd"', canonical(actual), 1)
+                    path.write_bytes(raw)
+                    run = subprocess.run(
+                        [sys.executable, str(ROOT / "compare_runtime.py"), str(path), str(path)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(run.returncode, 2)
+                    result = json.loads(run.stdout)
+                    self.assertEqual(result["status"], "incomparable")
+                    self.assertEqual(result["differences"], [])
+                    self.assertEqual(result["reasons"], [f"invalid record: {reason}"])
+                    self.assertEqual(path.read_bytes(), raw)
+
     def test_lossless_json_values_keep_identity_and_effect_order(self):
         value = "😀𝄞漢\ufffd\x00\\ud800"
         ref, engine = pair(value={"type": "String", "value": value})

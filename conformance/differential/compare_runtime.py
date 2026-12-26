@@ -90,8 +90,6 @@ def validate(record):
     if input_record["source_sha256"] != source_hash:
         fail("source SHA-256 mismatch")
     utf8_bytes(input_record["entry"], "entry")
-    if record["input_sha256"] != sha256(canonical(input_record)):
-        fail("input SHA-256 mismatch")
     args = input_record["arguments"]
     if not isinstance(args, list):
         fail("arguments must be an array")
@@ -106,6 +104,8 @@ def validate(record):
         if isinstance(effect["name"], str):
             utf8_bytes(effect["name"], "declared effect name")
         typed(effect["value"], "declared effect value")
+    if record["input_sha256"] != sha256(canonical(input_record)):
+        fail("input SHA-256 mismatch")
     capture = record["capture"]
     if not isinstance(capture, dict) or capture.get("origin") not in ("reference", "engine", "synthetic"):
         fail("invalid capture origin")
