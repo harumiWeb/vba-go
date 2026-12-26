@@ -9,7 +9,7 @@ import (
 )
 
 // Retain the finite named facts independently of both Bound and the mutable
-// checked call inventory. The new path only admits bare-name arguments.
+// checked call inventory. Finite actuals are pointer-free name/literal leaves.
 func cloneMixedNamedCall(c *Call) *Call {
 	if c == nil {
 		return nil
@@ -73,6 +73,11 @@ func (m *boundModule) validateMixedNamedSource(proc *boundProcedure) error {
 		return fail(proc.span)
 	}
 	checks := &m.original.checks
+	// Independently retained parser metadata must agree before reconstructing
+	// the association view; the checked copy cannot attest to itself.
+	if !slices.Equal(m.original.module.NamedStringCandidates, checks.moduleNames.literalCandidates) {
+		return fail(proc.span)
+	}
 	hasNamed := false
 	for _, item := range original.Body {
 		hasNamed = hasNamed || rawMixedNamed(checks.moduleNames, item)

@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/diagnostic"
@@ -10,14 +11,18 @@ import (
 // Declaration completeness is separate from body check coverage: an unsupported
 // statement cannot introduce a module member, but an unknown module item can.
 type moduleDeclarations struct {
-	complete   bool
-	explicit   bool
-	procedures map[string][]syntax.Item
-	variables  map[string][]syntax.Item
+	complete          bool
+	explicit          bool
+	procedures        map[string][]syntax.Item
+	variables         map[string][]syntax.Item
+	literalCandidates []syntax.NamedStringCandidate
+	stringTokens      []syntax.Atom
 }
 
 func collectDeclarations(input projectModule, module syntax.Module) moduleDeclarations {
 	d := moduleDeclarations{complete: input.attributesKnownEmpty && len(module.Recovery) == 0, procedures: map[string][]syntax.Item{}, variables: map[string][]syntax.Item{}}
+	d.literalCandidates = slices.Clone(module.NamedStringCandidates)
+	d.stringTokens = slices.Clone(module.StringDateTokens)
 	codeSection := false
 	for _, item := range module.Items {
 		switch item.Kind {

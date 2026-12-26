@@ -46,6 +46,7 @@ func (d *Document) SyntaxWithProjectConditionalBooleans(constants map[string]boo
 		}
 		result.MissingLetExpressions = missingLetExpressions(root, snapshot)
 		result.Items = normalizeList(root, snapshot, constants)
+		collectNamedStringCandidates(root, &result)
 	})
 	return result, err
 }

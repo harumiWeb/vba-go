@@ -150,6 +150,24 @@ type Module struct {
 	// MissingLetExpressions are independently proved absent required RHS sites.
 	// Recovery and Unknown items remain intact; these are not executable syntax.
 	MissingLetExpressions []source.Span
+	// NamedStringCandidates are syntax-only copies for otherwise unknown whole
+	// RHS calls. They do not change Item.ArgumentsKnown or establish binding.
+	NamedStringCandidates []NamedStringCandidate
+}
+
+// Fixed value records own no native nodes, expression pointers or borrowed
+// slices. Ordinals are source order, independently of formal association.
+type NamedStringCandidate struct {
+	Procedure, Statement              source.Span
+	BodyIndex                         int
+	Target, Member, Call, Open, Close Atom
+	Count                             int
+	Actuals                           [3]StringCandidateActual
+}
+
+type StringCandidateActual struct {
+	Label, Value, Site, Assign, Separator Atom
+	Kind                                  ExpressionKind // NameExpression or StringExpression, from the CST leaf.
 }
 
 // SimpleBranchStatement identifies simple statements admitted inside the limited

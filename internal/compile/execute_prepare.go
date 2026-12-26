@@ -64,6 +64,9 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 	}
 	var visit func(*boundProcedure) error
 	visit = func(procedure *boundProcedure) error {
+		if err := m.validateMixedNamed(procedure); err != nil {
+			return err
+		}
 		if err := m.validateTrimActualPreparation(procedure); err != nil {
 			return err
 		}
@@ -85,9 +88,6 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 				return err
 			}
 		} else if _, _, _, err := prepareFunctionWithTargets(m, m.symbols[procedure.id].name.Text, ids, procedure.id != entry.id); err != nil {
-			return err
-		}
-		if err := m.validateMixedNamed(procedure); err != nil {
 			return err
 		}
 		for i, operation := range procedure.operations {

@@ -22,11 +22,14 @@ type boundSourceEvidence struct {
 }
 
 func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvidence {
+	module.NamedStringCandidates = slices.Clone(module.NamedStringCandidates)
 	proof := &boundSourceEvidence{module: module, checks: Result{
 		moduleNames:        r.moduleNames,
 		unknownModuleNames: slices.Clone(r.unknownModuleNames),
 		ValueAssignments:   slices.Clone(r.ValueAssignments),
 	}}
+	proof.checks.moduleNames.literalCandidates = slices.Clone(r.moduleNames.literalCandidates)
+	proof.checks.moduleNames.stringTokens = slices.Clone(r.moduleNames.stringTokens)
 	retainMixedNamedChecks(&proof.checks, r)
 	retainFormalSelectorSource(proof, r)
 	retainPublicStringCopies(proof)

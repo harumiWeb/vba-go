@@ -91,6 +91,20 @@ other intrinsics, named expression actuals, Public-helper Trim$ calls and new ch
 placements are outside this addition. Existing bare/literal calls, Private String-return
 expression actuals and signature/body restrictions are retained.
 
+The finite [named String literal example](internal/compile/testdata/named-string-literal.bas)
+passes one ordinary ungrouped String literal and one pure Long name, both named,
+to an existing unique same-module Private `ByVal String, ByVal Long` Function
+returning Long. Either label order is accepted in a direct whole-RHS assignment
+to the owning Long result or a preceding unique Long local. Empty, escaped-quote
+and Unicode literals use the existing decoder. General argument known/unknown
+normalization is preserved; a separate syntax candidate alone proves no binding.
+For the same eligible placement and signature, one literal plus zero to two known
+String/Long/Boolean names reaches existing source-order association diagnostics
+before the final execution gates. Valid-label Boolean and mismatched mapped types
+remain unsupported. Existing name-only diagnostics and positional successes remain.
+This does not add general expressions, named Long literals, new signatures,
+coercions, call statements, qualified calls, arrays or child placements.
+
 Read [architecture](docs/architecture.md), [specification inventory](conformance/spec/README.md),
 and [public verification scope](conformance/PUBLIC_SCOPE.md). Saved Microsoft
 observations, workbooks, raw logs and capture tooling are not distributed here.

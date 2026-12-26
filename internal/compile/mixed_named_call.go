@@ -22,12 +22,16 @@ type mixedOrigin struct {
 	parameters                 [3]boundID
 	formals                    [2]longLocalDeclaration
 	actuals                    [2]mixedActual
+	literalFamily              bool
+	candidate                  syntax.NamedStringCandidate
 }
 
 type mixedActual struct {
 	label, value syntax.Atom
 	decl         longLocalDeclaration
 	site         source.Span
+	kind         syntax.ExpressionKind
+	decoded      string // Immutable decoded value; a literal never has a declaration.
 }
 
 type mixedProof struct {
@@ -42,7 +46,11 @@ func hasMixedLabel(call syntax.Item) bool {
 
 func rawMixedNamed(d moduleDeclarations, item syntax.Item) bool {
 	c := item.Expression
-	if c == nil || !hasMixedLabel(*c) {
+	if c == nil {
+		return false
+	}
+	view, candidate := mixedLiteralCall(d, *c)
+	if !hasMixedLabel(view) && candidate.Count == 0 {
 		return false
 	}
 	defs := d.procedures[strings.ToLower(c.Name.Text)]
@@ -148,13 +156,16 @@ func mixedScalar(proc, stmt syntax.Item, use syntax.Atom) (longLocalDeclaration,
 // Called before association and again from the original direct statement
 // at assembly. No positional type or argument count test belongs here.
 func mixedNamedSource(d moduleDeclarations, proc, call syntax.Item) *mixedOrigin {
+	originalCall := call
+	call, candidate := mixedLiteralCall(d, call)
+	literalFamily := mixedLiteralFamily(d, call)
 	src := proc.Span.Source()
 	key, owner := strings.ToLower(call.Name.Text), strings.ToLower(proc.Name.Text)
 	if !proc.Span.HasLocation() || !d.complete || !d.explicit || len(d.procedures[key]) != 1 || len(d.variables[key]) != 0 ||
 		len(d.procedures[owner]) != 1 || len(d.variables[owner]) != 0 || d.procedures[owner][0].Span != proc.Span ||
 		proc.Kind != syntax.Function || !scalarDeclaration(proc) || !resultLocationKnown(proc) ||
 		call.Kind != syntax.SimpleValueCall || !call.ArgumentsKnown || call.Qualifier != (syntax.Atom{}) ||
-		!hasMixedLabel(call) || !caseSites(call.Span, call.Name) || call.Span.Source() != src {
+		(!hasMixedLabel(call) && !literalFamily) || !caseSites(call.Span, call.Name) || call.Span.Source() != src {
 		return nil
 	}
 	helper := d.procedures[key][0]
@@ -163,7 +174,8 @@ func mixedNamedSource(d moduleDeclarations, proc, call syntax.Item) *mixedOrigin
 		return nil
 	}
 	p := &mixedOrigin{caller: proc.Span, callee: helper.Span, member: call.Name, private: proc.Private,
-		owner: mixedDeclaration(proc, boundProcedureRole), helper: mixedDeclaration(helper, boundProcedureRole)}
+		owner: mixedDeclaration(proc, boundProcedureRole), helper: mixedDeclaration(helper, boundProcedureRole),
+		literalFamily: literalFamily, candidate: candidate}
 	if len(proc.Parameters) > len(p.parameters) {
 		return nil
 	}
@@ -202,8 +214,8 @@ func mixedNamedSource(d moduleDeclarations, proc, call syntax.Item) *mixedOrigin
 	if stmt == nil || stmt.Kind != syntax.ValueAssignment || stmt.Qualifier != (syntax.Atom{}) || stmt.Member != (syntax.Atom{}) ||
 		len(stmt.Indices) != 0 || stmt.ArrayAccessSpan.HasLocation() || stmt.Arithmetic != nil || stmt.Comparison != nil ||
 		stmt.Condition != nil || stmt.LiteralKind != 0 || len(stmt.Body)+len(stmt.Alternative) != 0 ||
-		stmt.Expression.Kind != call.Kind || stmt.Expression.Name != call.Name || !stmt.Expression.ArgumentsKnown ||
-		stmt.Expression.Qualifier != call.Qualifier || !slices.Equal(stmt.Expression.Arguments, call.Arguments) ||
+		stmt.Expression.Kind != originalCall.Kind || stmt.Expression.Name != originalCall.Name || stmt.Expression.ArgumentsKnown != originalCall.ArgumentsKnown ||
+		stmt.Expression.Qualifier != originalCall.Qualifier || !slices.Equal(stmt.Expression.Arguments, originalCall.Arguments) ||
 		stmt.Value.Span != call.Span || stmt.Span.Source() != src || !caseSites(stmt.Span, stmt.Name, stmt.Value) ||
 		!caseSites(proc.Span, proc.Name, proc.Type, stmt.Name, stmt.Value) {
 		return nil
@@ -216,6 +228,10 @@ func mixedNamedSource(d moduleDeclarations, proc, call syntax.Item) *mixedOrigin
 		return nil
 	}
 	p.statement, p.target, p.value = stmt.Span, stmt.Name, stmt.Value
+	if candidate.Count != 0 && (candidate.Procedure != proc.Span || candidate.Statement != stmt.Span ||
+		candidate.BodyIndex != p.bodyIndex || candidate.Target != stmt.Name || candidate.Call != stmt.Value) {
+		return nil
+	}
 	if strings.EqualFold(stmt.Name.Text, proc.Name.Text) {
 		p.destination = mixedDeclaration(proc, boundResultRole)
 	} else {
@@ -237,12 +253,22 @@ func mixedNamedSource(d moduleDeclarations, proc, call syntax.Item) *mixedOrigin
 		if !mixedTokens(src, &cursor, end, actual.Label, actual.Value) {
 			return nil
 		}
-		decl, site, ok := mixedScalar(proc, *stmt, actual.Value)
-		if !ok {
-			return nil
+		a := mixedActual{label: actual.Label, value: actual.Value, kind: syntax.NameExpression}
+		if literalFamily && !syntax.IsPlainIdentifier(actual.Value.Text) {
+			decoded, ok := mixedDecoded(actual.Value.Text)
+			if !ok {
+				return nil
+			}
+			a.kind, a.site, a.decoded = syntax.StringExpression, actual.Value.Span, decoded
+		} else {
+			decl, site, ok := mixedScalar(proc, *stmt, actual.Value)
+			if !ok {
+				return nil
+			}
+			a.decl, a.site = decl, site
 		}
 		if i < len(p.actuals) {
-			p.actuals[i] = mixedActual{actual.Label, actual.Value, decl, site}
+			p.actuals[i] = a
 		}
 	}
 	return p
@@ -255,7 +281,8 @@ func mixedTokens(src source.Snapshot, cursor *int, end int, label, value syntax.
 		}
 		_, *cursor = label.Span.Bounds()
 	}
-	if !syntax.IsPlainIdentifier(value.Text) || !longLocalToken(src, value, *cursor, end) {
+	_, literal := decodeStringLiteral(value.Text)
+	if (!syntax.IsPlainIdentifier(value.Text) && (!literal || strings.ContainsAny(value.Text, "\r\n"))) || !longLocalToken(src, value, *cursor, end) {
 		return false
 	}
 	_, *cursor = value.Span.Bounds()
@@ -288,8 +315,7 @@ func (p *mixedOrigin) matchesCall(c *Call) bool {
 	for i, actual := range p.actuals {
 		a, pair := c.Arguments[i], c.associations[i]
 		if !mixedTokens(p.statement.Source(), &cursor, end, actual.label, actual.value) ||
-			!caseSites(actual.site, actual.decl.name, actual.decl.typ) ||
-			!strings.EqualFold(actual.decl.name.Text, actual.value.Text) {
+			!actual.validOrigin() || p.literalFamily && actual.label == (syntax.Atom{}) {
 			return false
 		}
 		// Reconstruct the expected ordinal from original tokens alone.
@@ -306,7 +332,7 @@ func (p *mixedOrigin) matchesCall(c *Call) bool {
 		}
 		formal := p.formals[j]
 		typ := executionTypeName(formal.typ.Text)
-		if used[j] || !strings.EqualFold(actual.decl.typ.Text, typ) ||
+		if used[j] || actual.sourceType() != typ ||
 			a != (Argument{Label: actual.label, Expression: actual.value, Declaration: actual.decl.name, Parameter: formal.name, SourceType: typ}) ||
 			pair.actual != (syntax.Argument{Label: actual.label, Value: actual.value}) ||
 			pair.parameter.Kind != syntax.Local || pair.parameter.Span != c.parameters[j].Span ||
@@ -358,6 +384,9 @@ func (p *mixedOrigin) matchesSymbols(m *boundModule) bool {
 		}
 	}
 	for _, d := range []longLocalDeclaration{p.destination, p.actuals[0].decl, p.actuals[1].decl, p.formals[0], p.formals[1]} {
+		if d == (longLocalDeclaration{}) {
+			continue
+		} // Literal origin has no symbol.
 		owner := p.owner.id
 		if d == p.formals[0] || d == p.formals[1] {
 			owner = p.helper.id
@@ -408,7 +437,7 @@ func (proof *mixedProof) valid(m *boundModule, b *boundAssignment) bool {
 
 func (m *boundModule) bindMixedNamed(r *Result, declarations moduleDeclarations, proc, item syntax.Item, a *ValueAssignment, original mixedOrigin, index int) (*boundAssignment, mixedProof) {
 	var proof mixedProof
-	if item.Expression == nil || len(item.Expression.Arguments) != 2 || item.Span != original.statement {
+	if item.Expression == nil || item.Span != original.statement {
 		return nil, proof
 	}
 	p := mixedNamedSource(declarations, proc, *item.Expression)

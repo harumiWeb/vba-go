@@ -77,6 +77,17 @@ helperは一つの必須・明示scalar `ByVal String`仮引数とLong結果を�
 Public helperへのTrim$ call、新child配置は追加しません。既存bare/literal call、Private String戻りhelperの
 expression actual、既存署名・body制約は維持します。
 
+限定された[named Stringリテラルの例](internal/compile/testdata/named-string-literal.bas)では、
+通常の括弧なしStringリテラル一つとpure Long裸名一つを、両方namedで同moduleの一意な
+Private `ByVal String, ByVal Long`・Long戻りFunctionへ渡します。直接bodyのwhole RHS代入で、
+宛先はown Long結果又は先行一意Long局所、label順序は両方に対応します。
+空文字・escaped quote・Unicodeは既存decoderを使います。一般の引数known/unknownは維持し、
+独立した構文候補だけでbindingを確定しません。同じ適格配置・署名では、Stringリテラル一つと
+既知String/Long/Boolean名zero〜twoの一〜三実引数を、最終実行gateより先に既存source順
+association診断へ送ります。正しいlabelのBooleanやmapped型不一致は未対応のままです。
+既存name-only診断とpositional成功を維持し、一般式・named Longリテラル・新署名・coercion・
+call statement・qualified call・array・child配置は追加しません。
+
 [設計](docs/architecture.md)、[仕様inventory](conformance/spec/README.md)、
 [公開検証範囲](conformance/PUBLIC_SCOPE.md)を参照してください。Microsoft実機観測、ブック、
 rawログ、実機採取ツールは含めません。合成比較はOracle replayの代替証明ではありません。

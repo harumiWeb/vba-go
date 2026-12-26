@@ -57,13 +57,27 @@ func checkCallArguments(r *Result, proc, call, declaration syntax.Item, bound *C
 		}
 		seen[key] = true
 	}
+	var literalNamed *mixedOrigin
+	if mixed {
+		view, candidate := mixedLiteralCall(r.moduleNames, call)
+		// Keep ordinary two-positional successes on their existing path.
+		if candidate.Count != 0 || hasMixedLabel(view) && mixedLiteralFamily(r.moduleNames, view) ||
+			len(view.Arguments) != 2 && mixedLiteralFamily(r.moduleNames, view) {
+			literalNamed = mixedNamedSource(r.moduleNames, proc, call)
+			if literalNamed != nil {
+				call = view
+			}
+		}
+	}
 	if !call.ArgumentsKnown {
 		pending("Argument shape, labels or expressions are outside this slice")
 		return
 	}
 	var mixedActuals *[2]Argument
 	var mixedNamed *mixedOrigin
-	if mixed && hasMixedLabel(call) {
+	if literalNamed != nil {
+		mixedNamed = literalNamed
+	} else if mixed && hasMixedLabel(call) {
 		mixedNamed = mixedNamedSource(r.moduleNames, proc, call)
 		if mixedNamed == nil {
 			pending("Named String/Long arguments require a direct assignment and unique scalar procedure names")
@@ -219,6 +233,11 @@ func checkCallArguments(r *Result, proc, call, declaration syntax.Item, bound *C
 		}
 	}
 	bound.argumentsAssociated = true
+	if mixedNamed != nil && mixedNamed.literalFamily && (len(call.Arguments) != 2 ||
+		call.Arguments[0].Label == (syntax.Atom{}) || call.Arguments[1].Label == (syntax.Atom{})) {
+		pending("New literal execution requires two named exact-type actuals")
+		return
+	}
 	// A direct, unique preceding Dim local can prove exact declared type
 	// compatibility independently of executable reference binding. Expressions,
 	// forwarded parameters and incomplete declarations remain outside this proof.
@@ -318,8 +337,8 @@ func checkCallArguments(r *Result, proc, call, declaration syntax.Item, bound *C
 		expression := actual.Value
 		argument := Argument{Label: actual.Label, Expression: expression, Parameter: declaration.Parameters[parameters[i]].Name}
 		if mixedNamed != nil {
-			d := mixedNamed.actuals[i].decl
-			argument.Declaration, argument.SourceType = d.name, executionTypeName(d.typ.Text)
+			a := mixedNamed.actuals[i]
+			argument.Declaration, argument.SourceType = a.decl.name, a.sourceType()
 			if argument.SourceType != executionTypeName(declaration.Parameters[parameters[i]].Type.Text) {
 				pending("Named String/Long arguments require exact types after association")
 				return
