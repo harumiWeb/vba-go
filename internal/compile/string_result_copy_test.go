@@ -249,6 +249,49 @@ func TestStringResultCopyAndConcatProofsAreBijection(t *testing.T) {
 	}
 }
 
+func TestStringResultCopyAndConcatWithOtherOwners(t *testing.T) {
+	text := `Option Explicit
+Public Function Main(ByVal row As String) As String
+    Dim part As String
+    Main = row
+    part = Main
+    Main = WithConcat(part)
+End Function
+Private Function WithConcat(ByVal row As String) As String
+    Dim part As String
+    WithConcat = row
+    part = WithConcat & "!"
+    WithConcat = part
+End Function
+Public Function Unrelated(ByVal row As String) As String
+    Dim part As String
+    Dim peer As String
+    Unrelated = row
+    part = Unrelated
+    peer = Unrelated & "?"
+    Unrelated = part & peer
+End Function
+`
+	for _, mode := range issue72Modes {
+		t.Run(mode.name, func(t *testing.T) {
+			r := issue72Checked(t, mode.check, text)
+			if !r.ir.coverage.complete() || len(r.ir.original.stringResultCopies) != 2 || len(r.ir.original.stringLocals) != 2 {
+				t.Fatalf("expected witnesses for all three Functions: gaps=%+v violations=%+v K=%+v concat=%+v",
+					r.Gaps, r.Violations, r.ir.original.stringResultCopies, r.ir.original.stringLocals)
+			}
+			for _, tc := range []struct{ entry, want string }{
+				{"Main", "tag!"},
+				{"Unrelated", "tagtag?"},
+			} {
+				got, err := ExecuteFunction(t.Context(), issue72Input(text), tc.entry, issue72Args("tag"), 100000, mode.mode)
+				if err != nil || got.Value != (ExecutionValue{Type: "String", String: tc.want}) {
+					t.Fatalf("%s with other retained owners: %+v %v", tc.entry, got, err)
+				}
+			}
+		})
+	}
+}
+
 func TestStringResultCopySourceOrdinalAndTypedBudget(t *testing.T) {
 	text := "Option Explicit\nPublic Function Main(ByVal row As String) As String\nDim part As String\npart = \"old\"\npart = Main\nMain = part\nEnd Function\n"
 	for _, mode := range issue72Modes {
@@ -342,6 +385,10 @@ func TestStringResultCopyTypedVMStoreAndResultSpan(t *testing.T) {
 			t.Fatalf("failed K copy changed result/caller/local cancelled=%v: result=%v caller=%v local=%v", cancelled,
 				slots[program.Result], slots[program.Parameters[0]], slots[local])
 		}
+		lo, hi := failure.Span.Bounds()
+		rhsLo, rhsHi := program.Code[2].ValueSpan.Bounds()
+		t.Logf("cancelled=%t code=%v budget=%d statement=[%d,%d) rhs=[%d,%d) local/result/ByVal unchanged",
+			cancelled, failure.Code, budget, lo, hi, rhsLo, rhsHi)
 	}
 	slots := newSlots()
 	if _, err := vm.Execute(t.Context(), program.Code[:2], slots, 100); err != nil {
@@ -353,6 +400,7 @@ func TestStringResultCopyTypedVMStoreAndResultSpan(t *testing.T) {
 		&result.Slots[program.Result].String[0] == &result.Slots[local].String[0] {
 		t.Fatalf("normal K copy after full UTF-16 charge: %+v %v", result, err)
 	}
+	t.Logf("standalone copy charged %d ticks and cloned its UTF-16 value", result.Used)
 	full, err := vm.ExecuteFunctionValues(t.Context(), programs, entry, []vm.Value{{Kind: vm.ValueKindString, String: input}}, 100000, 32)
 	if err != nil || full.Value.Kind != vm.ValueKindString || !slices.Equal(full.Value.String, input) || full.ResultSpan != program.Code[3].ValueSpan {
 		t.Fatalf("K local assignment must not move the Function result span: %+v %v", full, err)

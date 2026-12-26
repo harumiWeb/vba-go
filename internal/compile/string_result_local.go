@@ -223,6 +223,9 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 		return unsupported("String result-local evidence is not a source/checked/Bound bijection", site)
 	}
 	if m.original == nil || m.original.module.Source != m.source {
+		if m.original != nil && (len(m.original.stringResultCopies) != 0 || len(m.original.stringLocals) != 0) {
+			return fail(proc.span)
+		}
 		header := m.symbols[proc.id].name
 		var walk func([]boundOperation) error
 		walk = func(ops []boundOperation) error {
@@ -365,33 +368,61 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 		expectedOps[item.Span] = expected
 	}
 
-	copyRetainedCount := 0
+	// Resolve retained keys against the original direct bodies before using any
+	// owner or declaration in a record. A nil procedure marks an ambiguous key.
+	type sourceStatement struct {
+		procedure *syntax.Item
+		item      syntax.Item
+	}
+	origins := make(map[source.Span]sourceStatement)
+	if len(m.original.stringResultCopies) != 0 || len(m.original.stringLocals) != 0 {
+		for i := range m.original.module.Items {
+			member := &m.original.module.Items[i]
+			for _, item := range member.Body {
+				_, copyKey := m.original.stringResultCopies[item.Span]
+				_, localKey := m.original.stringLocals[item.Span]
+				if !copyKey && !localKey {
+					continue
+				}
+				if _, exists := origins[item.Span]; exists {
+					origins[item.Span] = sourceStatement{}
+				} else {
+					origins[item.Span] = sourceStatement{member, item}
+				}
+			}
+		}
+	}
+
 	for span, retained := range m.original.stringResultCopies {
-		if retained.owner != proc.id {
-			continue
+		origin := origins[span]
+		if !span.HasLocation() || span.Source() != m.source || origin.procedure == nil {
+			return fail(span)
 		}
-		copyRetainedCount++
+		if _, alsoConcat := m.original.stringLocals[span]; alsoConcat {
+			return fail(span)
+		}
 		proof, exists := copyProofs[span]
-		if !exists || !reflect.DeepEqual(proof, retained) {
+		if origin.procedure != raw {
+			proof, exists = m.original.checks.stringResultCopySource(*origin.procedure, origin.item)
+			exists = exists && uniqueStringResultMember(m.original.module, *origin.procedure)
+		}
+		if !exists || proof != retained {
 			return fail(span)
 		}
 	}
-	if copyRetainedCount != len(copyProofs) {
-		return fail(proc.span)
-	}
-	localRetainedCount := 0
 	for span, retained := range m.original.stringLocals {
-		if (boundID{retained.result.id.declaration, boundProcedureRole}) != proc.id {
-			continue
-		}
-		localRetainedCount++
-		proof, exists := localProofs[span]
-		if !exists || !reflect.DeepEqual(proof, retained) {
+		origin := origins[span]
+		if !span.HasLocation() || span.Source() != m.source || origin.procedure == nil {
 			return fail(span)
 		}
-	}
-	if localRetainedCount != len(localProofs) {
-		return fail(proc.span)
+		proof, exists := localProofs[span]
+		if origin.procedure != raw {
+			proof, exists = m.original.checks.stringLocalSource(*origin.procedure, origin.item)
+			exists = exists && uniqueStringResultMember(m.original.module, *origin.procedure)
+		}
+		if !exists || proof != retained {
+			return fail(span)
+		}
 	}
 
 	seen := make(map[source.Span]int)
