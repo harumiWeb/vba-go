@@ -58,57 +58,15 @@ func chainBinary(src source.Snapshot, e *syntax.Expression) bool {
 		longLocalToken(src, e.Operator, afterLeft, beforeRight)
 }
 
-func chainPeer(proc, item syntax.Item, name string) (longLocalDeclaration, bool) {
-	d, ok := uniqueProcedureScalar(proc, item, name)
-	src := proc.Span.Source()
-	if !ok || !strings.EqualFold(d.Type.Text, "String") || d.Span.Source() != src {
-		return longLocalDeclaration{}, false
-	}
-	binding, ok := bodyStringBinding(proc, item, name)
-	if !ok || binding.Name != d.Name || binding.Type != d.Type {
-		return longLocalDeclaration{}, false
-	}
-	start, end := d.Span.Bounds()
-	_, afterName := d.Name.Span.Bounds()
-	if !longLocalToken(src, d.Name, start, end) || !longLocalToken(src, d.Type, afterName, end) {
-		return longLocalDeclaration{}, false
-	}
-	role := boundLocalRole
-	if d.Name == proc.Parameters[0].Name {
-		role = boundParameterRole
-	} else {
-		_, headerEnd := proc.Type.Span.Bounds()
-		if start < headerEnd || d.PassingMode != syntax.UnknownPassingMode || d.Passing != (syntax.Atom{}) ||
-			d.Optional != (syntax.Atom{}) || d.Value != (syntax.Atom{}) {
-			return longLocalDeclaration{}, false
-		}
-		found := false
-		for _, stmt := range proc.Body {
-			if stmt.Span == item.Span {
-				break
-			}
-			if stmt.Kind == syntax.Local && stmt.Span == d.Span && stmt.Name == d.Name && stmt.Type == d.Type {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return longLocalDeclaration{}, false
-		}
-	}
-	return longLocalDeclaration{boundID{d.Name.Span, role}, d.Name, d.Type, d.Passing}, true
-}
-
 // MS-VBAL 5.6.9.1: only the exact left-associated tree (a & b) & c.
 // Require a direct assignment before propagating any result-read context.
-func (r *Result) stringChainSource(proc, item syntax.Item) (stringChainEvidence, bool) {
-	var p stringChainEvidence
+func (r *Result) stringChainProof(proc, item syntax.Item) (stringLocalAssignmentProof, bool) {
+	var p stringLocalAssignmentProof
 	root := item.Arithmetic
 	src := proc.Span.Source()
-	if root == nil || root.Left == nil || root.Left.Kind != syntax.BinaryExpression || !proc.Span.HasLocation() ||
+	if !proc.Span.HasLocation() ||
 		!r.stringResultAssignment(proc, item) || !plainLongLocalTarget(item) || item.Span.Source() != src ||
-		item.Condition != nil || item.Case != nil || item.For != nil || len(item.Arguments) != 0 ||
-		!chainBinary(src, root) || !chainBinary(src, root.Left) {
+		item.Condition != nil || item.Case != nil || item.For != nil || len(item.Arguments) != 0 {
 		return p, false
 	}
 	direct := false
@@ -137,44 +95,24 @@ func (r *Result) stringChainSource(proc, item syntax.Item) (stringChainEvidence,
 		}
 		_, from = token.Span.Bounds()
 	}
-	p.span, p.procedure, p.target, p.private = item.Span, proc.Span, item.Name, proc.Private
-	p.result = longLocalDeclaration{boundID{proc.Name.Span, boundResultRole}, proc.Name, proc.Type, syntax.Atom{}}
-	p.formal = longLocalDeclaration{boundID{f.Name.Span, boundParameterRole}, f.Name, f.Type, f.Passing}
-	reads := 0
-	for i, e := range []*syntax.Expression{root.Left.Left, root.Left.Right, root.Left, root.Right, root} {
-		n := &p.nodes[i]
-		n.kind, n.site, n.operator = e.Kind, e.Site, e.Operator
-		if i == 2 || i == 4 {
-			continue
-		}
-		if !plainChainNode(e) || e.Left != nil || e.Right != nil || e.Operator != (syntax.Atom{}) ||
-			!longLocalToken(src, e.Site, afterTarget, stop) {
-			return p, false
-		}
-		switch {
-		case isStringResultName(e, proc.Name):
-			reads++
-			n.decl = p.result
-		case e.Kind == syntax.StringExpression:
-			if _, ok := decodeStringLiteral(e.Site.Text); !ok {
-				return p, false
-			}
-		case e.Kind == syntax.NameExpression:
-			d, ok := chainPeer(proc, item, e.Site.Text)
-			if !ok {
-				return p, false
-			}
-			n.decl = d
-		default:
-			return p, false
-		}
+	dest := stringLocalDestination{
+		procedure: proc.Span, statement: item.Span, target: item.Name, private: proc.Private,
+		result: longLocalDeclaration{boundID{proc.Name.Span, boundResultRole}, proc.Name, proc.Type, syntax.Atom{}},
+		formal: longLocalDeclaration{boundID{f.Name.Span, boundParameterRole}, f.Name, f.Type, f.Passing},
 	}
-	return p, reads == 1
+	return proveStringConcat(proc, item, dest, stringResultDoubleConcat)
+}
+
+func stringChainEvidenceFromProof(proof stringLocalAssignmentProof) stringChainEvidence {
+	d := proof.destination
+	return stringChainEvidence{span: d.statement, procedure: d.procedure, target: d.target,
+		private: d.private, result: d.result, formal: d.formal, nodes: stringLocalNodes5(proof)}
 }
 
 func (m *boundModule) bindStringChain(r *Result, module syntax.Module, proc, item syntax.Item, a *ValueAssignment, index int) (*boundAssignment, stringChainEvidence) {
-	p, ok := r.stringChainSource(proc, item)
-	if !ok || !uniqueStringResultMember(module, proc) {
+	sourceProof, ok := r.stringChainProof(proc, item)
+	p := stringChainEvidenceFromProof(sourceProof)
+	if !ok || !uniqueStringResultMember(module, proc) || !reflect.DeepEqual(*a, sourceProof.assignment()) {
 		return nil, p
 	}
 	ctx, ok := m.resultContext(&proc, &item, a)

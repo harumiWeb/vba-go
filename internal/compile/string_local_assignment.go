@@ -13,6 +13,7 @@ type stringLocalShape uint8
 const (
 	stringLocalSingleConcat stringLocalShape = iota + 1
 	stringLocalFixedWrap
+	stringResultDoubleConcat
 )
 
 type stringLocalDecisionKind uint8
@@ -113,24 +114,72 @@ func (r *Result) directStringLocalSite(proc, item syntax.Item) (stringLocalDirec
 	return site, true
 }
 
-func (r *Result) resolveStringLocalUse(proc, item syntax.Item, atom syntax.Atom) (stringLocalTypedNode, bool) {
-	node := stringLocalTypedNode{kind: syntax.NameExpression, site: atom, typ: "String", left: -1, right: -1}
-	switch {
-	case strings.EqualFold(atom.Text, proc.Name.Text):
-		begin, end := proc.Span.Bounds()
-		if !resultLocationKnown(proc) || !longLocalToken(proc.Span.Source(), atom, begin, end) {
-			return stringLocalTypedNode{}, false
+func resolveStringConcatPeer(proc, item syntax.Item, name string, direct bool) (longLocalDeclaration, bool) {
+	d, ok := uniqueProcedureScalar(proc, item, name)
+	src := proc.Span.Source()
+	if !ok || !strings.EqualFold(d.Type.Text, "String") || d.Span.Source() != src {
+		return longLocalDeclaration{}, false
+	}
+	binding, ok := bodyStringBinding(proc, item, name)
+	if !ok || binding.Name != d.Name || binding.Type != d.Type {
+		return longLocalDeclaration{}, false
+	}
+	start, end := d.Span.Bounds()
+	_, afterName := d.Name.Span.Bounds()
+	if !longLocalToken(src, d.Name, start, end) || !longLocalToken(src, d.Type, afterName, end) {
+		return longLocalDeclaration{}, false
+	}
+	role := boundLocalRole
+	if d.Name == proc.Parameters[0].Name {
+		role = boundParameterRole
+	} else if direct {
+		_, headerEnd := proc.Type.Span.Bounds()
+		if start < headerEnd || d.PassingMode != syntax.UnknownPassingMode || d.Passing != (syntax.Atom{}) ||
+			d.Optional != (syntax.Atom{}) || d.Value != (syntax.Atom{}) {
+			return longLocalDeclaration{}, false
 		}
-		node.role = stringLocalResult
-		node.declaration = longLocalDeclaration{
-			id: boundID{proc.Name.Span, boundResultRole}, name: proc.Name, typ: proc.Type,
+		found := false
+		for _, stmt := range proc.Body {
+			if stmt.Span == item.Span {
+				break
+			}
+			if stmt.Kind == syntax.Local && stmt.Span == d.Span && stmt.Name == d.Name && stmt.Type == d.Type {
+				found = true
+				break
+			}
 		}
-		return node, true
-	case syntax.IsPlainIdentifier(atom.Text):
-		declaration, ok := chainPeer(proc, item, atom.Text)
-		if !ok || declaration.id.role != boundParameterRole && declaration.id.role != boundLocalRole ||
-			!strings.EqualFold(declaration.typ.Text, "String") || declaration.typ.Span.Source() != atom.Span.Source() {
-			return stringLocalTypedNode{}, false
+		if !found {
+			return longLocalDeclaration{}, false
+		}
+	}
+	return longLocalDeclaration{boundID{d.Name.Span, role}, d.Name, d.Type, d.Passing}, true
+}
+
+func resolveStringConcatLeaf(proc, item syntax.Item, expr *syntax.Expression, direct bool) (stringLocalTypedNode, bool) {
+	node := stringLocalTypedNode{kind: expr.Kind, site: expr.Site, typ: "String", left: -1, right: -1}
+	switch expr.Kind {
+	case syntax.StringExpression:
+		if _, ok := decodeStringLiteral(expr.Site.Text); ok {
+			node.role = stringLocalLiteral
+			return node, true
+		}
+	case syntax.NameExpression:
+		if !syntax.IsPlainIdentifier(expr.Site.Text) {
+			break
+		}
+		if strings.EqualFold(expr.Site.Text, proc.Name.Text) {
+			if !resultLocationKnown(proc) {
+				break
+			}
+			node.role = stringLocalResult
+			node.declaration = longLocalDeclaration{
+				id: boundID{proc.Name.Span, boundResultRole}, name: proc.Name, typ: proc.Type,
+			}
+			return node, true
+		}
+		declaration, ok := resolveStringConcatPeer(proc, item, expr.Site.Text, direct)
+		if !ok {
+			break
 		}
 		node.declaration = declaration
 		if declaration.id.role == boundParameterRole {
@@ -139,12 +188,6 @@ func (r *Result) resolveStringLocalUse(proc, item syntax.Item, atom syntax.Atom)
 			node.role = stringLocalPeer
 		}
 		return node, true
-	case atom.Text != "":
-		if _, ok := decodeStringLiteral(atom.Text); ok {
-			node.kind = syntax.StringExpression
-			node.role = stringLocalLiteral
-			return node, true
-		}
 	}
 	return stringLocalTypedNode{}, false
 }
@@ -297,90 +340,86 @@ func (m *boundModule) bindStringLocalAssignment(proc, item syntax.Item, actual *
 }
 
 func (r *Result) proveStringLocalAssignment(proc, item syntax.Item, destination stringLocalDestination, shape stringLocalShape) (stringLocalAssignmentProof, bool) {
-	p := stringLocalAssignmentProof{destination: destination, shape: shape, grammar: item.Grammar}
-	root := item.Arithmetic
-	if root == nil || root.Site.Span.Source() != proc.Span.Source() || !chainBinary(proc.Span.Source(), root) {
-		return p, false
-	}
-	if shape == stringLocalSingleConcat {
-		if root.Left == nil || root.Right == nil || root.Left.Kind == syntax.BinaryExpression || root.Right.Kind == syntax.BinaryExpression {
-			return p, false
-		}
-	} else if shape == stringLocalFixedWrap {
-		if (item.Grammar != "assignment_statement" && item.Grammar != "let_statement") ||
-			root.Left == nil || root.Left.Kind != syntax.BinaryExpression || root.Right == nil || root.Right.Kind == syntax.BinaryExpression {
-			return p, false
+	if shape == stringLocalFixedWrap {
+		if item.Grammar != "assignment_statement" && item.Grammar != "let_statement" {
+			return stringLocalAssignmentProof{}, false
 		}
 		formal, ok := copyUniqueDeclaration(proc, proc.Parameters[0].Name.Text)
 		if !ok || !reflect.DeepEqual(formal, proc.Parameters[0]) {
-			return p, false
+			return stringLocalAssignmentProof{}, false
 		}
-	} else {
-		return p, false
 	}
+	return proveStringConcat(proc, item, destination, shape)
+}
+
+// Require the left-associated tree before descending. All leaves and operators
+// are checked against the same original snapshot and the assignment bounds.
+func proveStringConcat(proc, item syntax.Item, destination stringLocalDestination, shape stringLocalShape) (stringLocalAssignmentProof, bool) {
+	p := stringLocalAssignmentProof{destination: destination, shape: shape, grammar: item.Grammar}
 	start, stop := item.Value.Span.Bounds()
-	if shape == stringLocalSingleConcat {
+	if shape != stringLocalFixedWrap {
 		_, start = item.Name.Span.Bounds()
 		_, stop = item.Span.Bounds()
 	}
-	var visit func(*syntax.Expression) (uint8, bool)
-	visit = func(expr *syntax.Expression) (uint8, bool) {
-		if expr == nil || !plainChainNode(expr) || !longLocalToken(proc.Span.Source(), expr.Site, start, stop) {
+	src := proc.Span.Source()
+	leftDepth := 0
+	if shape != stringLocalSingleConcat {
+		leftDepth = 1
+	}
+	reads := 0
+	var visit func(*syntax.Expression, int) (uint8, bool)
+	visit = func(expr *syntax.Expression, depth int) (uint8, bool) {
+		if !plainChainNode(expr) || int(p.count) >= len(p.nodes) ||
+			!longLocalToken(src, expr.Site, start, stop) {
 			return 0, false
 		}
-		if expr.Kind == syntax.BinaryExpression {
-			if !chainBinary(proc.Span.Source(), expr) || p.count > 3 {
+		var node stringLocalTypedNode
+		if depth != 0 {
+			if !chainBinary(src, expr) {
 				return 0, false
 			}
-			left, ok := visit(expr.Left)
+			left, ok := visit(expr.Left, depth-1)
 			if !ok {
 				return 0, false
 			}
-			right, ok := visit(expr.Right)
-			if !ok || p.count >= uint8(len(p.nodes)) {
+			right, ok := visit(expr.Right, 0)
+			if !ok || int(p.count) >= len(p.nodes) {
 				return 0, false
 			}
-			index := p.count
-			p.nodes[index] = stringLocalTypedNode{kind: expr.Kind, site: expr.Site, operator: expr.Operator,
+			node = stringLocalTypedNode{kind: expr.Kind, site: expr.Site, operator: expr.Operator,
 				typ: "String", left: int8(left), right: int8(right)}
-			p.count++
-			return index, true
-		}
-		if expr.Left != nil || expr.Right != nil || expr.Operator != (syntax.Atom{}) || p.count >= uint8(len(p.nodes)) {
-			return 0, false
-		}
-		leaf, ok := r.resolveStringLocalUse(proc, item, expr.Site)
-		if !ok {
-			return 0, false
+		} else {
+			if expr.Left != nil || expr.Right != nil || expr.Operator != (syntax.Atom{}) {
+				return 0, false
+			}
+			var ok bool
+			node, ok = resolveStringConcatLeaf(proc, item, expr, true)
+			if !ok {
+				return 0, false
+			}
+			if node.role == stringLocalResult {
+				reads++
+			}
 		}
 		index := p.count
-		p.nodes[index] = leaf
+		p.nodes[index] = node
 		p.count++
 		return index, true
 	}
-	rootIndex, ok := visit(root)
-	if !ok {
+	root, ok := visit(item.Arithmetic, leftDepth+1)
+	if !ok || reads != 1 {
 		return p, false
 	}
-	p.root = rootIndex
-	if shape == stringLocalSingleConcat {
-		if p.count != 3 || rootIndex != 2 || p.nodes[2].left != 0 || p.nodes[2].right != 1 ||
-			p.nodes[0].role == stringLocalResult == (p.nodes[1].role == stringLocalResult) ||
-			p.nodes[0].kind == syntax.BinaryExpression || p.nodes[1].kind == syntax.BinaryExpression {
-			return p, false
-		}
-	} else if shape == stringLocalFixedWrap {
-		if p.count != 5 || rootIndex != 4 || p.nodes[4].left != 2 || p.nodes[4].right != 3 ||
-			p.nodes[2].kind != syntax.BinaryExpression || p.nodes[2].left != 0 || p.nodes[2].right != 1 ||
-			p.nodes[0].role != stringLocalLiteral || p.nodes[1].role != stringLocalResult || p.nodes[3].role != stringLocalLiteral {
-			return p, false
-		}
+	p.root = root
+	if shape == stringLocalFixedWrap &&
+		(p.nodes[0].role != stringLocalLiteral || p.nodes[1].role != stringLocalResult || p.nodes[3].role != stringLocalLiteral) {
+		return p, false
 	}
 	return p, true
 }
 
 func (p stringLocalAssignmentProof) assignment() ValueAssignment {
-	if p.count == 0 || p.root >= p.count {
+	if p.count == 0 || int(p.count) > len(p.nodes) || p.root >= p.count {
 		return ValueAssignment{}
 	}
 	var facts [5]*checkedExpression
@@ -407,9 +446,17 @@ func (p stringLocalAssignmentProof) assignment() ValueAssignment {
 		}
 		facts[i] = fact
 	}
+	target := p.targetDeclaration()
 	return ValueAssignment{Span: p.destination.statement, Target: p.destination.target,
-		Declaration: p.destination.local.name, TargetType: p.destination.local.typ,
+		Declaration: target.name, TargetType: target.typ, FunctionResult: target.id.role == boundResultRole,
 		Value: p.nodes[p.root].site, SourceType: "String", expression: facts[p.root]}
+}
+
+func (p stringLocalAssignmentProof) targetDeclaration() longLocalDeclaration {
+	if p.shape == stringResultDoubleConcat {
+		return p.destination.result
+	}
+	return p.destination.local
 }
 
 func stringLocalNodes3(p stringLocalAssignmentProof) [3]stringChainNode {

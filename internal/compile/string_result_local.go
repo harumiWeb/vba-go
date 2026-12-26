@@ -71,7 +71,7 @@ func (r *Result) stringLocalDestinationSource(proc, item syntax.Item) (stringLoc
 	if !ok || formal.Name != f.Name || formal.Type != f.Type || formal.Passing != f.Passing {
 		return p, false
 	}
-	local, ok := chainPeer(proc, item, item.Name.Text)
+	local, ok := resolveStringConcatPeer(proc, item, item.Name.Text, true)
 	if !ok || local.id.role != boundLocalRole {
 		return p, false
 	}
@@ -195,7 +195,7 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 		isWrap := localDecision.kind == stringLocalProven && localDecision.shape == stringLocalFixedWrap
 		localProof := stringLocalEvidenceFromProof(localDecision.proof)
 		wrapProof := stringLocalWrapEvidenceFromProof(localDecision.proof)
-		_, isChain := m.original.checks.stringChainSource(*raw, item)
+		_, isChain := m.original.checks.stringChainProof(*raw, item)
 		proofCount := 0
 		for _, present := range [4]bool{isCopy, isLocal, isWrap, isChain} {
 			if present {
