@@ -202,16 +202,16 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 					return fail(item.Span)
 				}
 			}
+			if _, ok := m.original.stringResultCopies[item.Span]; ok {
+				// The complete K source/checked/Bound bijection was reconstructed
+				// above; its direct assignment is not a concat or local-chain case.
+				continue
+			}
 			if !mayReadStringResult(item.Arithmetic, nil, proc.Name) {
 				if a := op.assignment; a != nil && a.association != nil &&
 					mayReadStringResult(nil, a.association.expression, proc.Name) {
 					return fail(item.Span)
 				}
-				continue
-			}
-			if _, ok := m.original.stringResultCopies[item.Span]; ok {
-				// The complete K source/checked/Bound bijection was reconstructed
-				// above; its direct assignment is not a concat or local-chain case.
 				continue
 			}
 			checked := checkedStringAssignment(&m.original.checks, item.Span)
