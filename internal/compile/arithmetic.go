@@ -84,6 +84,8 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item) {
 	} else if !a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && strings.EqualFold(proc.Type.Text, "String") {
 		if _, ok := r.stringLocalSource(proc, item); ok {
 			mode = stringResultRoot
+		} else if _, ok := r.stringResultWrapSource(proc, item); ok {
+			mode = stringChainRoot
 		}
 	} else if longTarget != nil && proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
 		rawLongResult(item.Arithmetic, proc.Name.Text) {

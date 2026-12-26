@@ -121,5 +121,14 @@
     "microsoft_observation_records": 0,
     "provenance": "internal/compile/testdata/string-result-copy.provenance.json",
     "unverified": ["independent review", "candidate remote CI", "Windows/macOS", "new Microsoft Excel observations", "extra internal resilience", "performance", "token and cost"]
+
+  },
+  "string_result_literal_wrap_profile": {
+    "issue": 26,
+    "base_commit": "66ee789b8cbdf1276d05ca5e2a52880b43c703df",
+    "profile": "Direct whole RHS, two left-associated concatenations, ordinary literals around one bare owning String result, distinct preceding unique scalar String local, one required explicit scalar ByVal String parameter.",
+    "baseline_source_count": 12,
+    "baseline_pair_count": 24,
+    "microsoft_observation_records": 0
   }
 }

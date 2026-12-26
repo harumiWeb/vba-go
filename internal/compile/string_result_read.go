@@ -19,6 +19,7 @@ type boundSourceEvidence struct {
 	publicCopies       map[source.Span]publicStringCopyEvidence
 	stringResultCopies map[source.Span]stringResultCopyEvidence
 	stringLocals       map[source.Span]stringLocalEvidence
+	stringResultWraps  map[source.Span]stringResultWrapEvidence
 	trimActuals        map[source.Span]trimActualEvidence
 }
 
@@ -36,6 +37,7 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 	retainPublicStringCopies(proof)
 	retainStringResultCopies(proof)
 	retainStringLocals(proof)
+	retainStringResultWraps(proof)
 	retainTrimActuals(proof, r)
 	for i := range proof.checks.ValueAssignments {
 		a := &proof.checks.ValueAssignments[i]
@@ -47,6 +49,8 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 			a.expression = cloneStringResultFact(a.expression, 0)
 		} else if _, ok := proof.stringLocals[a.Span]; ok {
 			a.expression = cloneStringResultFact(a.expression, 1)
+		} else if _, ok := proof.stringResultWraps[a.Span]; ok {
+			a.expression = cloneStringResultFact(a.expression, 2)
 		}
 	}
 	return proof
@@ -203,6 +207,9 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 			}
 			if !checked.FunctionResult {
 				expected := m.bindStringLocal(*proc, item, checked)
+				if expected == nil {
+					expected = m.bindStringResultWrap(*proc, item, checked)
+				}
 				if expected == nil || !reflect.DeepEqual(op.assignment, expected) {
 					return fail(item.Span)
 				}

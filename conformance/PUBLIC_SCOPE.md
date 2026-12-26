@@ -101,3 +101,17 @@ remain unverified.
 programs. Its outputs are engine evidence, not simulated product execution and
 not Microsoft observations. Run the entire public verification suite only in
 the same disposable isolated environment as Go/CLI checks.
+
+## Fixed-literal String result wrapper
+
+The source boundary in Issue #26 is a direct whole RHS with two left-associated
+concatenations: ordinary String literal, bare owning String result, ordinary
+String literal. It saves to a different preceding unique scalar String local.
+The Public entry and already-callable Private helper keep the existing
+one-required-explicit-ByVal-String-to-String signature. An explicit Let uses the
+same parser normalization. The original two operators are preserved in the
+compiler's execution spans.
+
+The verification inputs are self-authored VBA and typed VM executions. The
+66ee baseline covers 12 source files and 24 typed pairs. Independent review,
+candidate operating-system CI and Microsoft Excel observations are separate.

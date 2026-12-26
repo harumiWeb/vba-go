@@ -88,6 +88,15 @@ supported Public entry or an already-callable Private helper. Grouping, other
 Function names, calls, child-body placement and broader lookup or signatures
 remain outside this route.
 
+The fixed-literal wrapper saves `"[" & Main & "]"` as the whole RHS of a
+direct assignment to a different preceding unique scalar String local in
+the same Function. It uses the same String entry or Private-helper signature
+as the bare-result copy. The result is the single middle operand of two
+left-associated concatenations. Both ends are ordinary String literals,
+including empty and escaped literals. An explicit Let is supported when it
+normalizes to the same assignment. Other operand positions, peer operands,
+grouping and child-body placements are outside this addition.
+
 The finite [Trim$ actual example](internal/compile/testdata/trim-actual.bas) and
 [side-trim example](internal/compile/testdata/trim-sides-actual.bas) pass
 one positional `Trim$(leaf)`, `LTrim$(leaf)` or `RTrim$(leaf)` directly to a unique unqualified same-module Private

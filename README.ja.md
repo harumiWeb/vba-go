@@ -73,6 +73,13 @@ Case全般、明示比較mode、追加署名はこの拡張の範囲外です。
 同じく必須・明示scalar `ByVal String`仮引数を一つ持つ適格Functionに限り、既存のPublic entryまたは既にcall可能なPrivate helperへ適用します。
 括弧、別Function名、call、child body、一般lookupや署名の拡張は対象外です。
 
+固定リテラルの連結では、`"[" & Main & "]"` を直下代入の RHS 全体として、
+同じ Function 内の別の先行一意 scalar String 局所に保存できます。
+裸の String 結果コピーと同じ String entry または既に呼び出せる Private helper の署名が必要です。
+左結合の二連結で結果を中央から一度だけ読み、両端には空文字列と引用符のエスケープを含む通常の String
+リテラルを使えます。明示的な Let は同じ代入に正規化される場合に使えます。
+結果の別位置、他の変数を端に置く式、括弧、子ブロック内の代入は対象外です。
+
 限定された[Trim$実引数の例](internal/compile/testdata/trim-actual.bas)と
 [片側trimの例](internal/compile/testdata/trim-sides-actual.bas)では、一つのpositional
 `Trim$(leaf)`・`LTrim$(leaf)`・`RTrim$(leaf)`を、同moduleの一意・unqualifiedなPrivate Functionへ直接渡します。

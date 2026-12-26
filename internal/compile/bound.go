@@ -775,6 +775,9 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 						if assignment == nil {
 							assignment = m.bindStringLocal(*proc, item, a)
 						}
+						if assignment == nil {
+							assignment = m.bindStringResultWrap(*proc, item, a)
+						}
 					}
 				} else if strings.EqualFold(proc.Type.Text, "String") && possibleStringChain(item.Arithmetic, a.expression, proc.Name) {
 					if parent == syntax.Unknown {
