@@ -139,18 +139,30 @@ func (p *longLocalEvidence) directSite(proc, item syntax.Item) bool {
 	return ok
 }
 
+func (p longLocalEvidence) resultRead() typedResultRead {
+	result := p.declarations[p.header.Span]
+	return functionResultRead(p.rhs.site, p.header, result.typ, "Long")
+}
+
+func (p longLocalEvidence) matchesAssignment(a *ValueAssignment) bool {
+	projected := p.assignment()
+	if p.bare {
+		return p.resultRead().matchesCopyAssignment(a, projected)
+	}
+	return a != nil && reflect.DeepEqual(*a, projected)
+}
+
 func (p longLocalEvidence) assignment() ValueAssignment {
 	dst := p.declarations[p.destination.declaration]
 	if p.bare {
-		result := p.declarations[p.header.Span]
-		return bareResultCopyProjection(p.span, p.target, dst, functionResultRead(p.rhs.site, p.header, result.typ, "Long"))
+		return bareResultCopyProjection(p.span, p.target, dst, p.resultRead())
 	}
 	return ValueAssignment{Span: p.span, Target: p.target, Declaration: dst.name, TargetType: dst.typ,
 		Value: p.rhs.site, SourceType: "Long", expression: p.rhs}
 }
 
 func (m *boundModule) longLocalAssignment(p longLocalEvidence, item syntax.Item, a *ValueAssignment) *boundAssignment {
-	if a == nil || !reflect.DeepEqual(*a, p.assignment()) {
+	if !p.matchesAssignment(a) {
 		return nil
 	}
 	var b *boundAssignment
@@ -328,7 +340,7 @@ func (m *boundModule) validateLongLocals(proc *boundProcedure) error {
 				}
 				continue
 			}
-			if checked[a.Span] != nil || !reflect.DeepEqual(*a, p.assignment()) {
+			if checked[a.Span] != nil || !p.matchesAssignment(a) {
 				return unsupported("local Long result statement lacks a unique checked fact", a.Span)
 			}
 			checked[a.Span] = a

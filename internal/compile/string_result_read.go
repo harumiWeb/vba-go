@@ -26,6 +26,16 @@ type boundSourceEvidence struct {
 
 func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvidence {
 	module.NamedStringCandidates = slices.Clone(module.NamedStringCandidates)
+	// The K proof resolves its owner from this inventory and inspects that
+	// Function's signature and direct body. Keep those containers owned here.
+	module.Items = slices.Clone(module.Items)
+	for i := range module.Items {
+		proc := &module.Items[i]
+		if stringResultCopySignature(*proc) {
+			proc.Parameters = cloneLongLocalItems(proc.Parameters)
+			proc.Body = cloneLongLocalItems(proc.Body)
+		}
+	}
 	proof := &boundSourceEvidence{module: module, checks: Result{
 		sourceModule:       module,
 		stringLocalSites:   cloneStringLocalDirectSites(r.stringLocalSites),

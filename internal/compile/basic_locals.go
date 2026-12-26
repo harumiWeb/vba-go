@@ -168,13 +168,13 @@ func assignmentBasicBinding(proc, item syntax.Item, name string) (syntax.Item, b
 // The source gate checks uniqueness and spelling but does not choose the
 // destination for the checked assignment.
 func (r *Result) isCheckedStringResultCopy(proc, item, local syntax.Item) bool {
-	if !stringResultCopyShape(proc, item) {
+	if !stringResultCopyShape(proc, item) || !r.uniqueResultOwner(proc) {
 		return false
 	}
 	declared, ok := copyUniqueDeclaration(proc, item.Name.Text)
 	if !ok || !reflect.DeepEqual(declared, local) {
 		return false
 	}
-	_, ok = r.stringResultCopySite(proc, item, local)
+	_, ok = stringResultCopySite(proc, item, local)
 	return ok
 }

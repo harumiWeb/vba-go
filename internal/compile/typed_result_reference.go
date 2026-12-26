@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/harumiWeb/vba-go/internal/intrinsic"
 	"github.com/harumiWeb/vba-go/internal/source"
 	"github.com/harumiWeb/vba-go/internal/syntax"
 )
@@ -56,6 +57,31 @@ func bareResultCopyProjection(span source.Span, target syntax.Atom, local longLo
 		expression: read.checkedLeaf(), longResultCopy: read.typ == "Long"}
 }
 
+// Atom and ID equality keep the original snapshot handle in the comparison.
+func (read typedResultRead) matchesCheckedLeaf(actual *checkedExpression) bool {
+	return actual != nil && actual.kind == syntax.NameExpression && actual.typ == read.typ &&
+		actual.site == read.use && actual.declaration == read.declaration.name && actual.result == read.declaration.id &&
+		actual.operator == (syntax.Atom{}) && actual.stringComparison == "" && actual.operandType == "" &&
+		actual.left == nil && actual.right == nil && actual.operand == nil && actual.call == nil &&
+		actual.intrinsic == intrinsic.Invalid && actual.arguments == nil && actual.array == nil && actual.arrayBound == nil
+}
+
+func (read typedResultRead) matchesBoundLeaf(actual boundValue) bool {
+	return actual.site == read.use && actual.declaration == read.declaration.id && actual.typ == read.typ &&
+		actual.call == nil && actual.binary == nil && actual.group == nil && actual.unary == nil &&
+		actual.unarySpan == (source.Span{}) && actual.array == nil && actual.intrinsic == intrinsic.Invalid &&
+		actual.arguments == nil && !actual.arrayBound && !actual.arrayBoundUpper && !actual.arrayBoundVariant
+}
+
+func (read typedResultRead) matchesCopyAssignment(actual *ValueAssignment, projected ValueAssignment) bool {
+	if actual == nil || !read.matchesCheckedLeaf(actual.expression) {
+		return false
+	}
+	checked := *actual
+	checked.expression, projected.expression = nil, nil
+	return checked == projected
+}
+
 // Bind the checked use only after it agrees with the independently resolved
 // result. A result ID is never looked up through ordinary local storage.
 func (read typedResultRead) bind(symbols map[boundID]boundSymbol, actual *checkedExpression) (boundValue, bool) {
@@ -63,7 +89,7 @@ func (read typedResultRead) bind(symbols map[boundID]boundSymbol, actual *checke
 	owner := boundID{d.name.Span, boundProcedureRole}
 	src := d.name.Span.Source()
 	start, end := read.use.Span.Bounds()
-	if actual == nil || !reflect.DeepEqual(*actual, *read.checkedLeaf()) ||
+	if !read.matchesCheckedLeaf(actual) ||
 		d.typ.Span.Source() != src || !longLocalToken(src, read.use, start, end) ||
 		!strings.EqualFold(read.use.Text, d.name.Text) || !strings.EqualFold(d.typ.Text, read.typ) ||
 		!d.matchesSymbol(symbols, owner, false) {

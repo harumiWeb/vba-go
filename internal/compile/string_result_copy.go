@@ -21,11 +21,14 @@ type stringResultCopyEvidence struct {
 	sourceIndex, operationIndex   int
 }
 
-func stringResultCopyShape(proc, item syntax.Item) bool {
+func stringResultCopySignature(proc syntax.Item) bool {
 	return proc.Kind == syntax.Function && scalarDeclaration(proc) && resultLocationKnown(proc) &&
 		strings.EqualFold(proc.Type.Text, "String") && len(proc.Parameters) == 1 &&
-		requiredScalarByVal(proc.Parameters[0]) && strings.EqualFold(proc.Parameters[0].Type.Text, "String") &&
-		item.Kind == syntax.Assignment && syntax.IsPlainIdentifier(item.Name.Text) &&
+		requiredScalarByVal(proc.Parameters[0]) && strings.EqualFold(proc.Parameters[0].Type.Text, "String")
+}
+
+func stringResultCopyShape(proc, item syntax.Item) bool {
+	return stringResultCopySignature(proc) && item.Kind == syntax.Assignment && syntax.IsPlainIdentifier(item.Name.Text) &&
 		syntax.IsPlainIdentifier(item.Value.Text) && item.LiteralKind == 0 && item.Expression == nil &&
 		item.Arithmetic == nil && item.Comparison == nil && item.Qualifier == (syntax.Atom{}) &&
 		item.Member == (syntax.Atom{}) && len(item.Indices) == 0 && !item.ArrayAccessSpan.HasLocation() &&
@@ -40,16 +43,54 @@ func stringResultCopyShape(proc, item syntax.Item) bool {
 		strings.EqualFold(item.Value.Text, proc.Name.Text)
 }
 
+// Recover the owner from the normalized original held by this proof pass.
+func stringCopyOwner(module syntax.Module, proc syntax.Item) *syntax.Item {
+	if module.Source != proc.Span.Source() {
+		return nil
+	}
+	var owner *syntax.Item
+	key := strings.ToLower(proc.Name.Text)
+	for i := range module.Items {
+		member := &module.Items[i]
+		if retainedModuleDeclaration(*member, module.Source) && strings.EqualFold(member.Name.Text, proc.Name.Text) {
+			return nil
+		}
+		if strings.ToLower(member.Name.Text) != key {
+			continue
+		}
+		switch member.Kind {
+		case syntax.Sub, syntax.ModuleVariable:
+			return nil
+		case syntax.Function:
+			if owner != nil || member.Name != proc.Name || member.Type != proc.Type ||
+				member.Span != proc.Span || member.Private != proc.Private {
+				return nil
+			}
+			owner = member
+		}
+	}
+	return owner
+}
+
 func (r *Result) stringResultCopySource(proc, item syntax.Item) (stringResultCopyEvidence, bool) {
 	var p stringResultCopyEvidence
+	if !stringResultCopyShape(proc, item) {
+		return p, false
+	}
+	owner := stringCopyOwner(r.sourceModule, proc)
+	if owner == nil {
+		return p, false
+	}
+	proc = *owner
 	local, ok := copyUniqueDeclaration(proc, item.Name.Text)
 	if !ok {
 		return p, false
 	}
-	position, ok := r.stringResultCopySite(proc, item, local)
+	position, ok := stringResultCopySite(proc, item, local)
 	if !ok {
 		return p, false
 	}
+	item = proc.Body[position.sourceIndex]
 	formal := proc.Parameters[0]
 	p.owner = boundID{proc.Name.Span, boundProcedureRole}
 	p.result = boundID{proc.Name.Span, boundResultRole}
@@ -65,8 +106,8 @@ func (r *Result) stringResultCopySource(proc, item syntax.Item) (stringResultCop
 
 // Validate source admission against a supplied declaration. The checker
 // supplies its own binding; source reconstruction supplies an independent one.
-func (r *Result) stringResultCopySite(proc, item, local syntax.Item) (directStatementPosition, bool) {
-	if !stringResultCopyShape(proc, item) || !r.uniqueResultOwner(proc) {
+func stringResultCopySite(proc, item, local syntax.Item) (directStatementPosition, bool) {
+	if !stringResultCopyShape(proc, item) {
 		return directStatementPosition{}, false
 	}
 	formal := proc.Parameters[0]
@@ -128,9 +169,17 @@ func (r *Result) stringResultCopySite(proc, item, local syntax.Item) (directStat
 	return directStatementSite(proc, item)
 }
 
+func (p stringResultCopyEvidence) read() typedResultRead {
+	return functionResultRead(p.value, p.header, p.resultType, "String")
+}
+
+func (p stringResultCopyEvidence) matchesAssignment(a *ValueAssignment) bool {
+	return p.read().matchesCopyAssignment(a, p.assignment())
+}
+
 func (p stringResultCopyEvidence) assignment() ValueAssignment {
 	local := longLocalDeclaration{id: p.local, name: p.localName, typ: p.localType}
-	return bareResultCopyProjection(p.statement, p.target, local, functionResultRead(p.value, p.header, p.resultType, "String"))
+	return bareResultCopyProjection(p.statement, p.target, local, p.read())
 }
 
 func retainStringResultCopies(dst *boundSourceEvidence) {
@@ -141,8 +190,9 @@ func retainStringResultCopies(dst *boundSourceEvidence) {
 				continue
 			}
 			count := 0
-			for _, a := range dst.checks.ValueAssignments {
-				if a.Span == item.Span && reflect.DeepEqual(a, p.assignment()) {
+			for i := range dst.checks.ValueAssignments {
+				a := &dst.checks.ValueAssignments[i]
+				if a.Span == item.Span && p.matchesAssignment(a) {
 					count++
 				}
 			}
@@ -163,7 +213,7 @@ func (m *boundModule) bindStringResultCopy(proc, item syntax.Item, a *ValueAssig
 	p, ok := m.original.checks.stringResultCopySource(proc, item)
 	retained, exists := m.original.stringResultCopies[item.Span]
 	if !ok || !exists || p != retained || !uniqueStringResultMember(m.original.module, proc) ||
-		!reflect.DeepEqual(*a, p.assignment()) {
+		!p.matchesAssignment(a) {
 		return nil
 	}
 	originalSymbols := boundSymbols(m.original.module)
@@ -185,8 +235,7 @@ func (m *boundModule) bindStringResultCopy(proc, item syntax.Item, a *ValueAssig
 		local.kind != syntax.Local || local.name != p.localName || local.typ != p.localType {
 		return nil
 	}
-	read := functionResultRead(p.value, p.header, p.resultType, "String")
-	value, ok := read.bind(m.symbols, a.expression)
+	value, ok := p.read().bind(m.symbols, a.expression)
 	if !ok {
 		return nil
 	}
@@ -204,4 +253,23 @@ func isBoundStringResultCopy(a *boundAssignment, header syntax.Atom) bool {
 		a.value.site == a.association.Value && a.value.binary == nil && a.value.group == nil && a.value.call == nil &&
 		a.value.unary == nil && a.value.array == nil && a.value.intrinsic == 0 &&
 		a.conversion == (letConversion{"String", "String"}) && a.integer == nil
+}
+
+// Attribute a bare String result read to the reached owner using the checked
+// declaration or role. A result-role read inside the owner's body also needs
+// a witness when the checked declaration points elsewhere.
+func stringResultCopyFactInOwner(a *ValueAssignment, proc syntax.Item) bool {
+	read := a.expression
+	if proc.Kind != syntax.Function || !strings.EqualFold(proc.Type.Text, "String") ||
+		a.FunctionResult || a.SourceType != "String" || read == nil || read.kind != syntax.NameExpression {
+		return false
+	}
+	if a.SourceDeclaration == proc.Name || read.declaration == proc.Name ||
+		read.result == (boundID{proc.Name.Span, boundResultRole}) {
+		return true
+	}
+	start, end := a.Span.Bounds()
+	ownerStart, ownerEnd := proc.Span.Bounds()
+	return read.result.role == boundResultRole && a.Span.Source() == proc.Span.Source() &&
+		ownerStart <= start && start < end && end <= ownerEnd
 }

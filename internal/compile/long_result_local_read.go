@@ -1,7 +1,6 @@
 package compile
 
 import (
-	"reflect"
 	"slices"
 	"strings"
 
@@ -216,7 +215,7 @@ func (p *longLocalEvidence) valid(m *boundModule, b *boundAssignment) bool {
 		return false
 	}
 	a := b.association
-	if !reflect.DeepEqual(*a, p.assignment()) {
+	if !p.matchesAssignment(a) {
 		return false
 	}
 	owner := boundID{p.header.Span, boundProcedureRole}
@@ -234,10 +233,9 @@ func (p *longLocalEvidence) valid(m *boundModule, b *boundAssignment) bool {
 		}
 	}
 	if p.bare {
-		result := p.declarations[p.header.Span]
-		read := functionResultRead(p.rhs.site, p.header, result.typ, "Long")
-		value, ok := read.bind(m.symbols, a.expression)
-		return ok && reflect.DeepEqual(b.value, value)
+		read := p.resultRead()
+		_, ok := read.bind(m.symbols, a.expression)
+		return ok && read.matchesBoundLeaf(b.value)
 	}
 	return p.matchesOperand(p.rhs, a.expression, b.value)
 }

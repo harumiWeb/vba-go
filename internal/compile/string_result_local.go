@@ -223,11 +223,10 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 				return fail(item.Span)
 			}
 			projected := copyProof.assignment()
-			if !reflect.DeepEqual(*checked, projected) {
+			if !copyProof.matchesAssignment(checked) {
 				return fail(item.Span)
 			}
 			expected = m.bindStringResultCopy(*raw, item, &projected)
-			copyProofs[item.Span] = copyProof
 		case isLocal:
 			retained, exists := m.original.stringLocals[item.Span]
 			if !exists || retained != localProof || localProof.procedure != proc.span || localProof.sourceIndex != sourceIndex ||
@@ -268,6 +267,13 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 			op.assignment == nil || !reflect.DeepEqual(op.assignment, expected) {
 			return fail(item.Span)
 		}
+		if isCopy {
+			if !copyProof.matchesAssignment(op.assignment.association) ||
+				!copyProof.read().matchesBoundLeaf(op.assignment.value) || op.assignment.target != expected.target {
+				return fail(item.Span)
+			}
+			copyProofs[item.Span] = copyProof
+		}
 		expectedOps[item.Span] = index
 		if isWrap && wraps != nil {
 			wraps[index] = item.Span
@@ -275,6 +281,19 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 	}
 	if chainIndex != len(proc.stringChains) {
 		return fail(proc.stringChains[chainIndex].span)
+	}
+
+	// Inventory the reached owner's checked copies without using source keys,
+	// retained copy keys or the operation walk to decide what to inspect.
+	for i := range m.original.checks.ValueAssignments {
+		fact := &m.original.checks.ValueAssignments[i]
+		if !stringResultCopyFactInOwner(fact, *raw) {
+			continue
+		}
+		proof, ok := copyProofs[fact.Span]
+		if !ok || !proof.matchesAssignment(fact) {
+			return fail(fact.Span)
+		}
 	}
 
 	// Resolve retained keys against the original direct bodies before using any
