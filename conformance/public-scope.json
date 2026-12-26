@@ -95,5 +95,15 @@
       "binary distribution/license closure"
     ],
     "failed_setup_attempts": "Retained separately; not counted as successful product executions."
+  },
+  "trim_sides_actual_profile": {
+    "intrinsics": [
+      "Trim$",
+      "LTrim$",
+      "RTrim$"
+    ],
+    "scope": "Existing direct whole-RHS Private scalar ByVal String-to-Long helper with one positional leaf actual and existing Long destination; source-derived closed IDs.",
+    "evidence": "Self-authored normal-source tests; 0 new Microsoft observations; candidate independent review, remote CI and OS validation remain separate.",
+    "provenance": "internal/compile/testdata/trim-sides-actual.provenance.json"
   }
 }
