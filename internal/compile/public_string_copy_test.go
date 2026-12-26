@@ -37,7 +37,7 @@ func TestPublicStringCopyOriginalStructureAndValues(t *testing.T) {
 		proof, ok := publicStringCopySource(raw, raw.Body[1])
 		if !ok || proof != r.ir.original.publicCopies[raw.Body[1].Span] || proof.parameter != p.parameters[0] ||
 			proof.parameter.role != boundParameterRole || proof.destination.role != boundLocalRole || proof.parameter == proof.destination ||
-			proof.formalIndex != 0 || proof.operationIndex != 0 || proof.passing.Text != "ByVal" {
+			proof.formalIndex != 0 || proof.sourceIndex != 1 || proof.operationIndex != 0 || proof.passing.Text != "ByVal" {
 			t.Fatalf("original header and distinct identities: %+v", proof)
 		}
 		for _, atom := range []syntax.Atom{proof.header, proof.resultType, proof.formalName, proof.formalType, proof.passing, proof.localName, proof.localType, proof.target, proof.value} {
@@ -52,11 +52,21 @@ func TestPublicStringCopyOriginalStructureAndValues(t *testing.T) {
 			!reflect.DeepEqual(*a.association, proof.assignment()) || a.value.group != nil || a.value.binary != nil || a.value.call != nil {
 			t.Fatalf("source -> checked -> Bound: %+v", a)
 		}
-		for i := range r.ir.original.checks.ValueAssignments {
-			original := &r.ir.original.checks.ValueAssignments[i]
-			if original.Span == proof.statement && original == a.association {
-				t.Fatal("checked witness aliases mutable association")
+		var checked, retained *ValueAssignment
+		for i := range r.ValueAssignments {
+			fact := &r.ValueAssignments[i]
+			if fact.Span == proof.statement {
+				checked = fact
 			}
+		}
+		for i := range r.ir.original.checks.ValueAssignments {
+			fact := &r.ir.original.checks.ValueAssignments[i]
+			if fact.Span == proof.statement {
+				retained = fact
+			}
+		}
+		if checked == nil || checked != a.association || retained == nil || retained == checked || *retained != *checked {
+			t.Fatal("Bound must reference the actual checked row and retain an independent value")
 		}
 		other := issue72Checked(t, mode.check, text)
 		if other.ir.source == r.ir.source || other.ir.procedures[0].parameters[0] == proof.parameter {
@@ -231,5 +241,41 @@ func TestPublicStringCopyUTF16BudgetAndCancellation(t *testing.T) {
 			issue70Site(t, ee.Span, text, "part = row", 85)
 			t.Logf("mode=%s budget=%d cancel-check=%d copy-site=%v", mode.name, budget, budget+3, ee.Span)
 		}
+	}
+}
+
+func TestPublicStringCopyWithResultReadback(t *testing.T) {
+	const text = `Option Explicit
+Public Function Main(ByVal row As String) As String
+Dim part As String
+Dim oldCopy As String
+Dim resultCopy As String
+part = "old"
+oldCopy = part
+part = row
+Main = "before|"
+resultCopy = Main
+Main = "after|"
+Main = Main & resultCopy
+Main = Main & oldCopy
+Main = Main & "|"
+Main = Main & part
+End Function
+`
+	for _, mode := range issue72Modes {
+		t.Run(mode.name, func(t *testing.T) {
+			r := issue72Checked(t, mode.check, text)
+			proc := &r.ir.procedures[0]
+			if !r.ir.coverage.complete() || len(proc.operations) < 5 || len(r.ir.original.publicCopies) != 1 ||
+				len(r.ir.original.stringResultCopies) != 1 || proc.operations[2].assignment == nil || proc.operations[4].assignment == nil ||
+				proc.operations[2].assignment.value.declaration != proc.parameters[0] ||
+				proc.operations[4].assignment.value.declaration != proc.result {
+				t.Fatal("parameter and result copies must read their own declarations")
+			}
+			got, err := ExecuteFunction(t.Context(), issue72Input(text), "Main", issue72Args("猫😀"), 100000, mode.mode)
+			if err != nil || got.Value != (ExecutionValue{Type: "String", String: "after|before|old|猫😀"}) {
+				t.Fatalf("readback of prior result, prior local and formal: %+v %v", got, err)
+			}
+		})
 	}
 }

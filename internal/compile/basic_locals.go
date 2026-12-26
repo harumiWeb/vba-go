@@ -106,8 +106,9 @@ func checkBasicLocalAssignment(r *Result, proc, item syntax.Item) {
 				r.ValueAssignments = append(r.ValueAssignments, a)
 				return
 			}
-			if copy, accepted := r.publicStringCopyAssignment(proc, item); accepted {
-				r.ValueAssignments = append(r.ValueAssignments, copy)
+			if formal, accepted := r.checkedPublicStringCopyFormal(proc, item, local); accepted {
+				a.SourceDeclaration, a.SourceType = formal.Name, basicLocalType(formal.Type.Text)
+				r.ValueAssignments = append(r.ValueAssignments, a)
 				return
 			}
 			pending()

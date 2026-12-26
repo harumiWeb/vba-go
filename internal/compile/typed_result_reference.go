@@ -9,20 +9,38 @@ import (
 	"github.com/harumiWeb/vba-go/internal/syntax"
 )
 
-// A result reference carries the original use and declaration, including the
-// result role that distinguishes the storage from the procedure name.
-type typedResultRead struct {
+// A declared read keeps the original type token and storage role separate
+// from the checked use and its canonical type.
+type declaredRead struct {
 	use         syntax.Atom
 	declaration longLocalDeclaration
+	owner       boundID
 	typ         string
 }
 
+func (read declaredRead) bind(symbols map[boundID]boundSymbol, actual declaredRead) (boundValue, bool) {
+	d := read.declaration
+	src := d.name.Span.Source()
+	start, end := actual.use.Span.Bounds()
+	if actual != read || d.typ.Span.Source() != src || !longLocalToken(src, actual.use, start, end) ||
+		!strings.EqualFold(actual.use.Text, d.name.Text) || !strings.EqualFold(d.typ.Text, actual.typ) ||
+		!d.matchesSymbol(symbols, read.owner, false) {
+		return boundValue{}, false
+	}
+	return boundValue{site: actual.use, typ: actual.typ, declaration: actual.declaration.id}, true
+}
+
+// Result reads additionally require a complete checked NameExpression and
+// the specific result ID, which cannot be looked up through ordinary storage.
+type typedResultRead struct{ declaredRead }
+
 func functionResultRead(use, name, typ syntax.Atom, canonicalType string) typedResultRead {
-	return typedResultRead{
+	return typedResultRead{declaredRead{
 		use:         use,
 		declaration: longLocalDeclaration{id: boundID{name.Span, boundResultRole}, name: name, typ: typ},
+		owner:       boundID{name.Span, boundProcedureRole},
 		typ:         canonicalType,
-	}
+	}}
 }
 
 func (read typedResultRead) checkedLeaf() *checkedExpression {
@@ -66,7 +84,7 @@ func (read typedResultRead) matchesCheckedLeaf(actual *checkedExpression) bool {
 		actual.intrinsic == intrinsic.Invalid && actual.arguments == nil && actual.array == nil && actual.arrayBound == nil
 }
 
-func (read typedResultRead) matchesBoundLeaf(actual boundValue) bool {
+func (read declaredRead) matchesBoundLeaf(actual boundValue) bool {
 	return actual.site == read.use && actual.declaration == read.declaration.id && actual.typ == read.typ &&
 		actual.call == nil && actual.binary == nil && actual.group == nil && actual.unary == nil &&
 		actual.unarySpan == (source.Span{}) && actual.array == nil && actual.intrinsic == intrinsic.Invalid &&
@@ -85,17 +103,16 @@ func (read typedResultRead) matchesCopyAssignment(actual *ValueAssignment, proje
 // Bind the checked use only after it agrees with the independently resolved
 // result. A result ID is never looked up through ordinary local storage.
 func (read typedResultRead) bind(symbols map[boundID]boundSymbol, actual *checkedExpression) (boundValue, bool) {
-	d := read.declaration
-	owner := boundID{d.name.Span, boundProcedureRole}
-	src := d.name.Span.Source()
-	start, end := read.use.Span.Bounds()
-	if !read.matchesCheckedLeaf(actual) ||
-		d.typ.Span.Source() != src || !longLocalToken(src, read.use, start, end) ||
-		!strings.EqualFold(read.use.Text, d.name.Text) || !strings.EqualFold(d.typ.Text, read.typ) ||
-		!d.matchesSymbol(symbols, owner, false) {
+	if !read.matchesCheckedLeaf(actual) {
 		return boundValue{}, false
 	}
-	return boundValue{site: actual.site, typ: actual.typ, declaration: actual.result}, true
+	symbol := symbols[actual.result]
+	return read.declaredRead.bind(symbols, declaredRead{
+		use:         actual.site,
+		declaration: longLocalDeclaration{id: actual.result, name: actual.declaration, typ: symbol.typ, passing: symbol.passing},
+		owner:       symbol.owner,
+		typ:         actual.typ,
+	})
 }
 
 type typedResultDestination struct {

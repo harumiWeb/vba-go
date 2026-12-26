@@ -524,7 +524,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	for i := range r.ValueAssignments {
 		values[r.ValueAssignments[i].Span] = &r.ValueAssignments[i]
 	}
-	bindValue := func(proc, item *syntax.Item, a *ValueAssignment) *boundAssignment {
+	bindValue := func(owner *boundProcedure, proc, item *syntax.Item, a *ValueAssignment) *boundAssignment {
 		if m.original != nil {
 			if _, ok := m.original.stringResultCopies[item.Span]; ok {
 				return m.bindStringResultCopy(*proc, *item, a)
@@ -533,7 +533,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		if !proc.Private && !a.FunctionResult && a.arrayTarget == nil && basicLocalType(a.TargetType.Text) == "String" &&
 			a.SourceType == "String" && a.SourceDeclaration.Span.HasLocation() &&
 			publicStringFormalName(*proc, item.Value.Text) {
-			return m.bindPublicStringCopy(*proc, *item, a)
+			return m.bindPublicStringCopy(owner, *proc, *item, a)
 		}
 		ctx, valid := m.resultContext(proc, item, a)
 		if !valid {
@@ -645,14 +645,14 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		}
 		mixedDeclarations = collectDeclarations(projectModule{attributesKnownEmpty: r.moduleNames.complete}, module)
 	}
-	var assemble func(*syntax.Item, []syntax.Item, syntax.Kind) []boundOperation
+	var assemble func(*boundProcedure, *syntax.Item, []syntax.Item, syntax.Kind) []boundOperation
 	staticOnlyByRefCalls := make(map[source.Span]bool)
 	for _, call := range r.Calls {
 		if call.byrefStaticComplete {
 			staticOnlyByRefCalls[call.Span] = true
 		}
 	}
-	assembleCaseBranch := func(proc *syntax.Item, items []syntax.Item, before, after source.Span, original []caseStatement, rhs map[source.Span][]caseOperand) []boundOperation {
+	assembleCaseBranch := func(owner *boundProcedure, proc *syntax.Item, items []syntax.Item, before, after source.Span, original []caseStatement, rhs map[source.Span][]caseOperand) []boundOperation {
 		sites, ok := caseStatements(items, before, after)
 		if !ok {
 			return nil
@@ -668,11 +668,11 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				m.coverage.holes = append(m.coverage.holes, site.span)
 				continue
 			}
-			out = append(out, assemble(proc, items[i:i+1], syntax.SingleCase)...)
+			out = append(out, assemble(owner, proc, items[i:i+1], syntax.SingleCase)...)
 		}
 		return out
 	}
-	assemble = func(proc *syntax.Item, items []syntax.Item, parent syntax.Kind) []boundOperation {
+	assemble = func(owner *boundProcedure, proc *syntax.Item, items []syntax.Item, parent syntax.Kind) []boundOperation {
 		var out []boundOperation
 		for _, item := range items {
 			if parent != syntax.Unknown && !syntax.StructuredBodyStatement(item, parent) {
@@ -681,7 +681,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			}
 			if item.Kind == syntax.ForNext {
 				b := makeBoundFor(item, loops[item.Span], symbols, &m.coverage)
-				b.body = assemble(proc, item.Body, syntax.ForNext)
+				b.body = assemble(owner, proc, item.Body, syntax.ForNext)
 				out = append(out, boundOperation{span: item.Span, loop: b})
 			} else if item.Kind == syntax.DoWhile || item.Kind == syntax.DoUntil {
 				b := &boundDoWhile{contextType: "Boolean", until: item.Kind == syntax.DoUntil}
@@ -705,7 +705,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				if b.conversion == nil {
 					m.coverage.holes = append(m.coverage.holes, item.Condition.Site.Span)
 				}
-				b.body = assemble(proc, item.Body, syntax.DoWhile)
+				b.body = assemble(owner, proc, item.Body, syntax.DoWhile)
 				out = append(out, boundOperation{span: item.Span, doWhile: b})
 			} else if item.Kind == syntax.SingleCase {
 				b := &boundIf{contextType: "Boolean", elseSite: item.Else, endSite: item.End}
@@ -724,8 +724,8 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 					original = r.uncheckedCaseBodies[item.Span]
 				}
 				if original.ownsCase(*proc, item) {
-					b.then = assembleCaseBranch(proc, item.Body, original.clause.Header.Span, original.otherwise.Span, original.yes, original.rhs)
-					b.otherwise = assembleCaseBranch(proc, item.Alternative, original.otherwise.Span, original.end.Span, original.no, original.rhs)
+					b.then = assembleCaseBranch(owner, proc, item.Body, original.clause.Header.Span, original.otherwise.Span, original.yes, original.rhs)
+					b.otherwise = assembleCaseBranch(owner, proc, item.Alternative, original.otherwise.Span, original.end.Span, original.no, original.rhs)
 				}
 				out = append(out, boundOperation{span: item.Span, branch: b})
 			} else if item.Kind == syntax.BlockIf {
@@ -750,7 +750,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				if b.conversion == nil {
 					m.coverage.holes = append(m.coverage.holes, item.Condition.Site.Span)
 				}
-				b.then, b.otherwise = assemble(proc, item.Body, syntax.BlockIf), assemble(proc, item.Alternative, syntax.BlockIf)
+				b.then, b.otherwise = assemble(owner, proc, item.Body, syntax.BlockIf), assemble(owner, proc, item.Alternative, syntax.BlockIf)
 				out = append(out, boundOperation{span: item.Span, branch: b})
 			} else if item.Kind == syntax.Local {
 				continue
@@ -801,7 +801,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 						}
 					}
 				} else {
-					assignment = bindValue(proc, &item, a)
+					assignment = bindValue(owner, proc, &item, a)
 				}
 				if assignment != nil {
 					out = append(out, boundOperation{span: item.Span, assignment: assignment})
@@ -841,7 +841,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		stringChains = nil
 		mixedNamed = nil
 		cases = nil
-		p.operations = assemble(&proc, proc.Body, syntax.Unknown)
+		p.operations = assemble(&p, &proc, proc.Body, syntax.Unknown)
 		p.longLocals = longLocals
 		p.stringChains = stringChains
 		p.mixedNamed = mixedNamed
