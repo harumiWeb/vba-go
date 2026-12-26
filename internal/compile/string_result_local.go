@@ -190,62 +190,259 @@ func (m *boundModule) bindStringLocal(proc, item syntax.Item, a *ValueAssignment
 		value: value, association: a, conversion: letConversion{"String", "String"}}
 }
 
-// Check direct source membership and ordinal again before slot allocation.
-// The source-derived witness, checked copy and mutable Bound tree stay distinct.
+// Check every source-derived K/local-concat record against one direct source
+// statement and one actual operation. Neither retained map is an allow marker.
 func (m *boundModule) validateStringLocalPreparation(proc *boundProcedure) error {
-	fail := func(site source.Span) error {
-		return unsupported("String local result read lacks direct source, checked and Bound evidence", site)
+	return m.validateStringResultLocalProofBijection(proc)
+}
+
+func stringResultLocalOperation(op boundOperation, header syntax.Atom) bool {
+	a := op.assignment
+	return a != nil && a.target.id.role == boundLocalRole && a.target.typ == "String" &&
+		(boundLongResult(&a.value) || a.association != nil && mayReadStringResult(nil, a.association.expression, header))
+}
+
+func boundOperationPayloadCount(op boundOperation) int {
+	n := 0
+	for _, present := range []bool{
+		op.assignment != nil, op.call != nil, op.jump != nil, op.label != nil,
+		op.branch != nil, op.loop != nil, op.doWhile != nil, op.exit != nil, op.redim != nil,
+	} {
+		if present {
+			n++
+		}
 	}
-	proofs := make(map[source.Span]stringLocalEvidence)
-	if m.original != nil {
-		for _, raw := range m.original.module.Items {
-			if (boundID{raw.Name.Span, boundProcedureRole}) != proc.id {
-				continue
-			}
-			for _, item := range raw.Body {
-				p, ok := m.original.checks.stringLocalSource(raw, item)
-				if !ok {
-					continue
+	return n
+}
+
+// Reconstruct K and the older result-to-local concatenation independently from
+// source, then consume every retained record and every result-local operation
+// exactly once. This runs before both the visited shortcut and slot allocation.
+func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedure) error {
+	fail := func(site source.Span) error {
+		return unsupported("String result-local evidence is not a source/checked/Bound bijection", site)
+	}
+	if m.original == nil || m.original.module.Source != m.source {
+		if m.original != nil && (len(m.original.stringResultCopies) != 0 || len(m.original.stringLocals) != 0) {
+			return fail(proc.span)
+		}
+		header := m.symbols[proc.id].name
+		var walk func([]boundOperation) error
+		walk = func(ops []boundOperation) error {
+			for _, op := range ops {
+				if stringResultLocalOperation(op, header) {
+					return fail(op.span)
 				}
-				if p.procedure != proc.span || p.result.id != proc.result || len(proc.parameters) != 1 ||
-					proc.parameters[0] != p.formal.id || p.index >= len(proc.operations) {
-					return fail(p.statement)
-				}
-				var checked *ValueAssignment
-				for i := range m.original.checks.ValueAssignments {
-					a := &m.original.checks.ValueAssignments[i]
-					if a.Span == p.statement {
-						if checked != nil {
-							return fail(p.statement)
-						}
-						checked = a
+				if op.branch != nil {
+					if err := walk(op.branch.then); err != nil {
+						return err
+					}
+					if err := walk(op.branch.otherwise); err != nil {
+						return err
 					}
 				}
-				expected := m.bindStringLocal(raw, item, checked)
-				op := proc.operations[p.index]
-				if expected == nil || op != (boundOperation{span: p.statement, assignment: op.assignment}) ||
-					!reflect.DeepEqual(op.assignment, expected) {
-					return fail(p.statement)
+				if op.loop != nil {
+					if err := walk(op.loop.body); err != nil {
+						return err
+					}
 				}
-				proofs[p.statement] = p
+				if op.doWhile != nil {
+					if err := walk(op.doWhile.body); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		}
+		return walk(proc.operations)
+	}
+
+	var raw *syntax.Item
+	for i := range m.original.module.Items {
+		candidate := &m.original.module.Items[i]
+		if (boundID{candidate.Name.Span, boundProcedureRole}) == proc.id {
+			if raw != nil {
+				return fail(candidate.Span)
+			}
+			raw = candidate
+		}
+	}
+	if raw == nil {
+		return fail(proc.span)
+	}
+
+	copyProofs := make(map[source.Span]stringResultCopyEvidence)
+	localProofs := make(map[source.Span]stringLocalEvidence)
+	expectedOps := make(map[source.Span]*boundAssignment)
+	operationIndex := 0
+	for sourceIndex, item := range raw.Body {
+		if item.Kind == syntax.Local {
+			continue
+		}
+		index := operationIndex
+		operationIndex++
+		copyProof, isCopy := m.original.checks.stringResultCopySource(*raw, item)
+		localProof, isLocal := m.original.checks.stringLocalSource(*raw, item)
+		if isCopy && isLocal {
+			return fail(item.Span)
+		}
+		if !isCopy && !isLocal {
+			continue
+		}
+
+		var expected *boundAssignment
+		if isCopy {
+			if copyProof.owner != proc.id || copyProof.procedure != proc.span ||
+				copyProof.sourceIndex != sourceIndex || copyProof.operationIndex != index ||
+				copyProof.result != proc.result || len(proc.parameters) != 1 ||
+				copyProof.formal != proc.parameters[0] || !uniqueStringResultMember(m.original.module, *raw) {
+				return fail(item.Span)
+			}
+			if _, duplicate := copyProofs[copyProof.statement]; duplicate {
+				return fail(copyProof.statement)
+			}
+			retained, exists := m.original.stringResultCopies[copyProof.statement]
+			if !exists || !reflect.DeepEqual(retained, copyProof) {
+				return fail(copyProof.statement)
+			}
+			var checked *ValueAssignment
+			for i := range m.original.checks.ValueAssignments {
+				candidate := &m.original.checks.ValueAssignments[i]
+				if candidate.Span == copyProof.statement {
+					if checked != nil {
+						return fail(copyProof.statement)
+					}
+					checked = candidate
+				}
+			}
+			if checked == nil || !reflect.DeepEqual(*checked, copyProof.assignment()) {
+				return fail(copyProof.statement)
+			}
+			expected = m.bindStringResultCopy(*raw, item, checked)
+			if expected == nil {
+				return fail(copyProof.statement)
+			}
+			copyProofs[copyProof.statement] = copyProof
+		} else {
+			if localProof.procedure != proc.span || localProof.sourceIndex != sourceIndex ||
+				localProof.index != index || localProof.result.id != proc.result ||
+				len(proc.parameters) != 1 || localProof.formal.id != proc.parameters[0] ||
+				!uniqueStringResultMember(m.original.module, *raw) {
+				return fail(item.Span)
+			}
+			if _, duplicate := localProofs[localProof.statement]; duplicate {
+				return fail(localProof.statement)
+			}
+			retained, exists := m.original.stringLocals[localProof.statement]
+			if !exists || !reflect.DeepEqual(retained, localProof) {
+				return fail(localProof.statement)
+			}
+			var checked *ValueAssignment
+			for i := range m.original.checks.ValueAssignments {
+				candidate := &m.original.checks.ValueAssignments[i]
+				if candidate.Span == localProof.statement {
+					if checked != nil {
+						return fail(localProof.statement)
+					}
+					checked = candidate
+				}
+			}
+			if checked == nil || !reflect.DeepEqual(*checked, localProof.assignment()) {
+				return fail(localProof.statement)
+			}
+			expected = m.bindStringLocal(*raw, item, checked)
+			if expected == nil {
+				return fail(localProof.statement)
+			}
+			localProofs[localProof.statement] = localProof
+		}
+
+		if index >= len(proc.operations) {
+			return fail(item.Span)
+		}
+		op := proc.operations[index]
+		if op.span != item.Span || boundOperationPayloadCount(op) != 1 ||
+			op.assignment == nil || !reflect.DeepEqual(op.assignment, expected) {
+			return fail(item.Span)
+		}
+		expectedOps[item.Span] = expected
+	}
+
+	// Resolve retained keys against the original direct bodies before using any
+	// owner or declaration in a record. A nil procedure marks an ambiguous key.
+	type sourceStatement struct {
+		procedure *syntax.Item
+		item      syntax.Item
+	}
+	origins := make(map[source.Span]sourceStatement)
+	if len(m.original.stringResultCopies) != 0 || len(m.original.stringLocals) != 0 {
+		for i := range m.original.module.Items {
+			member := &m.original.module.Items[i]
+			for _, item := range member.Body {
+				_, copyKey := m.original.stringResultCopies[item.Span]
+				_, localKey := m.original.stringLocals[item.Span]
+				if !copyKey && !localKey {
+					continue
+				}
+				if _, exists := origins[item.Span]; exists {
+					origins[item.Span] = sourceStatement{}
+				} else {
+					origins[item.Span] = sourceStatement{member, item}
+				}
 			}
 		}
 	}
+
+	for span, retained := range m.original.stringResultCopies {
+		origin := origins[span]
+		if !span.HasLocation() || span.Source() != m.source || origin.procedure == nil {
+			return fail(span)
+		}
+		if _, alsoConcat := m.original.stringLocals[span]; alsoConcat {
+			return fail(span)
+		}
+		proof, exists := copyProofs[span]
+		if origin.procedure != raw {
+			proof, exists = m.original.checks.stringResultCopySource(*origin.procedure, origin.item)
+			exists = exists && uniqueStringResultMember(m.original.module, *origin.procedure)
+		}
+		if !exists || proof != retained {
+			return fail(span)
+		}
+	}
+	for span, retained := range m.original.stringLocals {
+		origin := origins[span]
+		if !span.HasLocation() || span.Source() != m.source || origin.procedure == nil {
+			return fail(span)
+		}
+		proof, exists := localProofs[span]
+		if origin.procedure != raw {
+			proof, exists = m.original.checks.stringLocalSource(*origin.procedure, origin.item)
+			exists = exists && uniqueStringResultMember(m.original.module, *origin.procedure)
+		}
+		if !exists || proof != retained {
+			return fail(span)
+		}
+	}
+
+	seen := make(map[source.Span]int)
+	header := raw.Name
 	var walk func([]boundOperation, bool) error
 	walk = func(ops []boundOperation, direct bool) error {
 		for index, op := range ops {
-			if a := op.assignment; a != nil && a.target.id.role == boundLocalRole && a.target.typ == "String" &&
-				(boundLongResult(&a.value) || a.association != nil && mayReadStringResult(nil, a.association.expression, m.symbols[proc.id].name)) {
-				p, ok := proofs[op.span]
-				if !ok || !direct || p.index != index {
+			if stringResultLocalOperation(op, header) {
+				expected, exists := expectedOps[op.span]
+				if !direct || !exists || seen[op.span] != 0 ||
+					index >= len(proc.operations) || !reflect.DeepEqual(op.assignment, expected) {
 					return fail(op.span)
 				}
+				seen[op.span]++
 			}
-			if b := op.branch; b != nil {
-				if err := walk(b.then, false); err != nil {
+			if op.branch != nil {
+				if err := walk(op.branch.then, false); err != nil {
 					return err
 				}
-				if err := walk(b.otherwise, false); err != nil {
+				if err := walk(op.branch.otherwise, false); err != nil {
 					return err
 				}
 			}
@@ -262,5 +459,13 @@ func (m *boundModule) validateStringLocalPreparation(proc *boundProcedure) error
 		}
 		return nil
 	}
-	return walk(proc.operations, true)
+	if err := walk(proc.operations, true); err != nil {
+		return err
+	}
+	for span := range expectedOps {
+		if seen[span] != 1 {
+			return fail(span)
+		}
+	}
+	return nil
 }

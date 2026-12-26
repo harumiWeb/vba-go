@@ -99,6 +99,10 @@ func checkBasicLocalAssignment(r *Result, proc, item syntax.Item) {
 		}
 		source, ok := assignmentBasicBinding(proc, item, item.Value.Text)
 		if !ok {
+			if copy, accepted := r.stringResultCopyAssignment(proc, item); accepted && basicLocalType(local.Type.Text) == "String" {
+				r.ValueAssignments = append(r.ValueAssignments, copy)
+				return
+			}
 			if copy, accepted := r.publicStringCopyAssignment(proc, item); accepted {
 				r.ValueAssignments = append(r.ValueAssignments, copy)
 				return

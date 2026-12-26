@@ -65,17 +65,25 @@ Case全般、明示比較mode、追加署名はこの拡張の範囲外です。
 既存の適格Functionは一つの必須・明示scalar `ByVal String`仮引数を持ちます。
 裸の結果名は左右どちらでもよく、他方はStringリテラル、適格仮引数、先行局所です。
 宛先局所を他方にも使う場合はstore前の旧値を読み、後から結果を書き換えても保存局所を保ちます。
-括弧、結果の二回読出し、長いlocal宛てchain、裸の結果copy、新child配置は追加せず、
+括弧、結果の二回読出し、長いlocal宛てchain、新child配置は追加せず、
 既存own-result chainとcallabilityは維持します。
 
-限定された[Trim$実引数の例](internal/compile/testdata/trim-actual.bas)では、一つのpositional
-`Trim$(leaf)`を、同moduleの一意・unqualifiedなPrivate Functionへ直接渡します。
+限定された[String result-copy例](internal/compile/testdata/string-result-copy.bas)では、
+直接bodyの単純なAssignment/Letに限り、同一Functionの裸のString結果を、別の先行一意scalar String局所へコピーします。
+同じく必須・明示scalar `ByVal String`仮引数を一つ持つ適格Functionに限り、既存のPublic entryまたは既にcall可能なPrivate helperへ適用します。
+括弧、別Function名、call、child body、一般lookupや署名の拡張は対象外です。
+
+限定された[Trim$実引数の例](internal/compile/testdata/trim-actual.bas)と
+[片側trimの例](internal/compile/testdata/trim-sides-actual.bas)では、一つのpositional
+`Trim$(leaf)`・`LTrim$(leaf)`・`RTrim$(leaf)`を、同moduleの一意・unqualifiedなPrivate Functionへ直接渡します。
 helperは一つの必須・明示scalar `ByVal String`仮引数とLong結果を持つ既存署名です。
 直接bodyの代入whole RHSがそのcallで、宛先は既存own Long結果又は先行一意Long局所です。
-非shadowedなTrim$は適格String仮引数・先行一意String局所・通常Stringリテラルを一度評価し、
+選択した非shadowed intrinsicは適格String仮引数・先行一意String局所・通常Stringリテラルを一度評価し、
 既存ByVal frameが値を一度コピーします。括弧・連結・nested operand、別intrinsic、named expression actual、
-Public helperへのTrim$ call、新child配置は追加しません。既存bare/literal call、Private String戻りhelperの
-expression actual、既存署名・body制約は維持します。
+このprofileでのPublic helper call、新child配置は追加しません。既存bare/literal call、Private String戻りhelperの
+expression actual、既存署名・body制約は維持します。元sourceから決めたIDを持つ三つのsuffixed名だけの閉集合で、
+unsuffixed名は対象外です。順に両端・左端・右端のU+0020を除き、tab/NBSPとUTF-16単位を保持します。
+scanとcopyの費用はintrinsicごとに異なる場合があります。
 
 限定された[named Stringリテラルの例](internal/compile/testdata/named-string-literal.bas)では、
 通常の括弧なしStringリテラル一つとpure Long裸名一つを、両方namedで同moduleの一意な

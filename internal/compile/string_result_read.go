@@ -12,13 +12,14 @@ import (
 // These witnesses are retained independently of the mutable Bound operations
 // and their association pointers. Absence is never permission to skip a proof.
 type boundSourceEvidence struct {
-	module       syntax.Module
-	checks       Result
-	formalCases  map[boundID][]caseEvidence
-	formalCalls  []selectorSourceCall
-	publicCopies map[source.Span]publicStringCopyEvidence
-	stringLocals map[source.Span]stringLocalEvidence
-	trimActuals  map[source.Span]trimActualEvidence
+	module             syntax.Module
+	checks             Result
+	formalCases        map[boundID][]caseEvidence
+	formalCalls        []selectorSourceCall
+	publicCopies       map[source.Span]publicStringCopyEvidence
+	stringResultCopies map[source.Span]stringResultCopyEvidence
+	stringLocals       map[source.Span]stringLocalEvidence
+	trimActuals        map[source.Span]trimActualEvidence
 }
 
 func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvidence {
@@ -33,6 +34,7 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 	retainMixedNamedChecks(&proof.checks, r)
 	retainFormalSelectorSource(proof, r)
 	retainPublicStringCopies(proof)
+	retainStringResultCopies(proof)
 	retainStringLocals(proof)
 	retainTrimActuals(proof, r)
 	for i := range proof.checks.ValueAssignments {
@@ -41,6 +43,8 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 			// The finite contract has at most two binary levels. Retain all five
 			// nodes independently of the association consumed by Bound.
 			a.expression = cloneStringResultFact(a.expression, 2)
+		} else if _, ok := proof.stringResultCopies[a.Span]; ok {
+			a.expression = cloneStringResultFact(a.expression, 0)
 		} else if _, ok := proof.stringLocals[a.Span]; ok {
 			a.expression = cloneStringResultFact(a.expression, 1)
 		}
@@ -83,6 +87,9 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 	}
 	if proc == nil {
 		return fail(p.span)
+	}
+	if err := m.validateStringLocalPreparation(p); err != nil {
+		return err
 	}
 	if !strings.EqualFold(proc.Type.Text, "String") {
 		return nil
@@ -174,6 +181,11 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 				}
 			}
 			if !mayReadStringResult(item.Arithmetic, nil, proc.Name) {
+				continue
+			}
+			if _, ok := m.original.stringResultCopies[item.Span]; ok {
+				// The complete K source/checked/Bound bijection was reconstructed
+				// above; its direct assignment is not a concat or local-chain case.
 				continue
 			}
 			var checked *ValueAssignment

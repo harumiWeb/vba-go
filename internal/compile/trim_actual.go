@@ -22,8 +22,23 @@ type trimActualEvidence struct {
 	target, value, member, actual, trim   syntax.Atom
 	leaf                                  syntax.Atom
 	leafKind                              syntax.ExpressionKind
+	intrinsicID                           intrinsic.ID
 	arrayCandidate                        bool // Normalizer's optional index-shaped syntax; never an array binding.
 	leafDeclaration                       longLocalDeclaration
+}
+
+// Resolve from the original token, independently of checked expressions and
+// registry-wide lookup. Only these three String intrinsics belong to this route.
+func trimActualIntrinsic(name string) intrinsic.ID {
+	switch strings.ToLower(name) {
+	case "trim$":
+		return intrinsic.TrimString
+	case "rtrim$":
+		return intrinsic.RTrimString
+	case "ltrim$":
+		return intrinsic.LTrimString
+	}
+	return intrinsic.Invalid
 }
 
 func singleStringLong(d syntax.Item) bool {
@@ -108,9 +123,10 @@ func (r *Result) trimActualSource(proc, call syntax.Item) (trimActualEvidence, b
 		return p, false
 	}
 	inner := e.Call
+	id := trimActualIntrinsic(inner.Name.Text)
 	if inner.Kind != syntax.SimpleValueCall || inner.Qualifier != (syntax.Atom{}) || inner.Member != (syntax.Atom{}) ||
-		inner.Span != e.Site.Span || !inner.ArgumentsKnown || !strings.EqualFold(inner.Name.Text, "Trim$") ||
-		len(inner.Arguments) != 1 || stringIntrinsicShadowed(r, proc, inner.Name.Text) || stringIntrinsicShadowed(r, proc, "Trim") || !caseSites(inner.Span, inner.Name) ||
+		inner.Span != e.Site.Span || !inner.ArgumentsKnown || id == intrinsic.Invalid ||
+		len(inner.Arguments) != 1 || stringIntrinsicShadowed(r, proc, inner.Name.Text) || stringIntrinsicShadowed(r, proc, strings.TrimSuffix(inner.Name.Text, "$")) || !caseSites(inner.Span, inner.Name) ||
 		!caseSites(call.Span, call.Name, a.Value) {
 		return p, false
 	}
@@ -132,6 +148,7 @@ func (r *Result) trimActualSource(proc, call syntax.Item) (trimActualEvidence, b
 		return p, false
 	}
 	p.actual, p.trim, p.leaf, p.leafKind = a.Value, inner.Name, leaf.Value, l.Kind
+	p.intrinsicID = id
 	p.arrayCandidate = len(indices) == 1
 	if l.Kind == syntax.StringExpression {
 		if _, ok := decodeStringLiteral(l.Site.Text); !ok {
@@ -148,7 +165,7 @@ func (r *Result) trimActualSource(proc, call syntax.Item) (trimActualEvidence, b
 }
 
 func (p trimActualEvidence) expression() *checkedExpression {
-	return &checkedExpression{kind: syntax.FunctionCallExpression, site: p.actual, typ: "String", intrinsic: intrinsic.TrimString,
+	return &checkedExpression{kind: syntax.FunctionCallExpression, site: p.actual, typ: "String", intrinsic: p.intrinsicID,
 		arguments: []*checkedExpression{{kind: p.leafKind, site: p.leaf, typ: "String", declaration: p.leafDeclaration.name}}}
 }
 
