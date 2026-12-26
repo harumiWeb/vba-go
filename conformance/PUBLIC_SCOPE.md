@@ -1,6 +1,6 @@
 # Public verification scope
 
-All product Go source and Go tests are retained unchanged, with their required
+The public package retains product Go source and Go tests, with their required
 synthetic source/hash fixtures. The public package does not include real capture
 cohorts, workbooks, OOXML, environment logs or derived records. No reference
 result was relabeled synthetic. Microsoft oracle replay: **0 public records,
@@ -16,7 +16,7 @@ The unchanged `TestIssue61FixedExternalBlankSourceThroughCLIAndTypedAPI` in
 `internal/compilecli/issue61_private_string_boolean_if_test.go:46-51` also skips
 when its external `blank.bas` is absent. That external-source observation is
 unverified; separate self-contained synthetic Issue61 tests remain in the suite.
-Both skip boundaries predate this snapshot. The 209 retained Go test files are
+Both skip boundaries predate this snapshot. The initial snapshot's 209 Go test files are
 a file inventory, not a count of tests executed or passed.
 
 
@@ -33,6 +33,19 @@ CI checks in this package. The inventory retains its full feature denominator,
 but resets non-excluded public evidence states to planned and removes private
 evidence mappings. This does not change the product's implementation support.
 ## Recorded Linux validation
+
+The finite direct positional String actual profile now includes the closed
+`Trim$`/`LTrim$`/`RTrim$` set. It keeps the existing Private scalar ByVal
+String-to-Long helper, direct whole-RHS placement, leaf and Long-destination
+restrictions. Source-derived IDs, original spans, independent retained checks,
+normal typed VM storage and separate scan/copy budget boundaries have synthetic
+tests. The [example provenance](../internal/compile/testdata/trim-sides-actual.provenance.json)
+identifies self-authored source; it adds no Microsoft observation.
+
+The dated results below describe the initial public snapshot. They do not certify
+this incremental candidate. Its independent review, candidate remote CI and OS
+validation are separate acceptance steps; the two inherited skip boundaries and
+omitted public-oracle denominator remain unchanged.
 
 On 2026-12-19, Linux/amd64 validation in nonroot Docker with Go 1.26.1,
 CGO/GCC 12.2.0 and Python 3.11.2 passed formatting, all-package Go tests/vet/build,
