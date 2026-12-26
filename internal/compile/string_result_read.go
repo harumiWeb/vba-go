@@ -72,12 +72,14 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 			// The finite contract has at most two binary levels. Retain all five
 			// nodes independently of the association consumed by Bound.
 			a.expression = cloneStringResultFact(a.expression, 2)
-		} else if _, ok := proof.stringResultCopies[a.Span]; ok {
-			a.expression = cloneStringResultFact(a.expression, 0)
 		} else if _, ok := proof.stringLocals[a.Span]; ok {
 			a.expression = cloneStringResultFact(a.expression, 1)
 		} else if _, ok := proof.stringResultWraps[a.Span]; ok {
 			a.expression = cloneStringResultFact(a.expression, 2)
+		} else if read := a.expression; !a.FunctionResult && a.SourceType == "String" &&
+			read != nil && read.kind == syntax.NameExpression {
+			// The reverse inventory also examines bare reads without a copy record.
+			a.expression = cloneStringResultFact(read, 0)
 		}
 	}
 	return proof
