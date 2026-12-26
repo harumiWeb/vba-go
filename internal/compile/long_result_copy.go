@@ -43,17 +43,38 @@ func longLocalReadSite(proc, item syntax.Item) bool {
 }
 
 func (r *Result) longResultCopyOrigin(proc, item syntax.Item) (longLocalEvidence, bool) {
-	var p longLocalEvidence
-	if proc.Private || !stringLongFunctionSignature(proc) || !r.uniqueLongResultOwner(proc) ||
+	local, ok := uniqueProcedureScalar(proc, item, item.Name.Text)
+	if !ok {
+		return longLocalEvidence{}, false
+	}
+	position, ok := r.longResultCopySite(proc, item, local)
+	if !ok {
+		return longLocalEvidence{}, false
+	}
+	p := newLongLocalEvidence(proc, item)
+	for i, formal := range proc.Parameters {
+		id := p.parameters[i]
+		p.declarations[id.declaration] = longLocalDeclaration{id, formal.Name, formal.Type, formal.Passing}
+	}
+	destination := boundID{local.Name.Span, boundLocalRole}
+	p.declarations[destination.declaration] = longLocalDeclaration{destination, local.Name, local.Type, local.Passing}
+	p.destination, p.bare = destination, true
+	p.sourceIndex, p.index = position.sourceIndex, position.ordinal
+	p.rhs = functionResultRead(item.Value, proc.Name, proc.Type, "Long").checkedLeaf()
+	return p, true
+}
+
+func (r *Result) longResultCopySite(proc, item, local syntax.Item) (directStatementPosition, bool) {
+	if proc.Private || !stringLongFunctionSignature(proc) || !r.uniqueResultOwner(proc) ||
 		!resultLocationKnown(proc) || !longLocalReadSite(proc, item) || item.Kind != syntax.Assignment ||
 		!plainLongLocalTarget(item) || item.Arithmetic != nil || !syntax.IsPlainIdentifier(item.Value.Text) ||
 		(item.Grammar != "assignment_statement" && item.Grammar != "let_statement") {
-		return p, false
+		return directStatementPosition{}, false
 	}
 	// Only these fields have meaning on the supported whole assignment.
 	shape := syntax.Item{Kind: syntax.Assignment, Grammar: item.Grammar, Span: item.Span, Name: item.Name, Value: item.Value}
 	if !reflect.DeepEqual(item, shape) {
-		return p, false
+		return directStatementPosition{}, false
 	}
 
 	src := proc.Span.Source()
@@ -66,47 +87,38 @@ func (r *Result) longResultCopyOrigin(proc, item syntax.Item) (longLocalEvidence
 	if !proc.Span.HasLocation() || item.Span.Source() != src || stop > end || headerEnd > start ||
 		!longLocalToken(src, proc.Name, begin, headerTypeStart) || !longLocalToken(src, proc.Type, headerStart, start) ||
 		!longLocalToken(src, item.Name, start, stop) || !longLocalToken(src, item.Value, leftEnd, stop) {
-		return p, false
+		return directStatementPosition{}, false
 	}
 	if !strings.EqualFold(strings.Join(strings.Fields(src.Text()[begin:headerStart]), " "), "Public Function") {
-		return p, false
+		return directStatementPosition{}, false
 	}
 	prefix := strings.TrimSpace(src.Text()[start:leftStart])
 	if item.Grammar == "let_statement" && !strings.EqualFold(prefix, "Let") ||
 		item.Grammar == "assignment_statement" && prefix != "" ||
 		strings.TrimSpace(src.Text()[leftEnd:rightStart]) != "=" {
-		return p, false
+		return directStatementPosition{}, false
 	}
 	if tail := strings.TrimSpace(src.Text()[rightEnd:stop]); tail != "" && !strings.HasPrefix(tail, "'") {
-		return p, false
+		return directStatementPosition{}, false
 	}
 
-	p = newLongLocalEvidence(proc, item)
 	priorEnd := headerStart + len(proc.Name.Text)
-	for i, formal := range proc.Parameters {
+	for _, formal := range proc.Parameters {
 		unique, ok := copyUniqueDeclaration(proc, formal.Name.Text)
 		first, last := formal.Span.Bounds()
 		fname, afterName := formal.Name.Span.Bounds()
 		if !ok || !reflect.DeepEqual(formal, unique) || formal.Span.Source() != src || first < priorEnd || last > headerTypeStart ||
 			!longLocalToken(src, formal.Passing, first, fname) || !longLocalToken(src, formal.Name, first, last) ||
 			!longLocalToken(src, formal.Type, afterName, last) {
-			return longLocalEvidence{}, false
+			return directStatementPosition{}, false
 		}
-		id := p.parameters[i]
-		p.declarations[id.declaration] = longLocalDeclaration{id, formal.Name, formal.Type, formal.Passing}
 		priorEnd = last
 	}
-	destination, ok := p.scalar(proc, item, item.Name.Text)
-	if !ok || destination.role != boundLocalRole {
-		return longLocalEvidence{}, false
+	declaration, ok := longLocalScalarDeclaration(proc, item, local)
+	if !ok || declaration.id.role != boundLocalRole {
+		return directStatementPosition{}, false
 	}
-	p.destination, p.bare = destination, true
-	p.rhs = &checkedExpression{kind: syntax.NameExpression, site: item.Value, typ: "Long",
-		declaration: proc.Name, result: boundID{proc.Name.Span, boundResultRole}}
-	if !p.directSite(proc, item) {
-		return longLocalEvidence{}, false
-	}
-	return p, true
+	return directStatementSite(proc, item)
 }
 
 func newLongLocalEvidence(proc, item syntax.Item) longLocalEvidence {
@@ -121,30 +133,19 @@ func newLongLocalEvidence(proc, item syntax.Item) longLocalEvidence {
 }
 
 func (p *longLocalEvidence) directSite(proc, item syntax.Item) bool {
-	direct := false
-	ordinal := 0
-	for i, stmt := range proc.Body {
-		if stmt.Span == item.Span {
-			if direct || !reflect.DeepEqual(stmt, item) {
-				return false
-			}
-			direct, p.sourceIndex, p.index = true, i, ordinal
-		}
-		if stmt.Kind != syntax.Local {
-			ordinal++
-		}
-	}
-	return direct
+	position, ok := directStatementSite(proc, item)
+	p.sourceIndex, p.index = position.sourceIndex, position.ordinal
+	return ok
 }
 
 func (p longLocalEvidence) assignment() ValueAssignment {
 	dst := p.declarations[p.destination.declaration]
-	a := ValueAssignment{Span: p.span, Target: p.target, Declaration: dst.name, TargetType: dst.typ,
-		Value: p.rhs.site, SourceType: "Long", expression: p.rhs, longResultCopy: p.bare}
 	if p.bare {
-		a.SourceDeclaration = p.header
+		result := p.declarations[p.header.Span]
+		return bareResultCopyProjection(p.span, p.target, dst, functionResultRead(p.rhs.site, p.header, result.typ, "Long"))
 	}
-	return a
+	return ValueAssignment{Span: p.span, Target: p.target, Declaration: dst.name, TargetType: dst.typ,
+		Value: p.rhs.site, SourceType: "Long", expression: p.rhs}
 }
 
 func (m *boundModule) longLocalAssignment(p longLocalEvidence, item syntax.Item, a *ValueAssignment) *boundAssignment {

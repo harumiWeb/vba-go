@@ -42,33 +42,44 @@ func stringResultCopyShape(proc, item syntax.Item) bool {
 
 func (r *Result) stringResultCopySource(proc, item syntax.Item) (stringResultCopyEvidence, bool) {
 	var p stringResultCopyEvidence
-	if !stringResultCopyShape(proc, item) {
+	local, ok := copyUniqueDeclaration(proc, item.Name.Text)
+	if !ok {
 		return p, false
 	}
-	key := strings.ToLower(proc.Name.Text)
-	defs := r.moduleNames.procedures[key]
-	if len(defs) != 1 || defs[0].Name != proc.Name || defs[0].Type != proc.Type || defs[0].Span != proc.Span ||
-		defs[0].Kind != syntax.Function || defs[0].Private != proc.Private || len(r.moduleNames.variables[key]) != 0 {
+	position, ok := r.stringResultCopySite(proc, item, local)
+	if !ok {
 		return p, false
 	}
-	for _, name := range r.unknownModuleNames {
-		if name.Span.Source() == proc.Span.Source() && strings.EqualFold(name.Text, proc.Name.Text) {
-			return p, false
-		}
-	}
+	formal := proc.Parameters[0]
+	p.owner = boundID{proc.Name.Span, boundProcedureRole}
+	p.result = boundID{proc.Name.Span, boundResultRole}
+	p.formal = boundID{formal.Name.Span, boundParameterRole}
+	p.local = boundID{local.Name.Span, boundLocalRole}
+	p.procedure, p.statement, p.private = proc.Span, item.Span, proc.Private
+	p.header, p.resultType = proc.Name, proc.Type
+	p.formalName, p.formalType, p.passing = formal.Name, formal.Type, formal.Passing
+	p.localName, p.localType, p.target, p.value = local.Name, local.Type, item.Name, item.Value
+	p.sourceIndex, p.operationIndex = position.sourceIndex, position.ordinal
+	return p, true
+}
 
+// Validate source admission against a supplied declaration. The checker
+// supplies its own binding; source reconstruction supplies an independent one.
+func (r *Result) stringResultCopySite(proc, item, local syntax.Item) (directStatementPosition, bool) {
+	if !stringResultCopyShape(proc, item) || !r.uniqueResultOwner(proc) {
+		return directStatementPosition{}, false
+	}
 	formal := proc.Parameters[0]
 	uniqueFormal, ok := copyUniqueDeclaration(proc, formal.Name.Text)
 	if !ok || !reflect.DeepEqual(uniqueFormal, formal) {
-		return p, false
+		return directStatementPosition{}, false
 	}
-	local, ok := copyUniqueDeclaration(proc, item.Name.Text)
-	if !ok || local.Kind != syntax.Local || !strings.EqualFold(local.Type.Text, "String") ||
+	if local.Kind != syntax.Local || !strings.EqualFold(local.Type.Text, "String") ||
 		local.PassingMode != syntax.UnknownPassingMode || local.Passing != (syntax.Atom{}) ||
 		local.Optional != (syntax.Atom{}) || local.Value != (syntax.Atom{}) ||
 		local.ParamArray != (syntax.Atom{}) || len(local.ArrayDimensions) != 0 || local.DynamicArrayDeclaration ||
 		local.ArrayBounds != (syntax.Atom{}) {
-		return p, false
+		return directStatementPosition{}, false
 	}
 
 	src := proc.Span.Source()
@@ -90,70 +101,36 @@ func (r *Result) stringResultCopySource(proc, item syntax.Item) (stringResultCop
 		!longLocalToken(src, proc.Type, formalEnd, stmt) || !longLocalToken(src, local.Name, localStart, localEnd) ||
 		!longLocalToken(src, local.Type, localNameEnd, localEnd) || !longLocalToken(src, item.Name, stmt, stop) ||
 		!longLocalToken(src, item.Value, targetEnd, stop) || targetEnd > valueStart || valueEnd > stop {
-		return p, false
+		return directStatementPosition{}, false
 	}
 	for _, atom := range []syntax.Atom{local.Name, local.Type} {
 		if atom.Span.Source() != src {
-			return p, false
+			return directStatementPosition{}, false
 		}
 	}
 	for _, atom := range []syntax.Atom{formal.Passing, formal.Name, formal.Type} {
 		if atom.Span.Source() != src {
-			return p, false
+			return directStatementPosition{}, false
 		}
 	}
 	if !strings.EqualFold(strings.TrimSpace(src.Text()[stmt:targetStart]), "") &&
 		!strings.EqualFold(strings.TrimSpace(src.Text()[stmt:targetStart]), "Let") {
-		return p, false
+		return directStatementPosition{}, false
 	}
 	between := src.Text()[targetEnd:valueStart]
 	if strings.Count(between, "=") != 1 || strings.TrimSpace(strings.Replace(between, "=", "", 1)) != "" {
-		return p, false
+		return directStatementPosition{}, false
 	}
 	if tail := strings.TrimSpace(src.Text()[valueEnd:stop]); tail != "" && !strings.HasPrefix(tail, "'") {
-		return p, false
+		return directStatementPosition{}, false
 	}
 
-	direct, ordinal := false, 0
-	for i, raw := range proc.Body {
-		if raw.Span == item.Span {
-			if direct || !reflect.DeepEqual(raw, item) {
-				return p, false
-			}
-			direct, p.sourceIndex, p.operationIndex = true, i, ordinal
-		}
-		if raw.Kind != syntax.Local {
-			ordinal++
-		}
-	}
-	if !direct {
-		return p, false
-	}
-
-	p.owner = boundID{proc.Name.Span, boundProcedureRole}
-	p.result = boundID{proc.Name.Span, boundResultRole}
-	p.formal = boundID{formal.Name.Span, boundParameterRole}
-	p.local = boundID{local.Name.Span, boundLocalRole}
-	p.procedure, p.statement, p.private = proc.Span, item.Span, proc.Private
-	p.header, p.resultType = proc.Name, proc.Type
-	p.formalName, p.formalType, p.passing = formal.Name, formal.Type, formal.Passing
-	p.localName, p.localType, p.target, p.value = local.Name, local.Type, item.Name, item.Value
-	return p, true
+	return directStatementSite(proc, item)
 }
 
 func (p stringResultCopyEvidence) assignment() ValueAssignment {
-	leaf := &checkedExpression{kind: syntax.NameExpression, site: p.value, declaration: p.header,
-		result: p.result, typ: "String"}
-	return ValueAssignment{Span: p.statement, Target: p.target, Declaration: p.localName, TargetType: p.localType,
-		Value: p.value, SourceDeclaration: p.header, SourceType: "String", expression: leaf}
-}
-
-func (r *Result) stringResultCopyAssignment(proc, item syntax.Item) (ValueAssignment, bool) {
-	p, ok := r.stringResultCopySource(proc, item)
-	if !ok {
-		return ValueAssignment{}, false
-	}
-	return p.assignment(), true
+	local := longLocalDeclaration{id: p.local, name: p.localName, typ: p.localType}
+	return bareResultCopyProjection(p.statement, p.target, local, functionResultRead(p.value, p.header, p.resultType, "String"))
 }
 
 func retainStringResultCopies(dst *boundSourceEvidence) {

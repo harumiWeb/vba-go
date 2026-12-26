@@ -47,27 +47,39 @@ func longLocalToken(src source.Snapshot, a syntax.Atom, start, end int) bool {
 
 func (p *longLocalEvidence) scalar(proc, item syntax.Item, name string) (boundID, bool) {
 	d, ok := uniqueProcedureScalar(proc, item, name)
-	src := proc.Span.Source()
-	if !ok || !strings.EqualFold(d.Type.Text, "Long") || d.Span.Source() != src {
+	if !ok {
 		return boundID{}, false
+	}
+	declaration, ok := longLocalScalarDeclaration(proc, item, d)
+	if !ok {
+		return boundID{}, false
+	}
+	p.declarations[d.Name.Span] = declaration
+	return declaration.id, true
+}
+
+func longLocalScalarDeclaration(proc, item, d syntax.Item) (longLocalDeclaration, bool) {
+	src := proc.Span.Source()
+	if !strings.EqualFold(d.Type.Text, "Long") || d.Span.Source() != src {
+		return longLocalDeclaration{}, false
 	}
 	start, end := d.Span.Bounds()
 	_, afterName := d.Name.Span.Bounds()
 	if !longLocalToken(src, d.Name, start, end) || !longLocalToken(src, d.Type, afterName, end) {
-		return boundID{}, false
+		return longLocalDeclaration{}, false
 	}
 	role := boundLocalRole
 	_, headerEnd := proc.Type.Span.Bounds()
-	if slices.Contains(p.parameters, boundID{d.Name.Span, boundParameterRole}) {
+	if slices.ContainsFunc(proc.Parameters, func(formal syntax.Item) bool { return formal.Name.Span == d.Name.Span }) {
 		role = boundParameterRole
 		nameStart, _ := d.Name.Span.Bounds()
 		_, headerNameEnd := proc.Name.Span.Bounds()
 		if !requiredScalarByVal(d) || !longLocalToken(src, d.Passing, start, nameStart) || start < headerNameEnd || end > headerEnd {
-			return boundID{}, false
+			return longLocalDeclaration{}, false
 		}
 	} else if start < headerEnd || d.PassingMode != syntax.UnknownPassingMode || d.Passing != (syntax.Atom{}) ||
 		d.Optional != (syntax.Atom{}) || d.Value != (syntax.Atom{}) {
-		return boundID{}, false
+		return longLocalDeclaration{}, false
 	} else {
 		// Source order and membership must agree even on reassembly.
 		found := false
@@ -81,12 +93,10 @@ func (p *longLocalEvidence) scalar(proc, item syntax.Item, name string) (boundID
 			}
 		}
 		if !found {
-			return boundID{}, false
+			return longLocalDeclaration{}, false
 		}
 	}
-	id := boundID{d.Name.Span, role}
-	p.declarations[d.Name.Span] = longLocalDeclaration{id, d.Name, d.Type, d.Passing}
-	return id, true
+	return longLocalDeclaration{boundID{d.Name.Span, role}, d.Name, d.Type, d.Passing}, true
 }
 
 // Check both subtrees, including the side with no result read. A group
@@ -152,7 +162,7 @@ func (r *Result) longLocalSource(proc, item syntax.Item, a *ValueAssignment) (lo
 		return p, false
 	}
 	p = newLongLocalEvidence(proc, item)
-	if !r.uniqueLongResultOwner(proc) || !p.directSite(proc, item) {
+	if !r.uniqueResultOwner(proc) || !p.directSite(proc, item) {
 		return p, false
 	}
 	src := proc.Span.Source()
@@ -175,7 +185,7 @@ func (r *Result) longLocalSource(proc, item syntax.Item, a *ValueAssignment) (lo
 	return p, valid
 }
 
-func (r *Result) uniqueLongResultOwner(proc syntax.Item) bool {
+func (r *Result) uniqueResultOwner(proc syntax.Item) bool {
 	key := strings.ToLower(proc.Name.Text)
 	defs := r.moduleNames.procedures[key]
 	if len(defs) != 1 || defs[0].Kind != syntax.Function || defs[0].Name != proc.Name || defs[0].Type != proc.Type ||

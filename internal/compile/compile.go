@@ -531,9 +531,16 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 					}
 				}
 				if parent == syntax.Unknown && proc.Kind == syntax.Function && strings.EqualFold(item.Value.Text, proc.Name.Text) {
-					if proof, ok := r.longResultCopyOrigin(proc, item); ok && proof.destination.declaration == local.Name.Span {
-						r.ValueAssignments = append(r.ValueAssignments, proof.assignment())
-						continue
+					declared, unique := uniqueProcedureScalar(proc, item, item.Name.Text)
+					if unique && declared.Name == local.Name && declared.Type == local.Type && declared.Span == local.Span {
+						if _, ok := r.longResultCopySite(proc, item, local); ok {
+							r.ValueAssignments = append(r.ValueAssignments, ValueAssignment{
+								Span: item.Span, Target: item.Name, Declaration: local.Name, TargetType: local.Type,
+								Value: item.Value, SourceDeclaration: proc.Name, SourceType: "Long", longResultCopy: true,
+								expression: functionResultRead(item.Value, proc.Name, proc.Type, "Long").checkedLeaf(),
+							})
+							continue
+						}
 					}
 				}
 				if syntax.IsPlainIdentifier(item.Value.Text) {
