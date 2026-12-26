@@ -163,6 +163,92 @@ func TestStringResultCopyValuesFramesAndBoundaries(t *testing.T) {
 	}
 }
 
+func TestStringResultCopyRejectsFormalCollision(t *testing.T) {
+	text := "Option Explicit\nPublic Function Main(ByVal row As String) As String\nDim part As String\npart = Main\nDim ROW As String\nMain = part\nEnd Function\n"
+	copyStart := strings.Index(text, "part = Main")
+	formalStart := strings.Index(text, "row As String")
+	collisionStart := strings.Index(text, "ROW As String")
+	if copyStart < 0 || formalStart < 0 || collisionStart < 0 {
+		t.Fatal("formal collision fixture is malformed")
+	}
+	for _, mode := range issue72Modes {
+		r := issue72Checked(t, mode.check, text)
+		if r.ir.coverage.complete() || len(r.Gaps) == 0 || len(r.ir.original.stringResultCopies) != 0 {
+			t.Fatalf("%s collision coverage/witnesses: complete=%v gaps=%+v K=%+v",
+				mode.name, r.ir.coverage.complete(), r.Gaps, r.ir.original.stringResultCopies)
+		}
+		var collision *Violation
+		for i := range r.Violations {
+			v := &r.Violations[i]
+			if v.Code == "compile.duplicate-local" {
+				collision = v
+			}
+		}
+		if collision == nil {
+			t.Fatalf("%s lost duplicate-local: %+v", mode.name, r.Violations)
+		}
+		collisionLo, collisionHi := collision.Span.Bounds()
+		formalLo, formalHi := collision.Previous.Bounds()
+		if collision.Span.Source() != r.ir.source || collisionLo != collisionStart || collisionHi != collisionStart+len("ROW") ||
+			collision.Previous.Source() != r.ir.source || formalLo != formalStart || formalHi != formalStart+len("row") {
+			t.Fatalf("%s lost duplicate/Previous sites: %+v", mode.name, collision)
+		}
+		for _, checked := range r.ValueAssignments {
+			checkedLo, checkedHi := checked.Span.Bounds()
+			if checked.Span.Source() == r.ir.source && checkedLo == copyStart &&
+				checkedHi == copyStart+len("part = Main") &&
+				checked.SourceDeclaration.Text == "Main" && !checked.FunctionResult {
+				t.Fatalf("%s retained K checked fact despite formal collision: %+v", mode.name, checked)
+			}
+		}
+		got, err := ExecuteFunction(t.Context(), issue72Input(text), "Main", issue72Args(" A "), 1000, mode.mode)
+		apiErr, ok := errors.AsType[*ExecutionError](err)
+		if !ok || apiErr.Code != ExecutionInvalidInput || got.Value.Type != "" {
+			t.Fatalf("%s collision API status: %+v %v", mode.name, got, err)
+		}
+	}
+}
+
+func TestStringResultCopyAndConcatProofsAreBijection(t *testing.T) {
+	text := "Option Explicit\nPublic Function Main(ByVal row As String) As String\nDim part As String\nDim peer As String\nMain = \"tag\"\npart = Main\npeer = Main & \"!\"\nMain = part & peer\nEnd Function\n"
+	for _, mode := range issue72Modes {
+		r := issue72Checked(t, mode.check, text)
+		if !r.ir.coverage.complete() || len(r.ir.original.stringResultCopies) != 1 || len(r.ir.original.stringLocals) != 1 {
+			t.Fatalf("%s K/concat retained evidence: gaps=%+v violations=%+v K=%+v concat=%+v",
+				mode.name, r.Gaps, r.Violations, r.ir.original.stringResultCopies, r.ir.original.stringLocals)
+		}
+		var copyProof stringResultCopyEvidence
+		for _, copyProof = range r.ir.original.stringResultCopies {
+		}
+		var localProof stringLocalEvidence
+		for _, localProof = range r.ir.original.stringLocals {
+		}
+		if copyProof.statement == localProof.statement || copyProof.sourceIndex == localProof.sourceIndex ||
+			copyProof.operationIndex == localProof.index {
+			t.Fatalf("%s K/concat source roles or ordinals overlap: K=%+v concat=%+v", mode.name, copyProof, localProof)
+		}
+		procedure := &r.ir.procedures[0]
+		if err := r.ir.validateStringLocalPreparation(procedure); err != nil {
+			t.Fatalf("%s lower-boundary K/concat bijection: %v", mode.name, err)
+		}
+		if err := r.ir.validateStringResultPreparation(procedure); err != nil {
+			t.Fatalf("%s pre-seen K/concat bijection: %v", mode.name, err)
+		}
+		programs, entry, err := prepareCallableModule(r.ir, "Main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := ExecuteFunction(t.Context(), issue72Input(text), "Main", issue72Args("unused"), 100000, mode.mode)
+		if err != nil || got.Value != (ExecutionValue{Type: "String", String: "tagtag!"}) {
+			t.Fatalf("%s separate K and concat execution: %+v %v", mode.name, got, err)
+		}
+		if programs[entry].Code[1].Span != copyProof.statement || programs[entry].Code[2].Span != localProof.statement {
+			t.Fatalf("%s lowering spans do not match source witnesses: code=%+v K=%+v concat=%+v",
+				mode.name, programs[entry].Code, copyProof, localProof)
+		}
+	}
+}
+
 func TestStringResultCopySourceOrdinalAndTypedBudget(t *testing.T) {
 	text := "Option Explicit\nPublic Function Main(ByVal row As String) As String\nDim part As String\npart = \"old\"\npart = Main\nMain = part\nEnd Function\n"
 	for _, mode := range issue72Modes {

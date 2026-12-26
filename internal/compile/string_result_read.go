@@ -91,7 +91,7 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 	if !strings.EqualFold(proc.Type.Text, "String") {
 		return nil
 	}
-	if err := m.validateStringResultCopyPreparation(p); err != nil {
+	if err := m.validateStringLocalPreparation(p); err != nil {
 		return err
 	}
 	if p.span != proc.Span || p.result != (boundID{proc.Name.Span, boundResultRole}) || len(p.parameters) != len(proc.Parameters) {

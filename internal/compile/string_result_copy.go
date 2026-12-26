@@ -58,6 +58,10 @@ func (r *Result) stringResultCopySource(proc, item syntax.Item) (stringResultCop
 	}
 
 	formal := proc.Parameters[0]
+	uniqueFormal, ok := copyUniqueDeclaration(proc, formal.Name.Text)
+	if !ok || !reflect.DeepEqual(uniqueFormal, formal) {
+		return p, false
+	}
 	local, ok := copyUniqueDeclaration(proc, item.Name.Text)
 	if !ok || local.Kind != syntax.Local || !strings.EqualFold(local.Type.Text, "String") ||
 		local.PassingMode != syntax.UnknownPassingMode || local.Passing != (syntax.Atom{}) ||
