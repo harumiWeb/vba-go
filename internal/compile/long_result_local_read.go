@@ -12,14 +12,15 @@ import (
 // These witnesses are independent of the mutable assignment and symbol table.
 // Keep only the declarations used here and the source-derived arithmetic facts.
 type longLocalEvidence struct {
-	index           int
-	span, procedure source.Span
-	header, target  syntax.Atom
-	private         bool
-	parameters      []boundID
-	destination     boundID
-	declarations    map[source.Span]longLocalDeclaration
-	rhs             *checkedExpression
+	index, sourceIndex int
+	bare               bool
+	span, procedure    source.Span
+	header, target     syntax.Atom
+	private            bool
+	parameters         []boundID
+	destination        boundID
+	declarations       map[source.Span]longLocalDeclaration
+	rhs                *checkedExpression
 }
 
 type longLocalDeclaration struct {
@@ -45,27 +46,39 @@ func longLocalToken(src source.Snapshot, a syntax.Atom, start, end int) bool {
 
 func (p *longLocalEvidence) scalar(proc, item syntax.Item, name string) (boundID, bool) {
 	d, ok := uniqueProcedureScalar(proc, item, name)
-	src := proc.Span.Source()
-	if !ok || !strings.EqualFold(d.Type.Text, "Long") || d.Span.Source() != src {
+	if !ok {
 		return boundID{}, false
+	}
+	declaration, ok := longLocalScalarDeclaration(proc, item, d)
+	if !ok {
+		return boundID{}, false
+	}
+	p.declarations[d.Name.Span] = declaration
+	return declaration.id, true
+}
+
+func longLocalScalarDeclaration(proc, item, d syntax.Item) (longLocalDeclaration, bool) {
+	src := proc.Span.Source()
+	if !strings.EqualFold(d.Type.Text, "Long") || d.Span.Source() != src {
+		return longLocalDeclaration{}, false
 	}
 	start, end := d.Span.Bounds()
 	_, afterName := d.Name.Span.Bounds()
 	if !longLocalToken(src, d.Name, start, end) || !longLocalToken(src, d.Type, afterName, end) {
-		return boundID{}, false
+		return longLocalDeclaration{}, false
 	}
 	role := boundLocalRole
 	_, headerEnd := proc.Type.Span.Bounds()
-	if slices.Contains(p.parameters, boundID{d.Name.Span, boundParameterRole}) {
+	if slices.ContainsFunc(proc.Parameters, func(formal syntax.Item) bool { return formal.Name.Span == d.Name.Span }) {
 		role = boundParameterRole
 		nameStart, _ := d.Name.Span.Bounds()
 		_, headerNameEnd := proc.Name.Span.Bounds()
 		if !requiredScalarByVal(d) || !longLocalToken(src, d.Passing, start, nameStart) || start < headerNameEnd || end > headerEnd {
-			return boundID{}, false
+			return longLocalDeclaration{}, false
 		}
 	} else if start < headerEnd || d.PassingMode != syntax.UnknownPassingMode || d.Passing != (syntax.Atom{}) ||
 		d.Optional != (syntax.Atom{}) || d.Value != (syntax.Atom{}) {
-		return boundID{}, false
+		return longLocalDeclaration{}, false
 	} else {
 		// Source order and membership must agree even on reassembly.
 		found := false
@@ -79,12 +92,10 @@ func (p *longLocalEvidence) scalar(proc, item syntax.Item, name string) (boundID
 			}
 		}
 		if !found {
-			return boundID{}, false
+			return longLocalDeclaration{}, false
 		}
 	}
-	id := boundID{d.Name.Span, role}
-	p.declarations[d.Name.Span] = longLocalDeclaration{id, d.Name, d.Type, d.Passing}
-	return id, true
+	return longLocalDeclaration{boundID{d.Name.Span, role}, d.Name, d.Type, d.Passing}, true
 }
 
 // Check both subtrees, including the side with no result read. A group
@@ -149,43 +160,19 @@ func (r *Result) longLocalSource(proc, item syntax.Item, a *ValueAssignment) (lo
 		a.Call != nil || a.longLiteral != nil || !rawLongResult(item.Arithmetic, proc.Name.Text) {
 		return p, false
 	}
-	key := strings.ToLower(proc.Name.Text)
-	defs := r.moduleNames.procedures[key]
-	if len(defs) != 1 || defs[0].Kind != syntax.Function || defs[0].Name != proc.Name || defs[0].Type != proc.Type ||
-		defs[0].Span != proc.Span || defs[0].Private != proc.Private || len(r.moduleNames.variables[key]) != 0 {
+	p = newLongLocalEvidence(proc, item)
+	if !r.uniqueResultOwner(proc) || !p.directSite(proc, item) {
 		return p, false
 	}
 	src := proc.Span.Source()
-	for _, name := range r.unknownModuleNames {
-		if name.Span.Source() == src && strings.EqualFold(name.Text, proc.Name.Text) {
-			return p, false
-		}
-	}
-	direct := false
-	for _, stmt := range proc.Body {
-		if stmt.Span == item.Span {
-			if direct || stmt.Kind != item.Kind || stmt.Name != item.Name || stmt.Value != item.Value ||
-				stmt.Arithmetic != item.Arithmetic || !plainLongLocalTarget(stmt) {
-				return p, false
-			}
-			direct = true
-		}
-	}
 	begin, end := proc.Span.Bounds()
 	start, stop := item.Span.Bounds()
 	_, afterName := proc.Name.Span.Bounds()
 	_, afterTarget := item.Name.Span.Bounds()
-	if !direct || !proc.Span.HasLocation() || item.Span.Source() != src || stop > end ||
+	if !proc.Span.HasLocation() || item.Span.Source() != src || stop > end ||
 		!longLocalToken(src, proc.Name, begin, start) || !longLocalToken(src, proc.Type, afterName, start) ||
 		!longLocalToken(src, item.Name, start, stop) || !longLocalToken(src, item.Value, afterTarget, stop) {
 		return p, false
-	}
-	p.span, p.procedure, p.header, p.target, p.private = item.Span, proc.Span, proc.Name, item.Name, proc.Private
-	p.declarations = map[source.Span]longLocalDeclaration{
-		proc.Name.Span: {boundID{proc.Name.Span, boundResultRole}, proc.Name, proc.Type, syntax.Atom{}},
-	}
-	for _, formal := range proc.Parameters {
-		p.parameters = append(p.parameters, boundID{formal.Name.Span, boundParameterRole})
 	}
 	dst, ok := p.scalar(proc, item, item.Name.Text)
 	if !ok || dst.role != boundLocalRole || a.Declaration != p.declarations[dst.declaration].name ||
@@ -197,53 +184,29 @@ func (r *Result) longLocalSource(proc, item syntax.Item, a *ValueAssignment) (lo
 	return p, valid
 }
 
-// Revisit the normalized module even when the declaration index predates
-// a conflicting member. Only the original Function may own this read.
-func (m *boundModule) bindLongLocal(r *Result, module syntax.Module, proc, item syntax.Item, a *ValueAssignment, index int) (*boundAssignment, longLocalEvidence) {
-	p, ok := r.longLocalSource(proc, item, a)
-	if !ok || proc.Span.Source() != module.Source {
-		return nil, p
+func (r *Result) uniqueResultOwner(proc syntax.Item) bool {
+	key := strings.ToLower(proc.Name.Text)
+	defs := r.moduleNames.procedures[key]
+	if len(defs) != 1 || defs[0].Kind != syntax.Function || defs[0].Name != proc.Name || defs[0].Type != proc.Type ||
+		defs[0].Span != proc.Span || defs[0].Private != proc.Private || len(r.moduleNames.variables[key]) != 0 {
+		return false
 	}
-	count := 0
-	for _, member := range module.Items {
-		if !strings.EqualFold(member.Name.Text, proc.Name.Text) {
-			continue
-		}
-		switch member.Kind {
-		case syntax.Function, syntax.Sub, syntax.ModuleVariable:
-			if member.Kind != syntax.Function || member.Span != proc.Span || member.Name != proc.Name || member.Type != proc.Type {
-				return nil, p
-			}
-			count++
-		case syntax.Unknown:
-			if retainedModuleDeclaration(member, module.Source) {
-				return nil, p
-			}
+	src := proc.Span.Source()
+	for _, name := range r.unknownModuleNames {
+		if name.Span.Source() == src && strings.EqualFold(name.Text, proc.Name.Text) {
+			return false
 		}
 	}
-	if count != 1 {
+	return true
+}
+
+func (m *boundModule) bindLongLocal(origins map[source.Span]longLocalEvidence, proc, item syntax.Item, a *ValueAssignment, index int) (*boundAssignment, longLocalEvidence) {
+	p, ok := origins[item.Span]
+	if !ok || p.procedure != proc.Span || p.header != proc.Name || p.target != item.Name || p.rhs.site != item.Value {
 		return nil, p
 	}
-	// Reuse the checker on the restricted, call-free original tree to obtain
-	// independent types and declarations. No module lookup or new type table.
 	p.index = index
-	p.rhs = checkArithmeticIn(&Result{}, proc, item, item.Arithmetic, resultAssignmentRoot)
-	if p.rhs == nil || p.rhs.typ != "Long" || a.expression == nil {
-		return nil, p
-	}
-	ctx := resultContext{proc.Name, item.Arithmetic, resultAssignmentRoot}
-	value, ok := makeBoundOperand(a.expression, m.symbols, ctx)
-	if !ok {
-		return nil, p
-	}
-	b := &boundAssignment{
-		target: boundLocation{id: boundStorage(m.symbols, a.Declaration), site: a.Target, typ: "Long"},
-		value:  value, association: a, conversion: letConversion{a.SourceType, "Long"},
-	}
-	if !p.valid(m, b) {
-		return nil, p
-	}
-	return b, p
+	return m.longLocalAssignment(p, item, a), p.retained()
 }
 
 func (p *longLocalEvidence) valid(m *boundModule, b *boundAssignment) bool {
@@ -252,10 +215,7 @@ func (p *longLocalEvidence) valid(m *boundModule, b *boundAssignment) bool {
 		return false
 	}
 	a := b.association
-	dst := p.declarations[p.destination.declaration]
-	if a.Span != p.span || a.Target != p.target || a.Declaration != dst.name || a.TargetType != dst.typ ||
-		a.Value != p.rhs.site || a.SourceType != "Long" || a.FunctionResult || a.arrayTarget != nil ||
-		a.SourceDeclaration != (syntax.Atom{}) || a.Call != nil || a.longLiteral != nil {
+	if !p.matchesAssignment(a) {
 		return false
 	}
 	owner := boundID{p.header.Span, boundProcedureRole}
@@ -272,10 +232,19 @@ func (p *longLocalEvidence) valid(m *boundModule, b *boundAssignment) bool {
 			return false
 		}
 	}
+	if p.bare {
+		read := p.resultRead()
+		_, ok := read.bind(m.symbols, a.expression)
+		return ok && read.matchesBoundLeaf(b.value)
+	}
 	return p.matchesOperand(p.rhs, a.expression, b.value)
 }
 
 func (d longLocalDeclaration) matches(m *boundModule, owner boundID, private bool) bool {
+	return d.matchesSymbol(m.symbols, owner, private)
+}
+
+func (d longLocalDeclaration) matchesSymbol(symbols map[boundID]boundSymbol, owner boundID, private bool) bool {
 	kind, mode := syntax.Local, syntax.UnknownPassingMode
 	switch d.id.role {
 	case boundProcedureRole, boundResultRole:
@@ -283,7 +252,7 @@ func (d longLocalDeclaration) matches(m *boundModule, owner boundID, private boo
 	case boundParameterRole:
 		mode = syntax.ByVal
 	}
-	s, ok := m.symbols[d.id]
+	s, ok := symbols[d.id]
 	return ok && s.id == d.id && s.owner == owner && s.kind == kind && s.private == private &&
 		s.name == d.name && s.typ == d.typ && s.passing == d.passing && s.passingMode == mode &&
 		s.optional == (syntax.Atom{}) && s.defaultValue == (syntax.Atom{}) && s.paramArray == (syntax.Atom{}) &&
@@ -324,60 +293,14 @@ func boundLongResult(v *boundValue) bool {
 	if v == nil {
 		return false
 	}
-	return v.declaration.role == boundResultRole || boundLongResult(v.group) ||
-		v.binary != nil && (boundLongResult(&v.binary.left) || boundLongResult(&v.binary.right))
-}
-
-func (m *boundModule) validateLongLocals(proc *boundProcedure) error {
-	return m.validateLongLocalOps(proc, proc.operations, proc.longLocals, make(map[*boundOperation]bool))
-}
-
-// Witness indices belong only to the direct procedure body. Check both
-// branches and loop bodies with no witnesses, even for an untaken path.
-func (m *boundModule) validateLongLocalOps(proc *boundProcedure, ops []boundOperation, proofs []longLocalEvidence, seen map[*boundOperation]bool) error {
-	for i := range ops {
-		op := &ops[i]
-		if op.branch != nil || op.loop != nil || op.doWhile != nil {
-			// Assembly creates a tree. Do not revisit a damaged structural node.
-			if seen[op] {
-				return unsupported("repeated structured operation in local result validation", op.span)
-			}
-			seen[op] = true
-		}
-		if b := op.branch; b != nil {
-			if err := m.validateLongLocalOps(proc, b.then, nil, seen); err != nil {
-				return err
-			}
-			if err := m.validateLongLocalOps(proc, b.otherwise, nil, seen); err != nil {
-				return err
-			}
-		}
-		if op.loop != nil {
-			if err := m.validateLongLocalOps(proc, op.loop.body, nil, seen); err != nil {
-				return err
-			}
-		}
-		if op.doWhile != nil {
-			if err := m.validateLongLocalOps(proc, op.doWhile.body, nil, seen); err != nil {
-				return err
-			}
-		}
-		if len(proofs) == 0 || proofs[0].index != i {
-			if a := op.assignment; a != nil && a.target.id.role == boundLocalRole && a.value.typ == "Long" && boundLongResult(&a.value) {
-				return unsupported("local result read has no source witness", op.span)
-			}
-			continue
-		}
-		p := &proofs[0]
-		proofs = proofs[1:]
-		if proc.span != p.procedure || proc.id != (boundID{p.header.Span, boundProcedureRole}) ||
-			proc.result != (boundID{p.header.Span, boundResultRole}) || !slices.Equal(proc.parameters, p.parameters) ||
-			op.span != p.span || !p.valid(m, op.assignment) {
-			return unsupported("local arithmetic lacks checked Function result evidence", p.span)
+	if v.declaration.role == boundResultRole || boundLongResult(v.group) || boundLongResult(v.unary) ||
+		v.binary != nil && (boundLongResult(&v.binary.left) || boundLongResult(&v.binary.right)) {
+		return true
+	}
+	for i := range v.arguments {
+		if boundLongResult(&v.arguments[i]) {
+			return true
 		}
 	}
-	if len(proofs) != 0 {
-		return unsupported("missing local arithmetic assignment", proofs[0].span)
-	}
-	return nil
+	return v.array != nil && boundLongResult(&v.array.index)
 }
