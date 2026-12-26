@@ -33,7 +33,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_mode && format('candidate-{0}-{1}', inputs.request_id, inputs.candidate_sha) || format('ci-{0}-{1}', github.event_name, github.event.pull_request.number || github.ref) }}
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_mode && format('candidate-{0}-{1}-{2}', github.run_id, inputs.request_id, inputs.candidate_sha) || format('ci-{0}-{1}', github.event_name, github.event.pull_request.number || github.ref) }}
   cancel-in-progress: true
 
 jobs:
