@@ -2,6 +2,7 @@ package compile
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/source"
@@ -222,11 +223,23 @@ func (p publicStringCopyEvidence) matchesSymbols(actual, original map[boundID]bo
 	for _, id := range []boundID{p.owner, {p.header.Span, boundResultRole}, p.parameter, p.destination} {
 		symbol, exists := actual[id]
 		expected, known := original[id]
-		if !exists || !known || symbol.owner != p.owner || !reflect.DeepEqual(symbol, expected) {
+		if !exists || !known || symbol.owner != p.owner || !samePublicStringCopySymbol(symbol, expected) {
 			return false
 		}
 	}
 	return true
+}
+
+// Value equality preserves the snapshot in each ID and atom. Compare array
+// bounds elementwise while preserving the distinction between nil and empty.
+func samePublicStringCopySymbol(actual, original boundSymbol) bool {
+	return actual.id == original.id && actual.name == original.name && actual.typ == original.typ &&
+		actual.owner == original.owner && actual.kind == original.kind && actual.passingMode == original.passingMode &&
+		actual.passing == original.passing && actual.optional == original.optional && actual.defaultValue == original.defaultValue &&
+		actual.paramArray == original.paramArray && actual.arrayBounds == original.arrayBounds &&
+		actual.private == original.private && actual.dynamicArray == original.dynamicArray &&
+		(actual.arrayDimensions == nil) == (original.arrayDimensions == nil) &&
+		slices.Equal(actual.arrayDimensions, original.arrayDimensions)
 }
 
 func (p publicStringCopyEvidence) matchesRetained(original *boundSourceEvidence) bool {
@@ -444,11 +457,17 @@ func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure) 
 	if m.original == nil {
 		return nil
 	}
+	residualSite := func(site source.Span) source.Span {
+		if !site.HasLocation() || site.Source() != m.source {
+			return proc.span
+		}
+		return site
+	}
 	for _, fact := range m.original.checks.ValueAssignments {
 		if m.isPublicStringCopyFact(proc.id, fact) {
 			p, ok := consumed[fact.Span]
 			if !ok || fact != p.assignment() {
-				return fail(fact.Span)
+				return fail(residualSite(fact.Span))
 			}
 		}
 	}
@@ -457,10 +476,7 @@ func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure) 
 	found := false
 	for span, p := range m.original.publicCopies {
 		if p.owner == proc.id && consumed[span] != p {
-			site := span
-			if !site.HasLocation() || site.Source() != m.source {
-				site = proc.span
-			}
+			site := residualSite(span)
 			start, end := site.Bounds()
 			earliest, earliestEnd := first.Bounds()
 			if !found || start < earliest || start == earliest && end < earliestEnd {

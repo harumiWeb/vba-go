@@ -72,6 +72,21 @@ func TestPublicStringCopyOriginalStructureAndValues(t *testing.T) {
 		if other.ir.source == r.ir.source || other.ir.procedures[0].parameters[0] == proof.parameter {
 			t.Fatal("distinct snapshots merged")
 		}
+		otherProc := &other.ir.procedures[0]
+		otherCopy := otherProc.operations[0].assignment
+		if otherCopy == nil || !proof.matchesSymbols(r.ir.symbols, boundSymbols(r.ir.original.module)) {
+			t.Fatal("normal source did not preserve its four symbols")
+		}
+		ids := [...]boundID{p.id, p.result, proof.parameter, proof.destination}
+		otherIDs := [...]boundID{otherProc.id, otherProc.result, otherProc.parameters[0], otherCopy.target.id}
+		for i, id := range ids {
+			actual, ok := r.ir.symbols[id]
+			independent, found := other.ir.symbols[otherIDs[i]]
+			if !ok || !found || actual.name.Text != independent.name.Text || actual.typ.Text != independent.typ.Text ||
+				samePublicStringCopySymbol(actual, independent) {
+				t.Fatalf("symbol role %v must distinguish independent snapshots of the same source", id.role)
+			}
+		}
 		programs, entry, err := prepareCallableModule(r.ir, "Main")
 		if err != nil {
 			t.Fatal(err)
