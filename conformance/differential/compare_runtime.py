@@ -42,6 +42,13 @@ def load(path):
                       parse_constant=bad_constant)
 
 
+def utf8_bytes(text, label):
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:
+        fail(f"{label} cannot be represented losslessly as UTF-8")
+
+
 def typed(value, label, allow_boolean=False):
     if not isinstance(value, dict) or set(value) != {"type", "value"}:
         fail(f"{label} must have exactly type and value")
@@ -57,6 +64,7 @@ def typed(value, label, allow_boolean=False):
     elif kind == "String":
         if not isinstance(item, str):
             fail(f"{label} String value must be text")
+        utf8_bytes(item, f"{label} String value")
     else:
         fail(f"{label} has unsupported type {kind!r}")
 
@@ -78,11 +86,10 @@ def validate(record):
         fail("input must contain source, source_sha256, entry, arguments, effects_declared")
     if not isinstance(input_record["source"], str) or not isinstance(input_record["entry"], str) or not input_record["entry"]:
         fail("source and entry are required")
-    source_hash = sha256(input_record["source"].encode("utf-8"))
+    source_hash = sha256(utf8_bytes(input_record["source"], "source"))
     if input_record["source_sha256"] != source_hash:
         fail("source SHA-256 mismatch")
-    if record["input_sha256"] != sha256(canonical(input_record)):
-        fail("input SHA-256 mismatch")
+    utf8_bytes(input_record["entry"], "entry")
     args = input_record["arguments"]
     if not isinstance(args, list):
         fail("arguments must be an array")
@@ -94,7 +101,11 @@ def validate(record):
     for effect in effects:
         if not isinstance(effect, dict) or set(effect) != {"name", "value"} or not effect["name"]:
             fail("declared effects require name and typed value")
+        if isinstance(effect["name"], str):
+            utf8_bytes(effect["name"], "declared effect name")
         typed(effect["value"], "declared effect value")
+    if record["input_sha256"] != sha256(canonical(input_record)):
+        fail("input SHA-256 mismatch")
     capture = record["capture"]
     if not isinstance(capture, dict) or capture.get("origin") not in ("reference", "engine", "synthetic"):
         fail("invalid capture origin")
@@ -131,7 +142,9 @@ def validate(record):
         for effect in observed:
             if not isinstance(effect, dict) or set(effect) != {"name", "value"}:
                 fail("observed effects require name and typed value")
-            typed(effect["value"], "effect value")
+            if isinstance(effect["name"], str):
+                utf8_bytes(effect["name"], "observed effect name")
+            typed(effect["value"], "observed effect value")
 
 
 def compare(reference, candidate):
