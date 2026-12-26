@@ -40,4 +40,3 @@ func checkedStringAssignment(r *Result, span source.Span) *ValueAssignment {
 	}
 	return found
 }
-
