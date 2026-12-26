@@ -77,8 +77,16 @@ profile has one required explicit scalar `ByVal String` parameter. Either leaf
 may be the bare result name; its peer is a String literal, eligible parameter or
 preceding local. A destination used as the peer reads its old value before the
 store, and later result writes preserve the saved local. Grouping, two result
-reads, longer local-target chains, bare result copies and new child placements
-are outside this addition; existing own-result chains and callability are retained.
+reads, longer local-target chains and new child placements are outside this addition;
+existing own-result chains and callability are retained.
+
+The finite [String result-copy example](internal/compile/testdata/string-result-copy.bas)
+adds a direct simple Assignment/Let that copies the owning Function's bare String
+result into a different preceding unique scalar String local. It uses the same
+one required explicit scalar `ByVal String` parameter and applies only to a
+supported Public entry or an already-callable Private helper. Grouping, other
+Function names, calls, child-body placement and broader lookup or signatures
+remain outside this route.
 
 The finite [Trim$ actual example](internal/compile/testdata/trim-actual.bas) and
 [side-trim example](internal/compile/testdata/trim-sides-actual.bas) pass

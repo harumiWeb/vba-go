@@ -73,6 +73,11 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 		if err := m.validateSelectorCalls(procedure); err != nil {
 			return err
 		}
+		if m.symbols[procedure.id].kind == syntax.Function {
+			if err := m.validateStringResultPreparation(procedure); err != nil {
+				return err
+			}
+		}
 		if seen[procedure.id] {
 			return nil
 		}

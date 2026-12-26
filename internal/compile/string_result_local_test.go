@@ -113,7 +113,6 @@ func TestStringLocalResultNormalSourceBoundaries(t *testing.T) {
 		"group-root":      strings.Replace(base, `Main & "!"`, `(Main & "!")`, 1),
 		"two-result":      strings.Replace(base, `Main & "!"`, `Main & Main`, 1),
 		"chain":           strings.Replace(base, `Main & "!"`, `"[" & Main & "]"`, 1),
-		"bare-copy":       strings.Replace(base, `Main & "!"`, `Main`, 1),
 		"late-local":      strings.Replace(base, "Dim part As String\nMain = Trim$(row)\npart = Main & \"!\"", "Main = Trim$(row)\npart = Main & \"!\"\nDim part As String", 1),
 		"late-duplicate":  strings.Replace(base, "End Function", "Dim PART As String\nEnd Function", 1),
 		"late-array":      strings.Replace(base, "End Function", "Dim PART() As String\nEnd Function", 1),

@@ -79,6 +79,23 @@ checks and the source scan were repeated after the documentation update.
 A configured workflow is not a completed remote CI run. The conservative public
 inventory is not automatically promoted by these internal checks.
 
+## Item460 local candidate evidence
+
+The K candidate adds a direct bare own-String-result copy into a different
+preceding unique scalar String local, for the existing one-required-parameter
+Function profile. Its self-authored UTF-8/LF corpus has 12 sources and 18
+parameter pairs. Against the T325 fixed source baseline, separate Basic API,
+Runtime API and normal CLI runs moved 12 bare-copy pairs to successful typed
+String results; the existing formal-copy and single-concat pairs remained
+successful, and four bounded negative controls remained unsupported. CLI output
+is text presentation evidence; typed API values are recorded separately. These
+are product tests on synthetic source, not Microsoft Excel observations.
+
+The local candidate's full all-package validation, independent review, remote
+CI and other operating systems remain separate acceptance steps. New Excel
+observations, extra internal resilience, performance, and token/cost evidence
+remain unverified.
+
 
 `test_observe_engine` builds and runs the actual Go adapter and CLI using synthetic
 programs. Its outputs are engine evidence, not simulated product execution and

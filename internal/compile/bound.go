@@ -525,6 +525,11 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		values[r.ValueAssignments[i].Span] = &r.ValueAssignments[i]
 	}
 	bindValue := func(proc, item *syntax.Item, a *ValueAssignment) *boundAssignment {
+		if m.original != nil {
+			if _, ok := m.original.stringResultCopies[item.Span]; ok {
+				return m.bindStringResultCopy(*proc, *item, a)
+			}
+		}
 		if !proc.Private && !a.FunctionResult && a.arrayTarget == nil && basicLocalType(a.TargetType.Text) == "String" &&
 			a.SourceType == "String" && a.SourceDeclaration.Span.HasLocation() &&
 			publicStringFormalName(*proc, item.Value.Text) {
@@ -766,7 +771,10 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				} else if proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "String") && !a.FunctionResult &&
 					mayReadStringResult(item.Arithmetic, a.expression, proc.Name) {
 					if parent == syntax.Unknown {
-						assignment = m.bindStringLocal(*proc, item, a)
+						assignment = m.bindStringResultCopy(*proc, item, a)
+						if assignment == nil {
+							assignment = m.bindStringLocal(*proc, item, a)
+						}
 					}
 				} else if strings.EqualFold(proc.Type.Text, "String") && possibleStringChain(item.Arithmetic, a.expression, proc.Name) {
 					if parent == syntax.Unknown {

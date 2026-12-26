@@ -196,6 +196,9 @@ func (m *boundModule) validateStringLocalPreparation(proc *boundProcedure) error
 	fail := func(site source.Span) error {
 		return unsupported("String local result read lacks direct source, checked and Bound evidence", site)
 	}
+	if err := m.validateStringResultCopyPreparation(proc); err != nil {
+		return err
+	}
 	proofs := make(map[source.Span]stringLocalEvidence)
 	if m.original != nil {
 		for _, raw := range m.original.module.Items {
@@ -236,6 +239,12 @@ func (m *boundModule) validateStringLocalPreparation(proc *boundProcedure) error
 		for index, op := range ops {
 			if a := op.assignment; a != nil && a.target.id.role == boundLocalRole && a.target.typ == "String" &&
 				(boundLongResult(&a.value) || a.association != nil && mayReadStringResult(nil, a.association.expression, m.symbols[proc.id].name)) {
+				if m.original != nil {
+					if p, ok := m.original.stringResultCopies[op.span]; ok && isBoundStringResultCopy(a, m.symbols[proc.id].name) &&
+						p.operationIndex == index && p.statement == op.span {
+						continue
+					}
+				}
 				p, ok := proofs[op.span]
 				if !ok || !direct || p.index != index {
 					return fail(op.span)

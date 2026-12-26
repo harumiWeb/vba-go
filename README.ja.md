@@ -65,8 +65,13 @@ Case全般、明示比較mode、追加署名はこの拡張の範囲外です。
 既存の適格Functionは一つの必須・明示scalar `ByVal String`仮引数を持ちます。
 裸の結果名は左右どちらでもよく、他方はStringリテラル、適格仮引数、先行局所です。
 宛先局所を他方にも使う場合はstore前の旧値を読み、後から結果を書き換えても保存局所を保ちます。
-括弧、結果の二回読出し、長いlocal宛てchain、裸の結果copy、新child配置は追加せず、
+括弧、結果の二回読出し、長いlocal宛てchain、新child配置は追加せず、
 既存own-result chainとcallabilityは維持します。
+
+限定された[String result-copy例](internal/compile/testdata/string-result-copy.bas)では、
+直接bodyの単純なAssignment/Letに限り、同一Functionの裸のString結果を、別の先行一意scalar String局所へコピーします。
+同じく必須・明示scalar `ByVal String`仮引数を一つ持つ適格Functionに限り、既存のPublic entryまたは既にcall可能なPrivate helperへ適用します。
+括弧、別Function名、call、child body、一般lookupや署名の拡張は対象外です。
 
 限定された[Trim$実引数の例](internal/compile/testdata/trim-actual.bas)と
 [片側trimの例](internal/compile/testdata/trim-sides-actual.bas)では、一つのpositional
