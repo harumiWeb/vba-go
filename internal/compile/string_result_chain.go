@@ -104,17 +104,18 @@ func stringChainEvidenceFromProof(proof stringConcatProof) stringChainEvidence {
 		private: d.private, result: d.result, formal: d.formal, nodes: stringLocalNodes5(proof)}
 }
 
-func (m *boundModule) bindStringChain(proc, item syntax.Item, a *ValueAssignment, index int) (*boundAssignment, stringChainEvidence) {
-	if m.original == nil {
+func (m *boundModule) bindStringChain(owner *boundProcedure, proc *syntax.Item, item syntax.Item, a *ValueAssignment, index int) (*boundAssignment, stringChainEvidence) {
+	original, stmt := m.originalStringConcatSite(owner, item, false)
+	if stmt == nil {
 		return nil, stringChainEvidence{}
 	}
-	proof, ok := m.original.checks.stringChainProof(proc, item)
+	proof, ok := m.original.checks.stringChainProof(*original, *stmt)
 	if !ok {
 		return nil, stringChainEvidence{}
 	}
 	p := stringChainEvidenceFromProof(proof)
 	p.index = index
-	b := m.bindStringConcatAssignment(proc, item, proof, a)
+	b := m.bindStringConcatAssignment(owner, proc, item, proof, a)
 	if !p.valid(m, b) {
 		return nil, p
 	}

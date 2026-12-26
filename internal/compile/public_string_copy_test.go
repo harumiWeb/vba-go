@@ -83,7 +83,7 @@ func TestPublicStringCopyOriginalStructureAndValues(t *testing.T) {
 			actual, ok := r.ir.symbols[id]
 			independent, found := other.ir.symbols[otherIDs[i]]
 			if !ok || !found || actual.name.Text != independent.name.Text || actual.typ.Text != independent.typ.Text ||
-				samePublicStringCopySymbol(actual, independent) {
+				sameBoundSymbol(actual, independent) {
 				t.Fatalf("symbol role %v must distinguish independent snapshots of the same source", id.role)
 			}
 		}

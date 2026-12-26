@@ -481,7 +481,7 @@ func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment)
 			return resultContext{}, false
 		}
 	}
-	return resultContext{header: proc.Name, raw: item.Arithmetic, mode: mode, resultType: proc.Type}, true
+	return resultContext{header: proc.Name, raw: item.Arithmetic, mode: mode}, true
 }
 
 func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol) *boundModule {
@@ -540,7 +540,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			return nil
 		}
 		if ctx.mode == stringResultRoot {
-			return m.bindStringResultConcat(*proc, *item, a)
+			return m.bindStringResultConcat(owner, proc, *item, a)
 		}
 		target := boundStorage(symbols, a.Declaration)
 		if a.FunctionResult {
@@ -779,13 +779,13 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 					if parent == syntax.Unknown {
 						assignment = m.bindStringResultCopy(*proc, item, a)
 						if assignment == nil {
-							assignment = m.bindStringLocalAssignment(*proc, item, a)
+							assignment = m.bindStringLocalAssignment(owner, proc, item, a)
 						}
 					}
 				} else if strings.EqualFold(proc.Type.Text, "String") && possibleStringChain(item.Arithmetic, a.expression, proc.Name) {
 					if parent == syntax.Unknown {
 						var proof stringChainEvidence
-						assignment, proof = m.bindStringChain(*proc, item, a, len(out))
+						assignment, proof = m.bindStringChain(owner, proc, item, a, len(out))
 						if assignment != nil {
 							stringChains = append(stringChains, proof)
 						}

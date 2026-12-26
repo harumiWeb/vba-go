@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/harumiWeb/vba-go/internal/intrinsic"
 	"github.com/harumiWeb/vba-go/internal/source"
 	"github.com/harumiWeb/vba-go/internal/syntax"
 )
@@ -240,7 +241,7 @@ func retainStringLocalAssignments(dst *boundSourceEvidence) {
 				continue
 			}
 			fact := checkedStringAssignment(&dst.checks, item.Span)
-			if fact == nil || !reflect.DeepEqual(*fact, decision.proof.assignment()) {
+			if !decision.proof.matchesFact(fact) {
 				continue
 			}
 			switch decision.shape {
@@ -259,53 +260,78 @@ func retainStringLocalAssignments(dst *boundSourceEvidence) {
 	}
 }
 
-func (m *boundModule) bindStringLocalAssignment(proc, item syntax.Item, actual *ValueAssignment) *boundAssignment {
-	if m.original == nil || m.original.module.Source != m.source || proc.Span.Source() != m.source || item.Span.Source() != m.source {
-		return nil
+// Find the frozen statement in its owning Function. Only the single result
+// concatenation can pass a source recognizer in a child body.
+func (m *boundModule) originalStringConcatSite(owner *boundProcedure, item syntax.Item, children bool) (*syntax.Item, *syntax.Item) {
+	if m.original == nil || m.original.module.Source != m.source || item.Span.Source() != m.source {
+		return nil, nil
 	}
-	decision := m.original.checks.stringLocalAssignmentSource(proc, item)
-	if decision.kind != stringLocalProven {
-		return nil
+	proc, _ := originalProcedureAt(m.original.module, owner.id)
+	if proc == nil {
+		return nil, nil
 	}
-	switch decision.shape {
-	case stringLocalSingleConcat:
-		retained, exists := m.original.stringLocals[item.Span]
-		if !exists || retained != stringLocalEvidenceFromProof(decision.proof) {
-			return nil
+	var found *syntax.Item
+	var walk func([]syntax.Item) bool
+	walk = func(body []syntax.Item) bool {
+		for i := range body {
+			stmt := &body[i]
+			if stmt.Span == item.Span {
+				if found != nil || stmt.Kind != item.Kind || stmt.Name != item.Name || stmt.Value != item.Value || stmt.Grammar != item.Grammar {
+					return false
+				}
+				found = stmt
+			}
+			if children && (!walk(stmt.Body) || !walk(stmt.Alternative)) {
+				return false
+			}
 		}
-	case stringLocalFixedWrap:
-		retained, exists := m.original.stringResultWraps[item.Span]
-		if !exists || retained != stringLocalWrapEvidenceFromProof(decision.proof) {
-			return nil
-		}
-	default:
-		return nil
+		return true
 	}
-	return m.bindStringConcatAssignment(proc, item, decision.proof, actual)
+	if !walk(proc.Body) {
+		return nil, nil
+	}
+	return proc, found
 }
 
-// Bind only after source has independently established the ordered tree and
-// writable declaration. Keep both independently checked associations in the
-// comparison, including when preparation supplies the retained one.
-func (m *boundModule) bindStringConcatAssignment(proc, item syntax.Item, proof stringConcatProof, actual *ValueAssignment) *boundAssignment {
-	if m.original == nil || m.original.module.Source != m.source || proc.Span.Source() != m.source || item.Span.Source() != m.source ||
-		proof.destination.procedure != proc.Span || proof.destination.statement != item.Span ||
-		(proof.writable.id.role != boundLocalRole && proof.writable.id.role != boundResultRole) ||
-		actual == nil || !uniqueStringResultMember(m.original.module, proc) {
-		return nil
+func (m *boundModule) retainsStringLocalProof(proof stringConcatProof) bool {
+	switch proof.shape {
+	case stringLocalSingleConcat:
+		retained, exists := m.original.stringLocals[proof.destination.statement]
+		return exists && retained == stringLocalEvidenceFromProof(proof)
+	case stringLocalFixedWrap:
+		retained, exists := m.original.stringResultWraps[proof.destination.statement]
+		return exists && retained == stringLocalWrapEvidenceFromProof(proof)
+	default:
+		return false
 	}
-	expected := proof.assignment()
-	retainedFact := checkedStringAssignment(&m.original.checks, item.Span)
-	if retainedFact == nil || !reflect.DeepEqual(*actual, expected) || !reflect.DeepEqual(*retainedFact, expected) {
-		return nil
-	}
+}
 
-	owner := boundID{proof.destination.result.name.Span, boundProcedureRole}
+func (m *boundModule) bindStringLocalAssignment(owner *boundProcedure, proc *syntax.Item, item syntax.Item, actual *ValueAssignment) *boundAssignment {
+	original, stmt := m.originalStringConcatSite(owner, item, false)
+	if stmt == nil {
+		return nil
+	}
+	decision := m.original.checks.stringLocalAssignmentSource(*original, *stmt)
+	if decision.kind != stringLocalProven || !m.retainsStringLocalProof(decision.proof) {
+		return nil
+	}
+	return m.bindStringConcatAssignment(owner, proc, item, decision.proof, actual)
+}
+
+// Validate declarations even when no operand reads them. This check has no
+// operand position or checked use and does not produce or authorize a read.
+func (m *boundModule) validateStringConcatDeclarations(owner *boundProcedure, proc *syntax.Item, proof stringConcatProof) bool {
+	ownerID := boundID{proof.destination.result.name.Span, boundProcedureRole}
+	if owner.id != ownerID || owner.span != proof.destination.procedure || proc.Span != owner.span ||
+		proc.Name != proof.destination.result.name || proc.Type != proof.destination.result.typ ||
+		owner.result != proof.destination.result.id || !uniqueStringResultMember(m.original.module, *proc) {
+		return false
+	}
 	originalSymbols := boundSymbols(m.original.module)
 	header := proof.destination.result
-	header.id = owner
-	if !header.matches(m, owner, proof.destination.private) || !reflect.DeepEqual(m.symbols[owner], originalSymbols[owner]) {
-		return nil
+	header.id = ownerID
+	if !header.matches(m, ownerID, proof.destination.private) || !sameBoundSymbol(m.symbols[ownerID], originalSymbols[ownerID]) {
+		return false
 	}
 	decls := []longLocalDeclaration{proof.destination.result, proof.destination.formal, proof.writable}
 	for i := uint8(0); i < proof.count; i++ {
@@ -320,35 +346,112 @@ func (m *boundModule) bindStringConcatAssignment(proc, item syntax.Item, proof s
 			continue
 		}
 		seen[declaration.id] = true
-		if !declaration.matches(m, owner, false) || !reflect.DeepEqual(m.symbols[declaration.id], originalSymbols[declaration.id]) {
-			return nil
+		if !sameBoundSymbol(m.symbols[declaration.id], originalSymbols[declaration.id]) {
+			return false
 		}
-		if declaration.id.role != boundResultRole && boundStorage(m.symbols, declaration.name) != declaration.id {
-			return nil
+		if declaration.id.role == boundResultRole {
+			if !declaration.matches(m, ownerID, false) {
+				return false
+			}
+		} else if _, ok := matchDeclaredStorage(m.symbols, owner, proc, declaration.name, declaration, 0); !ok {
+			return false
 		}
 	}
 	if proof.shape == stringLocalFixedWrap {
 		for id, symbol := range m.symbols {
-			if symbol.owner != owner || (id.role != boundLocalRole && id.role != boundParameterRole && id.role != boundResultRole) {
+			if symbol.owner != ownerID || (id.role != boundLocalRole && id.role != boundParameterRole && id.role != boundResultRole) {
 				continue
 			}
 			for _, declaration := range decls {
 				if id != declaration.id && strings.EqualFold(symbol.name.Text, declaration.name.Text) {
-					return nil
+					return false
 				}
 			}
 		}
 	}
-	context := stringResultRoot
-	if proof.shape == stringLocalFixedWrap || proof.shape == stringResultDoubleConcat {
-		context = stringChainRoot
+	return true
+}
+
+type stringConcatBinding struct {
+	proof *stringConcatProof
+	owner *boundProcedure
+	proc  *syntax.Item
+}
+
+func (m *boundModule) bindStringConcatAssignment(owner *boundProcedure, proc *syntax.Item, item syntax.Item, proof stringConcatProof, actual *ValueAssignment) *boundAssignment {
+	retained := checkedStringAssignment(&m.original.checks, item.Span)
+	if proof.destination.statement != item.Span || !proof.matchesFact(actual) || !proof.matchesFact(retained) ||
+		!m.validateStringConcatDeclarations(owner, proc, proof) {
+		return nil
 	}
-	value, ok := makeBoundOperand(actual.expression, m.symbols, resultContext{header: proc.Name, raw: item.Arithmetic, mode: context, resultType: proof.destination.result.typ})
+	mode := stringResultRoot
+	if proof.shape == stringLocalFixedWrap || proof.shape == stringResultDoubleConcat {
+		mode = stringChainRoot
+	}
+	binding := stringConcatBinding{proof: &proof, owner: owner, proc: proc}
+	value, ok := makeBoundOperand(actual.expression, m.symbols, resultContext{
+		header: proc.Name, raw: item.Arithmetic, mode: mode, concat: &binding, position: proof.root,
+	})
 	if !ok {
 		return nil
 	}
-	dst := typedResultDestination{owner, proof.writable, proof.destination.target}
+	dst := typedResultDestination{owner.id, proof.writable, proof.destination.target}
 	return dst.bindLet(m, actual, value)
+}
+
+func (n stringConcatNode) matchesChecked(e *checkedExpression) bool {
+	result := boundID{}
+	if n.role == stringConcatResult {
+		result = n.declaration.id
+	}
+	return e != nil && e.kind == n.kind && e.site == n.site && e.operator == n.operator && e.typ == n.typ &&
+		e.declaration == n.declaration.name && e.result == result &&
+		e.stringComparison == "" && e.operandType == "" && e.operand == nil && e.call == nil &&
+		e.intrinsic == intrinsic.Invalid && e.arguments == nil && e.array == nil && e.arrayBound == nil &&
+		(e.left != nil) == (n.left >= 0) && (e.right != nil) == (n.right >= 0)
+}
+
+func (p *stringConcatProof) matchesCheckedTree(index uint8, e *checkedExpression) bool {
+	n := p.nodes[index]
+	return n.matchesChecked(e) && (n.left < 0 ||
+		p.matchesCheckedTree(uint8(n.left), e.left) && p.matchesCheckedTree(uint8(n.right), e.right))
+}
+
+func (p *stringConcatProof) matchesFact(a *ValueAssignment) bool {
+	if a == nil || p.count == 0 || !p.matchesCheckedTree(p.root, a.expression) {
+		return false
+	}
+	head := *a
+	head.expression = nil
+	return head == p.assignmentHead()
+}
+
+func (p *stringConcatProof) matchesBoundTree(index uint8, value boundValue) bool {
+	n := p.nodes[index]
+	binary := value.binary
+	value.binary = nil
+	read := declaredRead{use: n.site, declaration: n.declaration, typ: n.typ}
+	if !read.matchesBoundLeaf(value) {
+		return false
+	}
+	if n.left < 0 {
+		return binary == nil
+	}
+	identity := letConversion{"String", "String"}
+	return binary != nil && binary.operator == n.operator && binary.stringComparison == "" &&
+		binary.leftConversion == identity && binary.rightConversion == identity &&
+		p.matchesBoundTree(uint8(n.left), binary.left) && p.matchesBoundTree(uint8(n.right), binary.right)
+}
+
+func (m *boundModule) matchesStringConcatAssignment(owner *boundProcedure, proc *syntax.Item, proof stringConcatProof, retained *ValueAssignment, actual *boundAssignment) bool {
+	if actual == nil || actual.integer != nil || !proof.matchesFact(actual.association) ||
+		!proof.matchesFact(retained) || !m.validateStringConcatDeclarations(owner, proc, proof) {
+		return false
+	}
+	dst := typedResultDestination{owner.id, proof.writable, proof.destination.target}
+	return dst.matchesLet(m, actual.association, "String") &&
+		actual.target == (boundLocation{id: proof.writable.id, site: proof.destination.target, typ: "String"}) &&
+		actual.conversion == (letConversion{"String", "String"}) && proof.matchesBoundTree(proof.root, actual.value)
 }
 
 func (r *Result) proveStringLocalAssignment(proc, item syntax.Item, destination stringLocalDestination, shape stringConcatShape) (stringConcatProof, bool) {
@@ -458,10 +561,16 @@ func (p stringConcatProof) assignment() ValueAssignment {
 		}
 		facts[i] = fact
 	}
+	a := p.assignmentHead()
+	a.expression = facts[p.root]
+	return a
+}
+
+func (p *stringConcatProof) assignmentHead() ValueAssignment {
 	target := p.writable
 	return ValueAssignment{Span: p.destination.statement, Target: p.destination.target,
 		Declaration: target.name, TargetType: target.typ, FunctionResult: target.id.role == boundResultRole,
-		Value: p.nodes[p.root].site, SourceType: "String", expression: facts[p.root]}
+		Value: p.nodes[p.root].site, SourceType: "String"}
 }
 
 func stringLocalNodes3(p stringConcatProof) [3]stringChainNode {

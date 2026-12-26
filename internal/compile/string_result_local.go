@@ -234,8 +234,6 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 				len(proc.parameters) != 1 || localProof.formal.id != proc.parameters[0] {
 				return fail(item.Span)
 			}
-			projected := localDecision.proof.assignment()
-			expected = m.bindStringLocalAssignment(*raw, item, &projected)
 			localProofs[item.Span] = localProof
 		case isWrap:
 			retained, exists := m.original.stringResultWraps[item.Span]
@@ -244,35 +242,37 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 				len(proc.parameters) != 1 || wrapProof.formal.id != proc.parameters[0] {
 				return fail(item.Span)
 			}
-			projected := localDecision.proof.assignment()
-			expected = m.bindStringLocalAssignment(*raw, item, &projected)
 			wrapProofs[item.Span] = wrapProof
 		case isChain:
-			var proof stringChainEvidence
-			projected := chainProof.assignment()
-			expected, proof = m.bindStringChain(*raw, item, &projected, index)
+			proof := stringChainEvidenceFromProof(chainProof)
+			proof.index = index
 			if chainIndex >= len(proc.stringChains) || proc.stringChains[chainIndex] != proof || !proof.uniqueNames(m, proc.id) {
 				return fail(item.Span)
 			}
 			chainIndex++
 		}
-		if expected == nil {
-			return fail(item.Span)
-		}
 		if index >= len(proc.operations) {
 			return fail(item.Span)
 		}
 		op := proc.operations[index]
-		if op.span != item.Span || boundOperationPayloadCount(op) != 1 ||
-			op.assignment == nil || !reflect.DeepEqual(op.assignment, expected) {
+		if op.span != item.Span || boundOperationPayloadCount(op) != 1 || op.assignment == nil {
 			return fail(item.Span)
 		}
 		if isCopy {
-			if !copyProof.matchesAssignment(op.assignment.association) ||
+			if expected == nil || !reflect.DeepEqual(op.assignment, expected) ||
+				!copyProof.matchesAssignment(op.assignment.association) ||
 				!copyProof.read().matchesBoundLeaf(op.assignment.value) || op.assignment.target != expected.target {
 				return fail(item.Span)
 			}
 			copyProofs[item.Span] = copyProof
+		} else {
+			proof := localDecision.proof
+			if isChain {
+				proof = chainProof
+			}
+			if !m.matchesStringConcatAssignment(proc, raw, proof, checked, op.assignment) {
+				return fail(item.Span)
+			}
 		}
 		expectedOps[item.Span] = index
 		if isWrap && wraps != nil {
@@ -387,7 +387,8 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 			}
 		}
 		fact := checkedStringAssignment(&m.original.checks, span)
-		if !exists || proof != retained || fact == nil || !reflect.DeepEqual(*fact, proof.assignment()) {
+		tree := stringLocalProofFromNodes(proof.stringLocalDestination, stringLocalFixedWrap, proof.grammar, proof.nodes[:])
+		if !exists || proof != retained || !tree.matchesFact(fact) {
 			return fail(span)
 		}
 		wrapOrigins[span], wrapOrigins[proof.nodes[4].site.Span] = span, span

@@ -1,7 +1,6 @@
 package compile
 
 import (
-	"reflect"
 	"slices"
 	"strings"
 
@@ -139,7 +138,7 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 	// passing mode and source snapshot; no invented same-span local is a result.
 	originalSymbols := boundSymbols(m.original.module)
 	for id, symbol := range originalSymbols {
-		if symbol.owner == p.id && !reflect.DeepEqual(m.symbols[id], symbol) {
+		if symbol.owner == p.id && !sameBoundSymbol(m.symbols[id], symbol) {
 			return fail(symbol.name.Span)
 		}
 	}
@@ -227,18 +226,14 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 				continue
 			}
 			checked := checkedStringAssignment(&m.original.checks, item.Span)
-			if checked == nil || consumed[item.Span] || op.assignment == nil || !reflect.DeepEqual(op.assignment.association, checked) {
+			if checked == nil || consumed[item.Span] || op.assignment == nil {
 				return fail(item.Span)
 			}
 			consumed[item.Span] = true
 			if !checked.FunctionResult {
 				decision := m.original.checks.stringLocalAssignmentSource(*proc, item)
-				if decision.kind != stringLocalProven {
-					return fail(item.Span)
-				}
-				projected := decision.proof.assignment()
-				expected := m.bindStringLocalAssignment(*proc, item, &projected)
-				if expected == nil || !reflect.DeepEqual(op.assignment, expected) {
+				if decision.kind != stringLocalProven || !m.retainsStringLocalProof(decision.proof) ||
+					!m.matchesStringConcatAssignment(p, proc, decision.proof, checked, op.assignment) {
 					return fail(item.Span)
 				}
 				continue
@@ -247,23 +242,13 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 				// Reconstruct from independent source and checked snapshots at
 				// this exact source-body position, not from an optional marker.
 				proof, ok := m.original.checks.stringChainProof(*proc, item)
-				if !ok {
-					return fail(item.Span)
-				}
-				projected := proof.assignment()
-				expected, _ := m.bindStringChain(*proc, item, &projected, index-1)
-				if expected == nil || !reflect.DeepEqual(*op.assignment, *expected) {
+				if !ok || !m.matchesStringConcatAssignment(p, proc, proof, checked, op.assignment) {
 					return fail(item.Span)
 				}
 				continue
 			}
 			proof, ok := m.original.checks.stringResultConcat(*proc, item)
-			if !ok {
-				return fail(item.Span)
-			}
-			projected := proof.assignment()
-			expected := m.bindStringConcatAssignment(*proc, item, proof, &projected)
-			if expected == nil || !reflect.DeepEqual(op.assignment, expected) {
+			if !ok || !m.matchesStringConcatAssignment(p, proc, proof, checked, op.assignment) {
 				return fail(item.Span)
 			}
 		}
@@ -395,13 +380,14 @@ func uniqueStringResultMember(module syntax.Module, proc syntax.Item) bool {
 	return count == 1
 }
 
-func (m *boundModule) bindStringResultConcat(proc, item syntax.Item, actual *ValueAssignment) *boundAssignment {
-	if m.original == nil {
+func (m *boundModule) bindStringResultConcat(owner *boundProcedure, proc *syntax.Item, item syntax.Item, actual *ValueAssignment) *boundAssignment {
+	original, stmt := m.originalStringConcatSite(owner, item, true)
+	if stmt == nil {
 		return nil
 	}
-	proof, ok := m.original.checks.stringResultConcat(proc, item)
+	proof, ok := m.original.checks.stringResultConcat(*original, *stmt)
 	if !ok {
 		return nil
 	}
-	return m.bindStringConcatAssignment(proc, item, proof, actual)
+	return m.bindStringConcatAssignment(owner, proc, item, proof, actual)
 }

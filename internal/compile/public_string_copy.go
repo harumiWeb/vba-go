@@ -223,7 +223,7 @@ func (p publicStringCopyEvidence) matchesSymbols(actual, original map[boundID]bo
 	for _, id := range []boundID{p.owner, {p.header.Span, boundResultRole}, p.parameter, p.destination} {
 		symbol, exists := actual[id]
 		expected, known := original[id]
-		if !exists || !known || symbol.owner != p.owner || !samePublicStringCopySymbol(symbol, expected) {
+		if !exists || !known || symbol.owner != p.owner || !sameBoundSymbol(symbol, expected) {
 			return false
 		}
 	}
@@ -232,7 +232,7 @@ func (p publicStringCopyEvidence) matchesSymbols(actual, original map[boundID]bo
 
 // Value equality preserves the snapshot in each ID and atom. Compare array
 // bounds elementwise while preserving the distinction between nil and empty.
-func samePublicStringCopySymbol(actual, original boundSymbol) bool {
+func sameBoundSymbol(actual, original boundSymbol) bool {
 	return actual.id == original.id && actual.name == original.name && actual.typ == original.typ &&
 		actual.owner == original.owner && actual.kind == original.kind && actual.passingMode == original.passingMode &&
 		actual.passing == original.passing && actual.optional == original.optional && actual.defaultValue == original.defaultValue &&
@@ -280,8 +280,8 @@ func retainPublicStringCopies(dst *boundSourceEvidence) {
 }
 
 // The frozen owner is looked up by its declaration ID, independently of
-// the caller's normalized procedure and of the retained copy map.
-func originalPublicStringCopyOwner(module syntax.Module, id boundID) (proc, duplicate *syntax.Item) {
+// the caller's normalized procedure and of any retained proof map.
+func originalProcedureAt(module syntax.Module, id boundID) (proc, duplicate *syntax.Item) {
 	for i := range module.Items {
 		item := &module.Items[i]
 		if (boundID{item.Name.Span, boundProcedureRole}) == id {
@@ -298,7 +298,7 @@ func (m *boundModule) bindPublicStringCopy(owner *boundProcedure, proc, item syn
 	if m.original == nil || m.original.module.Source != m.source || proc.Span.Source() != m.source || actual == nil {
 		return nil
 	}
-	raw, _ := originalPublicStringCopyOwner(m.original.module, owner.id)
+	raw, _ := originalProcedureAt(m.original.module, owner.id)
 	if raw == nil || !uniqueStringResultMember(m.original.module, *raw) {
 		return nil
 	}
@@ -330,21 +330,10 @@ func (m *boundModule) bindPublicStringCopy(owner *boundProcedure, proc, item syn
 func (p publicStringCopyEvidence) bindFormalRead(m *boundModule, owner *boundProcedure, proc syntax.Item, actual *ValueAssignment) (boundValue, bool) {
 	if *actual != p.assignment() || owner.id != p.owner || owner.span != p.procedure ||
 		owner.result != (boundID{p.header.Span, boundResultRole}) ||
-		p.formalIndex >= len(proc.Parameters) || p.formalIndex >= len(owner.parameters) {
+		p.parameter.role != boundParameterRole {
 		return boundValue{}, false
 	}
-	formal := proc.Parameters[p.formalIndex]
-	id := owner.parameters[p.formalIndex]
-	if !requiredScalarByVal(formal) || formal.Name != actual.SourceDeclaration || id.role != boundParameterRole ||
-		id != (boundID{formal.Name.Span, boundParameterRole}) || boundStorage(m.symbols, actual.SourceDeclaration) != id {
-		return boundValue{}, false
-	}
-	return p.read().bind(m.symbols, declaredRead{
-		use:         actual.Value,
-		declaration: longLocalDeclaration{id: id, name: actual.SourceDeclaration, typ: formal.Type, passing: formal.Passing},
-		owner:       owner.id,
-		typ:         actual.SourceType,
-	})
+	return p.read().bindStorage(m.symbols, owner, &proc, p.formalIndex, actual.Value, actual.SourceDeclaration, actual.SourceType)
 }
 
 func (p publicStringCopyEvidence) matchesOperation(op boundOperation) bool {
@@ -375,7 +364,7 @@ func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure) 
 	}
 	consumed := make(map[source.Span]publicStringCopyEvidence)
 	if m.original != nil {
-		raw, duplicate := originalPublicStringCopyOwner(m.original.module, proc.id)
+		raw, duplicate := originalProcedureAt(m.original.module, proc.id)
 		if duplicate != nil {
 			return fail(duplicate.Span)
 		}

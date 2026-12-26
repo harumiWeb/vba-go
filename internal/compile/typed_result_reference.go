@@ -30,6 +30,48 @@ func (read declaredRead) bind(symbols map[boundID]boundSymbol, actual declaredRe
 	return boundValue{site: actual.use, typ: actual.typ, declaration: actual.declaration.id}, true
 }
 
+// Match the storage selected by the actual declaration atom. The source proof
+// supplies the expected identity and establishes local declaration order.
+func matchDeclaredStorage(symbols map[boundID]boundSymbol, owner *boundProcedure, proc *syntax.Item, selected syntax.Atom, expected longLocalDeclaration, formalIndex int) (boundSymbol, bool) {
+	id := boundStorage(symbols, selected)
+	if id != expected.id || selected != expected.name || !expected.matchesSymbol(symbols, owner.id, false) {
+		return boundSymbol{}, false
+	}
+	symbol := symbols[id]
+	switch id.role {
+	case boundParameterRole:
+		if formalIndex < 0 || formalIndex >= len(owner.parameters) || formalIndex >= len(proc.Parameters) ||
+			owner.parameters[formalIndex] != id {
+			return boundSymbol{}, false
+		}
+		formal := proc.Parameters[formalIndex]
+		if formal.Kind != symbol.kind || formal.Name != selected || formal.Type != symbol.typ ||
+			formal.Passing != symbol.passing || !requiredScalarByVal(formal) {
+			return boundSymbol{}, false
+		}
+	case boundLocalRole:
+		if symbol.passing != (syntax.Atom{}) {
+			return boundSymbol{}, false
+		}
+	default:
+		return boundSymbol{}, false
+	}
+	return symbol, true
+}
+
+func (read declaredRead) bindStorage(symbols map[boundID]boundSymbol, owner *boundProcedure, proc *syntax.Item, formalIndex int, use, selected syntax.Atom, typ string) (boundValue, bool) {
+	symbol, ok := matchDeclaredStorage(symbols, owner, proc, selected, read.declaration, formalIndex)
+	if !ok {
+		return boundValue{}, false
+	}
+	return read.bind(symbols, declaredRead{
+		use:         use,
+		declaration: longLocalDeclaration{id: symbol.id, name: selected, typ: symbol.typ, passing: symbol.passing},
+		owner:       symbol.owner,
+		typ:         typ,
+	})
+}
+
 // Result reads additionally require a complete checked NameExpression and
 // the specific result ID, which cannot be looked up through ordinary storage.
 type typedResultRead struct{ declaredRead }
@@ -121,20 +163,24 @@ type typedResultDestination struct {
 	use         syntax.Atom
 }
 
-func (dst typedResultDestination) bindLet(m *boundModule, actual *ValueAssignment, value boundValue) *boundAssignment {
+func (dst typedResultDestination) matchesLet(m *boundModule, actual *ValueAssignment, typ string) bool {
 	d := dst.declaration
 	start, end := actual.Span.Bounds()
-	if actual.Span.Source() != m.source || d.name.Span.Source() != m.source || d.typ.Span.Source() != m.source ||
-		!longLocalToken(m.source, dst.use, start, end) || !strings.EqualFold(dst.use.Text, d.name.Text) ||
-		!d.matchesSymbol(m.symbols, dst.owner, false) || actual.Declaration != d.name || actual.Target != dst.use ||
-		actual.TargetType != d.typ || actual.arrayTarget != nil ||
-		actual.FunctionResult != (d.id.role == boundResultRole) ||
-		(d.id.role != boundResultRole && (d.id.role != boundLocalRole || boundStorage(m.symbols, d.name) != d.id)) ||
-		actual.SourceType != value.typ || !strings.EqualFold(d.typ.Text, value.typ) {
+	return actual.Span.Source() == m.source && d.name.Span.Source() == m.source && d.typ.Span.Source() == m.source &&
+		longLocalToken(m.source, dst.use, start, end) && strings.EqualFold(dst.use.Text, d.name.Text) &&
+		d.matchesSymbol(m.symbols, dst.owner, false) && actual.Declaration == d.name && actual.Target == dst.use &&
+		actual.TargetType == d.typ && actual.arrayTarget == nil &&
+		actual.FunctionResult == (d.id.role == boundResultRole) &&
+		(d.id.role == boundResultRole || d.id.role == boundLocalRole && boundStorage(m.symbols, d.name) == d.id) &&
+		actual.SourceType == typ && strings.EqualFold(d.typ.Text, typ)
+}
+
+func (dst typedResultDestination) bindLet(m *boundModule, actual *ValueAssignment, value boundValue) *boundAssignment {
+	if !dst.matchesLet(m, actual, value.typ) {
 		return nil
 	}
 	return &boundAssignment{
-		target:      boundLocation{id: d.id, site: dst.use, typ: value.typ},
+		target:      boundLocation{id: dst.declaration.id, site: dst.use, typ: value.typ},
 		value:       value,
 		association: actual,
 		conversion:  letConversion{value.typ, value.typ},
