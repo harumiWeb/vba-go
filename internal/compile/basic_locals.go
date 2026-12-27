@@ -157,28 +157,8 @@ func checkBasicLocalAssignment(r *Result, proc, item syntax.Item, parent syntax.
 }
 
 func precedingLongLocal(proc, assignment syntax.Item, name string) (syntax.Item, bool) {
-	if proc.Kind == syntax.Function && strings.EqualFold(proc.Name.Text, name) {
-		return syntax.Item{}, false
-	}
-	for _, parameter := range proc.Parameters {
-		if strings.EqualFold(parameter.Name.Text, name) {
-			return syntax.Item{}, false
-		}
-	}
-	var found syntax.Item
-	count := 0
-	start, _ := assignment.Span.Bounds()
-	for _, item := range proc.Body {
-		if syntax.UnverifiedScope(item) {
-			return syntax.Item{}, false
-		}
-		if item.Kind == syntax.Local && strings.EqualFold(item.Name.Text, name) {
-			found = item
-			count++
-		}
-	}
-	localStart, _ := found.Span.Bounds()
-	return found, count == 1 && localStart < start && strings.EqualFold(found.Type.Text, "Long")
+	candidate, ok := precedingLocal(proc, assignment, name)
+	return candidate, ok && strings.EqualFold(candidate.Type.Text, "Long")
 }
 
 // assignmentBasicBinding reuses the unique String binding for the selected
