@@ -73,6 +73,16 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 		if err := m.validateSelectorCalls(procedure); err != nil {
 			return err
 		}
+		if m.symbols[procedure.id].kind == syntax.Function {
+			if err := m.validateStringResultPreparation(procedure); err != nil {
+				return err
+			}
+		} else if err := m.validateStringLocalPreparation(procedure); err != nil {
+			return err
+		}
+		if err := m.validateLongLocals(procedure); err != nil {
+			return err
+		}
 		if seen[procedure.id] {
 			return nil
 		}
@@ -286,7 +296,7 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 	if err := m.validateTrimActualPreparation(proc); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := m.validatePublicStringCopyPreparation(proc); err != nil {
+	if err := m.validatePublicStringCopyPreparation(proc, false); err != nil {
 		return nil, nil, nil, err
 	}
 	// Formal-origin Case identity has its own original site. Validate it
@@ -447,10 +457,11 @@ func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Lo
 	if err := m.validateTrimActualPreparation(proc); err != nil {
 		return nil, err
 	}
-	if err := m.validateStringLocalPreparation(proc); err != nil {
+	wraps := make(map[int]source.Span)
+	if err := m.validateStringResultLocalProofBijection(proc, wraps); err != nil {
 		return nil, err
 	}
-	if err := m.validatePublicStringCopyPreparation(proc); err != nil {
+	if err := m.validatePublicStringCopyPreparation(proc, true); err != nil {
 		return nil, err
 	}
 	if err := m.validateFormalSelectorPreparation(proc); err != nil {
@@ -468,7 +479,7 @@ func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Lo
 	if err := m.validateLongLocals(proc); err != nil {
 		return nil, err
 	}
-	if err := m.validateStringChains(proc); err != nil {
+	if err := m.validateStringChains(proc, wraps); err != nil {
 		return nil, err
 	}
 	locations := make(map[boundID]vm.Location)

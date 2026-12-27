@@ -95,5 +95,48 @@
       "binary distribution/license closure"
     ],
     "failed_setup_attempts": "Retained separately; not counted as successful product executions."
+  },
+  "trim_sides_actual_profile": {
+    "intrinsics": [
+      "Trim$",
+      "LTrim$",
+      "RTrim$"
+    ],
+    "scope": "Existing direct whole-RHS Private scalar ByVal String-to-Long helper with one positional leaf actual and existing Long destination; source-derived closed IDs.",
+    "evidence": "Self-authored normal-source tests; 0 new Microsoft observations; candidate independent review, remote CI and OS validation remain separate.",
+    "provenance": "internal/compile/testdata/trim-sides-actual.provenance.json"
+  },
+  "item460_string_result_copy_candidate": {
+    "base_commit": "325f8c2c5acf42052728f80c6f2c0bb18de0ad4f",
+    "profile": "Direct syntax.Assignment or normalized Let, bare same-Function String result to a distinct preceding unique scalar String local; one required explicit scalar ByVal String parameter.",
+    "corpus": {
+      "source_count": 12,
+      "pair_count": 18,
+      "layers": ["Basic API", "Runtime API", "normal CLI"],
+      "newly_supported_pairs": 12,
+      "existing_success_pairs_preserved": 2,
+      "negative_pairs_remaining_unsupported": 4
+    },
+    "evidence": "Self-authored normal VBA, fixed T325 baseline versus local candidate; typed API value and CLI text kept separate.",
+    "microsoft_observation_records": 0,
+    "provenance": "internal/compile/testdata/string-result-copy.provenance.json",
+    "unverified": ["independent review", "candidate remote CI", "Windows/macOS", "new Microsoft Excel observations", "extra internal resilience", "performance", "token and cost"]
+
+  },
+  "string_result_literal_wrap_profile": {
+    "issue": 26,
+    "base_commit": "66ee789b8cbdf1276d05ca5e2a52880b43c703df",
+    "profile": "Direct whole RHS, two left-associated concatenations, ordinary literals around one bare owning String result, distinct preceding unique scalar String local, one required explicit scalar ByVal String parameter.",
+    "baseline_source_count": 12,
+    "baseline_pair_count": 24,
+    "microsoft_observation_records": 0
+  },
+  "long_result_copy_profile": {
+    "issue": 27,
+    "base_commit": "ba82816a156d64255bbe3507dbe3fca113c818cf",
+    "profile": "Direct whole Assignment or normalized Let from the bare owning Long result into a distinct preceding unique scalar Long local, in an explicit Public entry with required scalar ByVal String then ByVal Long.",
+    "baseline_source_count": 12,
+    "baseline_pair_count": 24,
+    "microsoft_observation_records": 0
   }
 }
