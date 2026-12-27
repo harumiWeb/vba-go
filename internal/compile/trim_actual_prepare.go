@@ -97,28 +97,29 @@ func (m *boundModule) validateTrimActualPreparation(proc *boundProcedure) error 
 		}
 		return span
 	}
-	var first source.Span
-	found := false
+	var firstDiagnostic, firstPosition source.Span
+	found, positioned := false, false
+	consider := func(diagnostic, position source.Span) {
+		located := trimContains(proc.span, position)
+		if !found || located && (!positioned || earlierArithmeticSpan(position, firstPosition)) {
+			firstDiagnostic, firstPosition = diagnostic, position
+			found, positioned = true, located
+		}
+	}
 	for _, order := range [][]source.Span{rawOrder, checkedOrder} {
 		for _, span := range order {
 			if uses[span].call == nil {
-				span = site(span)
-				if !found || earlierArithmeticSpan(span, first) {
-					first, found = span, true
-				}
+				consider(span, span)
 			}
 		}
 	}
 	if m.original != nil {
-		for _, span := range m.original.trimCheckedResidue[proc.id] {
-			span = site(span)
-			if !found || earlierArithmeticSpan(span, first) {
-				first, found = span, true
-			}
+		for _, residue := range m.original.trimCheckedResidue[proc.id] {
+			consider(residue.diagnostic, residue.position)
 		}
 	}
 	if found {
-		return fail(first)
+		return fail(site(firstDiagnostic))
 	}
 	for _, receipt := range proc.trimActuals {
 		if !uses[receipt.statement].consumed {

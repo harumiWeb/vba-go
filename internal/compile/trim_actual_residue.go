@@ -1,7 +1,6 @@
 package compile
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/intrinsic"
@@ -12,6 +11,11 @@ import (
 type trimSourceOwner struct {
 	id   boundID
 	span source.Span
+}
+
+type trimCheckedResidue struct {
+	diagnostic source.Span
+	position   source.Span // Original location for ordering, even if the diagnostic needs a fallback.
 }
 
 func trimContains(outer, inner source.Span) bool {
@@ -73,19 +77,29 @@ func unmatchedTrimCheckedCall(c *Call) bool {
 // residue. Conflicting or absent owners are kept for the module-level fallback.
 func (dst *boundSourceEvidence) recordTrimCheckedResidue(owners []trimSourceOwner, diagnostic source.Span, related ...source.Span) {
 	var owner boundID
+	residue := trimCheckedResidue{diagnostic: diagnostic}
 	for _, original := range owners {
-		if !trimContains(original.span, diagnostic) &&
-			!slices.ContainsFunc(related, func(span source.Span) bool { return trimContains(original.span, span) }) {
-			continue
+		position := diagnostic
+		if !trimContains(original.span, position) {
+			position = source.Span{}
+			for _, span := range related {
+				if trimContains(original.span, span) &&
+					(!position.HasLocation() || earlierArithmeticSpan(span, position)) {
+					position = span
+				}
+			}
+			if !position.HasLocation() {
+				continue
+			}
 		}
 		if owner != (boundID{}) {
-			owner = boundID{}
+			owner, residue.position = boundID{}, source.Span{}
 			break
 		}
-		owner = original.id
+		owner, residue.position = original.id, position
 	}
 	if dst.trimCheckedResidue == nil {
-		dst.trimCheckedResidue = make(map[boundID][]source.Span)
+		dst.trimCheckedResidue = make(map[boundID][]trimCheckedResidue)
 	}
-	dst.trimCheckedResidue[owner] = append(dst.trimCheckedResidue[owner], diagnostic)
+	dst.trimCheckedResidue[owner] = append(dst.trimCheckedResidue[owner], residue)
 }

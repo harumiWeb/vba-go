@@ -25,7 +25,7 @@ type boundSourceEvidence struct {
 	trimActualOrder    map[boundID][]source.Span
 	trimChecks         map[source.Span]trimActualChecks
 	trimCheckedOrder   map[boundID][]source.Span
-	trimCheckedResidue map[boundID][]source.Span
+	trimCheckedResidue map[boundID][]trimCheckedResidue
 	trimFormals        map[boundID]syntax.Item
 }
 
