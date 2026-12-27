@@ -18,6 +18,7 @@ type boundSourceEvidence struct {
 	formalCalls        []selectorSourceCall
 	publicCopies       map[source.Span]publicStringCopyEvidence
 	stringResultCopies map[source.Span]stringResultCopyEvidence
+	stringConcatSites  map[boundID][]stringResultConcatSite
 	stringLocals       map[source.Span]stringLocalEvidence
 	stringResultWraps  map[source.Span]stringResultWrapEvidence
 	trimActuals        map[source.Span]trimActualEvidence
@@ -35,7 +36,7 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 			proc.Body = cloneLongLocalItems(proc.Body)
 		}
 	}
-	proof := &boundSourceEvidence{module: module, checks: Result{
+	proof := &boundSourceEvidence{module: module, stringConcatSites: r.stringResultConcatSites, checks: Result{
 		sourceModule:       module,
 		stringLocalSites:   cloneStringLocalDirectSites(r.stringLocalSites),
 		moduleNames:        r.moduleNames,
@@ -94,6 +95,31 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 		}
 	}
 	return proof
+}
+
+// The checker and the assembler capture these source coordinates separately.
+// The source ordinal excludes Local declarations but is not an operation index.
+type stringResultConcatSite struct {
+	statement source.Span
+	position  directStatementPosition
+	path      []resultArithmeticBranch
+}
+
+type stringResultConcatReceipt struct {
+	stringResultConcatSite
+	owner      boundID
+	operation  int
+	assignment *boundAssignment
+}
+
+func (r *Result) rememberStringResultConcat(proc, item syntax.Item, position directStatementPosition, path []resultArithmeticBranch) {
+	if r.stringResultConcatSites == nil {
+		r.stringResultConcatSites = make(map[boundID][]stringResultConcatSite)
+	}
+	owner := boundID{proc.Name.Span, boundProcedureRole}
+	// These source records are complete before assembly and read-only thereafter.
+	r.stringResultConcatSites[owner] = append(r.stringResultConcatSites[owner],
+		stringResultConcatSite{item.Span, position, slices.Clone(path)})
 }
 
 // Copy only the depth admitted by the finite String result contracts.

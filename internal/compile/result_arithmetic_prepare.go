@@ -16,6 +16,12 @@ type resultArithmeticUse struct {
 	consumed bool
 }
 
+type directStringConcatUse struct {
+	site     *stringResultConcatSite
+	receipt  *stringResultConcatReceipt
+	consumed bool
+}
+
 type resultArithmeticPreparation struct {
 	module         *boundModule
 	proc           *boundProcedure
@@ -23,6 +29,7 @@ type resultArithmeticPreparation struct {
 	cases          map[source.Span]bool
 	stringReads    map[source.Span]*boundAssignment
 	originalString *syntax.Item
+	stringConcats  map[source.Span]directStringConcatUse
 	failure        source.Span
 }
 
@@ -39,7 +46,7 @@ func (p *resultArithmeticPreparation) index() {
 	m, proc := p.module, p.proc
 	e := &m.resultArithmetic
 	statements, facts, receipts := e.sources[proc.id], e.checked[proc.id], e.receipts[proc.id]
-	if len(statements)+len(facts)+len(receipts) == 0 && p.originalString == nil {
+	if len(statements)+len(facts)+len(receipts)+len(p.stringConcats) == 0 {
 		return
 	}
 	p.uses = make(map[source.Span]*resultArithmeticUse, len(statements))
@@ -75,6 +82,36 @@ func (p *resultArithmeticPreparation) index() {
 			continue
 		}
 		u.receipt = r
+	}
+}
+
+func (p *resultArithmeticPreparation) indexStringConcats() {
+	var sites []stringResultConcatSite
+	if p.module.original != nil {
+		sites = p.module.original.stringConcatSites[p.proc.id]
+	}
+	receipts := p.proc.stringConcats
+	if len(sites)+len(receipts) == 0 {
+		return
+	}
+	p.stringConcats = make(map[source.Span]directStringConcatUse, len(sites))
+	for i := range sites {
+		s := &sites[i]
+		if _, duplicate := p.stringConcats[s.statement]; duplicate {
+			p.fail(s.statement)
+		}
+		p.stringConcats[s.statement] = directStringConcatUse{site: s}
+	}
+	for i := range receipts {
+		r := &receipts[i]
+		u := p.stringConcats[r.statement]
+		if u.site == nil || u.receipt != nil || r.owner != p.proc.id || r.operation < 0 ||
+			r.position != u.site.position || !slices.Equal(r.path, u.site.path) {
+			p.fail(r.statement)
+			continue
+		}
+		u.receipt = r
+		p.stringConcats[r.statement] = u
 	}
 }
 
@@ -121,10 +158,17 @@ func (p *resultArithmeticPreparation) visitExpressions(op boundOperation, scanRH
 }
 
 func (p *resultArithmeticPreparation) existingResultRHS(index int, op boundOperation, path []resultArithmeticBranch, direct bool) bool {
+	if u, ok := p.stringConcats[op.span]; ok {
+		if p.directStringConcat(index, op, path, u) {
+			return true
+		}
+		p.fail(op.span)
+		return false
+	}
 	if op.assignment == nil {
 		return false
 	}
-	if p.stringReads[op.span] == op.assignment || p.directStringConcat(op, path) {
+	if p.stringReads[op.span] == op.assignment {
 		return true
 	}
 	if direct {
@@ -140,15 +184,13 @@ func (p *resultArithmeticPreparation) existingResultRHS(index int, op boundOpera
 }
 
 // Direct slot preparation can be called without the earlier Function
-// preparation. For a single String concat, use the existing proof at this
-// exact source path instead of running a second structured operation walk.
-func (p *resultArithmeticPreparation) directStringConcat(op boundOperation, path []resultArithmeticBranch) bool {
+// preparation. Match the checked source site and the recorded append position
+// during the existing walk, then consume this proof for the current call only.
+func (p *resultArithmeticPreparation) directStringConcat(index int, op boundOperation, path []resultArithmeticBranch, u directStringConcatUse) bool {
 	original, a := p.originalString, op.assignment
-	if original == nil || a.target.id != p.proc.result || a.value.typ != "String" || a.value.binary == nil {
-		return false
-	}
-	binary := a.value.binary
-	if binary.left.declaration.role != boundResultRole && binary.right.declaration.role != boundResultRole {
+	if original == nil || u.receipt == nil || u.consumed || u.receipt.operation != index ||
+		u.receipt.assignment != a || !slices.Equal(u.site.path, path) ||
+		op != (boundOperation{span: op.span, assignment: a}) {
 		return false
 	}
 	items := original.Body
@@ -162,14 +204,20 @@ func (p *resultArithmeticPreparation) directStringConcat(op boundOperation, path
 			items = parent.Alternative
 		}
 	}
-	stmt := resultStatementAt(items, op.span)
-	if stmt == nil {
+	rawIndex := u.site.position.sourceIndex
+	stmt := resultStatementAt(items, u.site.statement)
+	if rawIndex < 0 || rawIndex >= len(items) || stmt != &items[rawIndex] {
 		return false
 	}
 	m := p.module
 	proof, ok := m.original.checks.stringResultConcat(*original, *stmt)
 	retained := checkedStringAssignment(&m.original.checks, stmt.Span)
-	return ok && m.matchesStringConcatAssignment(p.proc, original, proof, retained, a)
+	if !ok || !m.matchesStringConcatAssignment(p.proc, original, proof, retained, a) {
+		return false
+	}
+	u.consumed = true
+	p.stringConcats[op.span] = u
+	return true
 }
 
 func resultStatementAt(items []syntax.Item, span source.Span) *syntax.Item {
@@ -209,7 +257,7 @@ func looksLikeResultArithmetic(a *boundAssignment) bool {
 }
 
 func arithmeticChildForPreparation(p *resultArithmeticPreparation, path []resultArithmeticBranch, op boundOperation, kind syntax.Kind, alternative bool) []resultArithmeticBranch {
-	if p == nil || len(p.uses) == 0 && p.originalString == nil {
+	if p == nil || len(p.uses)+len(p.stringConcats) == 0 {
 		return nil
 	}
 	if kind == syntax.BlockIf && p.cases[op.span] {
@@ -223,6 +271,11 @@ func arithmeticChildForPreparation(p *resultArithmeticPreparation, path []result
 
 func (p *resultArithmeticPreparation) finish() error {
 	for span, u := range p.uses {
+		if !u.consumed {
+			p.fail(span)
+		}
+	}
+	for span, u := range p.stringConcats {
 		if !u.consumed {
 			p.fail(span)
 		}

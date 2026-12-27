@@ -84,16 +84,17 @@ const (
 )
 
 type boundProcedure struct {
-	id           boundID
-	span         source.Span
-	execution    boundExecutionSupport
-	parameters   []boundID // Declaration order, independently of actual argument order.
-	result       boundID
-	operations   []boundOperation // Selected source order; declarations are in symbols.
-	cases        []caseEvidence   // Independent witnesses for direct Select operations.
-	longLocals   []longLocalEvidence
-	stringChains []stringChainEvidence
-	mixedNamed   []mixedProof
+	id            boundID
+	span          source.Span
+	execution     boundExecutionSupport
+	parameters    []boundID // Declaration order, independently of actual argument order.
+	result        boundID
+	operations    []boundOperation // Selected source order; declarations are in symbols.
+	cases         []caseEvidence   // Independent witnesses for direct Select operations.
+	longLocals    []longLocalEvidence
+	stringChains  []stringChainEvidence
+	stringConcats []stringResultConcatReceipt
+	mixedNamed    []mixedProof
 }
 
 type boundCoverage struct {
@@ -541,27 +542,29 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			site.actualIndex = i
 		}
 	}
-	bindValue := func(owner *boundProcedure, proc, item *syntax.Item, a *ValueAssignment, arithmetic *resultArithmeticSource) *boundAssignment {
+	// The second result marks a successful single String result concat.
+	bindValue := func(owner *boundProcedure, proc, item *syntax.Item, a *ValueAssignment, arithmetic *resultArithmeticSource) (*boundAssignment, bool) {
 		if m.original != nil {
 			if _, ok := m.original.stringResultCopies[item.Span]; ok {
-				return m.bindStringResultCopy(*proc, *item, a)
+				return m.bindStringResultCopy(*proc, *item, a), false
 			}
 		}
 		if !proc.Private && !a.FunctionResult && a.arrayTarget == nil && basicLocalType(a.TargetType.Text) == "String" &&
 			a.SourceType == "String" && a.SourceDeclaration.Span.HasLocation() &&
 			publicStringFormalName(*proc, item.Value.Text) {
-			return m.bindPublicStringCopy(owner, *proc, *item, a)
+			return m.bindPublicStringCopy(owner, *proc, *item, a), false
 		}
 		ctx, valid := m.resultContext(proc, item, a)
 		if !valid {
-			return nil
+			return nil, false
 		}
 		if ctx.mode == stringResultRoot {
-			return m.bindStringResultConcat(owner, proc, *item, a)
+			assignment := m.bindStringResultConcat(owner, proc, *item, a)
+			return assignment, assignment != nil
 		}
 		if arithmetic != nil {
 			if ctx.mode != resultAssignmentRoot {
-				return nil
+				return nil, false
 			}
 			ctx.raw, ctx.longResult = arithmetic.expression, arithmetic
 		}
@@ -574,27 +577,27 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			var ok bool
 			value, ok = makeBoundOperand(a.expression, symbols, ctx)
 			if !ok {
-				return nil
+				return nil, false
 			}
 		} else if a.Call != nil {
 			value.call = makeBoundCall(a.Call, symbols, false)
 			if value.call == nil {
-				return nil
+				return nil, false
 			}
 		} else if a.SourceDeclaration.Span.HasLocation() {
 			value.declaration = boundStorage(symbols, a.SourceDeclaration)
 			if value.declaration == (boundID{}) {
-				return nil
+				return nil, false
 			}
 		}
 		if arithmetic != nil && a.SourceType == "Long" {
-			return arithmetic.destination().bindLet(m, a, value)
+			return arithmetic.destination().bindLet(m, a, value), false
 		}
 		var arrayTarget *boundArrayElement
 		if a.arrayTarget != nil {
 			index, ok := makeBoundExpression(a.arrayTarget.index, symbols)
 			if !ok {
-				return nil
+				return nil, false
 			}
 			arrayTarget = &boundArrayElement{index: index, lower: a.arrayTarget.lower, upper: a.arrayTarget.upper, span: a.arrayTarget.span, dynamic: a.arrayTarget.dynamic, variant: a.arrayTarget.variant}
 		}
@@ -607,9 +610,9 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			} else if r.runtimeVariantSlice && strings.EqualFold(a.TargetType.Text, "Double") {
 				targetType = "Double"
 			}
-			return &boundAssignment{target: boundLocation{id: target, site: a.Target, typ: targetType, array: arrayTarget}, value: value, association: a, conversion: letConversion{a.SourceType, targetType}}
+			return &boundAssignment{target: boundLocation{id: target, site: a.Target, typ: targetType, array: arrayTarget}, value: value, association: a, conversion: letConversion{a.SourceType, targetType}}, false
 		}
-		return nil
+		return nil, false
 	}
 	for _, redim := range r.dynamicRedims {
 		id := boundStorage(symbols, redim.name)
@@ -812,6 +815,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				out = append(out, boundOperation{span: item.Span, label: label, target: boundID{label.Span, boundLabelRole}})
 			} else if a := values[item.Span]; a != nil {
 				var assignment *boundAssignment
+				var stringConcat bool
 				var selected *resultArithmeticSource
 				if origin, ok := unbound[item.Span]; ok {
 					delete(unbound, item.Span)
@@ -858,10 +862,10 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				} else if arithmetic != nil || resultArithmeticTarget(*proc, item) {
 					if arithmetic.matches(m, owner, proc, &item, position, path, a) {
 						selected = arithmetic.source
-						assignment = bindValue(owner, proc, &item, a, selected)
+						assignment, _ = bindValue(owner, proc, &item, a, selected)
 					}
 				} else {
-					assignment = bindValue(owner, proc, &item, a, nil)
+					assignment, stringConcat = bindValue(owner, proc, &item, a, nil)
 				}
 				if arithmetic != nil {
 					if assignment != nil && selected != nil {
@@ -872,6 +876,12 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 					}
 				}
 				if assignment != nil {
+					if stringConcat {
+						owner.stringConcats = append(owner.stringConcats, stringResultConcatReceipt{
+							stringResultConcatSite: stringResultConcatSite{item.Span, position, slices.Clone(path)},
+							owner:                  owner.id, operation: len(out), assignment: assignment,
+						})
+					}
 					out = append(out, boundOperation{span: item.Span, assignment: assignment})
 				} else {
 					m.coverage.holes = append(m.coverage.holes, item.Span)

@@ -44,7 +44,7 @@ type checkedArrayElement struct {
 	variant      bool
 }
 
-func checkArithmeticAssignment(r *Result, proc, item syntax.Item) {
+func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position directStatementPosition, path []resultArithmeticBranch) {
 	a := ValueAssignment{Span: item.Span, Target: item.Name, Value: item.Value}
 	var longTarget *syntax.Item
 	if proc.Kind == syntax.Function && strings.EqualFold(proc.Name.Text, item.Name.Text) {
@@ -127,6 +127,9 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item) {
 	// or Long value can Let-coerce to Long (5.5.1.1).
 	a.SourceType, a.expression = e.typ, e
 	r.ValueAssignments = append(r.ValueAssignments, a)
+	if a.FunctionResult && mode == stringResultRoot {
+		r.rememberStringResultConcat(proc, item, position, path)
+	}
 }
 
 type resultReadMode uint8

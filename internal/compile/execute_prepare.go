@@ -466,8 +466,9 @@ func procedureLocationsWithStringReads(m *boundModule, proc *boundProcedure, str
 		return nil, err
 	}
 	wraps := make(map[int]source.Span)
+	directString := stringReads == nil
 	var originalString *syntax.Item
-	if stringReads == nil && strings.EqualFold(m.symbols[proc.id].typ.Text, "String") {
+	if directString && strings.EqualFold(m.symbols[proc.id].typ.Text, "String") {
 		stringReads = make(map[source.Span]*boundAssignment)
 		if m.original != nil {
 			originalString, _ = originalProcedureAt(m.original.module, proc.id)
@@ -477,6 +478,9 @@ func procedureLocationsWithStringReads(m *boundModule, proc *boundProcedure, str
 		return nil, err
 	}
 	arithmetic := resultArithmeticPreparation{module: m, proc: proc, stringReads: stringReads, originalString: originalString}
+	if directString {
+		arithmetic.indexStringConcats()
+	}
 	arithmetic.index()
 	if err := m.validatePublicStringCopyPreparation(proc, true, &arithmetic); err != nil {
 		return nil, err

@@ -148,6 +148,7 @@ type Result struct {
 	basicCopyChecked        map[boundID][]int // Indexes into ValueAssignments, recorded at emission.
 	resultArithmeticSources map[boundID][]resultArithmeticSource
 	resultArithmeticChecked map[boundID][]resultArithmeticChecked
+	stringResultConcatSites map[boundID][]stringResultConcatSite
 	stringLocalSites        map[source.Span][]stringLocalDirectSite
 	moduleNames             moduleDeclarations // Same-module namespace only; no lower-tier absence claim.
 	unknownModuleNames      []syntax.Atom      // Collision evidence for String result reads.
@@ -460,7 +461,7 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 					checkResultAssignment(r, proc, item)
 				} else {
 					first := len(r.ValueAssignments)
-					checkArithmeticAssignment(r, proc, item)
+					checkArithmeticAssignment(r, proc, item, position, path)
 					if resultArithmeticTarget(proc, item) && len(r.ValueAssignments) == first+1 {
 						r.rememberResultArithmetic(proc, item, position, path, first)
 					}
