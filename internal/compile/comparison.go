@@ -165,18 +165,8 @@ func comparisonSubValueTarget(r *Result, proc syntax.Item, call *syntax.Item) (s
 	if call == nil || call.Kind != syntax.SimpleValueCall || !r.moduleNames.complete || !r.moduleNames.explicit {
 		return syntax.Item{}, false
 	}
-	for _, parameter := range proc.Parameters {
-		if strings.EqualFold(parameter.Name.Text, call.Name.Text) {
-			return syntax.Item{}, false
-		}
-	}
-	for _, local := range proc.Body {
-		if syntax.UnverifiedScope(local) {
-			return syntax.Item{}, false
-		}
-		if local.Kind == syntax.Local && strings.EqualFold(local.Name.Text, call.Name.Text) {
-			return syntax.Item{}, false
-		}
+	if procedureNameBlocker(proc, call.Name.Text) != procedureNameClear {
+		return syntax.Item{}, false
 	}
 	candidates := r.moduleNames.procedures[strings.ToLower(call.Name.Text)]
 	if len(candidates) != 1 || candidates[0].Kind != syntax.Sub || len(r.moduleNames.variables[strings.ToLower(call.Name.Text)]) != 0 {
