@@ -107,6 +107,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "input_error: %v\n", err)
 		return 2
 	}
+	if err := validateRawInput(data); err != nil {
+		fmt.Fprintf(stderr, "input_error: %v\n", err)
+		return 2
+	}
 	var rec record
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
 	decoder.DisallowUnknownFields()
@@ -126,7 +130,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "input_error: case_id must not be blank")
 		return 2
 	}
-	if err := validateInput(data, rec.Input); err != nil {
+	if err := validateInput(rec.Input); err != nil {
 		fmt.Fprintf(stderr, "input_error: %v\n", err)
 		return 2
 	}
@@ -222,10 +226,15 @@ func validDigest(value string) bool {
 	return err == nil && hex.EncodeToString(decoded) == value
 }
 
-func validateInput(data []byte, in input) error {
+func validateRawInput(data []byte) error {
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(data, &envelope); err != nil {
 		return err
+	}
+	for key := range envelope {
+		if key != "input" && strings.EqualFold(key, "input") {
+			return fmt.Errorf("input key must be spelled exactly input")
+		}
 	}
 	var rawInput map[string]json.RawMessage
 	if err := json.Unmarshal(envelope["input"], &rawInput); err != nil || len(rawInput) != 5 {
@@ -236,20 +245,28 @@ func validateInput(data []byte, in input) error {
 			return fmt.Errorf("input must contain source, source_sha256, entry, arguments, effects_declared")
 		}
 	}
+	for _, key := range []string{"source", "entry"} {
+		if err := requireLosslessJSONString(rawInput[key], key); err != nil {
+			return err
+		}
+	}
 	var rawArguments []map[string]json.RawMessage
-	if err := json.Unmarshal(rawInput["arguments"], &rawArguments); err != nil || len(rawArguments) != len(in.Arguments) {
+	if err := json.Unmarshal(rawInput["arguments"], &rawArguments); err != nil {
 		return fmt.Errorf("arguments must be an array of typed values")
 	}
-	for _, value := range rawArguments {
+	for i, value := range rawArguments {
 		if len(value) != 2 || value["type"] == nil || value["value"] == nil {
 			return fmt.Errorf("typed values must contain exactly type and value")
 		}
+		if err := requireLosslessJSONString(value["value"], fmt.Sprintf("argument %d value", i)); err != nil {
+			return err
+		}
 	}
 	var rawEffects []map[string]json.RawMessage
-	if err := json.Unmarshal(rawInput["effects_declared"], &rawEffects); err != nil || len(rawEffects) != len(in.Effects) {
+	if err := json.Unmarshal(rawInput["effects_declared"], &rawEffects); err != nil {
 		return fmt.Errorf("effects_declared must be an array")
 	}
-	for _, item := range rawEffects {
+	for i, item := range rawEffects {
 		if len(item) != 2 || item["name"] == nil || item["value"] == nil {
 			return fmt.Errorf("declared effects require exactly name and value")
 		}
@@ -257,7 +274,53 @@ func validateInput(data []byte, in input) error {
 		if err := json.Unmarshal(item["value"], &typedFields); err != nil || len(typedFields) != 2 || typedFields["type"] == nil || typedFields["value"] == nil {
 			return fmt.Errorf("declared effect value must contain exactly type and value")
 		}
+		if err := requireLosslessJSONString(item["name"], fmt.Sprintf("declared effect %d name", i)); err != nil {
+			return err
+		}
+		if err := requireLosslessJSONString(typedFields["value"], fmt.Sprintf("declared effect %d value", i)); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// The input has already passed JSON syntax and UTF-8 checks. Inspect only
+// intact string tokens before decoding the record or hashing its values.
+func requireLosslessJSONString(raw json.RawMessage, label string) error {
+	if len(raw) == 0 || raw[0] != '"' {
+		return nil
+	}
+	unpaired := func() error {
+		return fmt.Errorf("%s cannot be represented losslessly as UTF-8: unpaired JSON surrogate", label)
+	}
+	for i := 1; i < len(raw)-1; i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		i++
+		if raw[i] != 'u' {
+			continue
+		}
+		unit, _ := strconv.ParseUint(string(raw[i+1:i+5]), 16, 16)
+		i += 4
+		switch {
+		case 0xd800 <= unit && unit <= 0xdbff:
+			if i+6 >= len(raw)-1 || raw[i+1] != '\\' || raw[i+2] != 'u' {
+				return unpaired()
+			}
+			low, _ := strconv.ParseUint(string(raw[i+3:i+7]), 16, 16)
+			if low < 0xdc00 || low > 0xdfff {
+				return unpaired()
+			}
+			i += 6
+		case 0xdc00 <= unit && unit <= 0xdfff:
+			return unpaired()
+		}
+	}
+	return nil
+}
+
+func validateInput(in input) error {
 	if in.Entry == "" {
 		return fmt.Errorf("entry is required")
 	}
