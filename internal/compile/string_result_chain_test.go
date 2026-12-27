@@ -144,6 +144,62 @@ func TestStringResultChainStructure(t *testing.T) {
 	}
 }
 
+func TestStringResultReadsKeepTheirOperandLocations(t *testing.T) {
+	text := issue71Header + `Dim part As String
+part = "L"
+Normalize = "X"
+If Len(row) > 0 Then
+Normalize = part & Normalize
+End If
+Normalize = row & Normalize & ROW
+part = part & Normalize
+Normalize = part
+End Function
+`
+	for _, mode := range issue72Modes {
+		t.Run(mode.name, func(t *testing.T) {
+			r := issue72Checked(t, mode.check, text)
+			if !r.ir.coverage.complete() {
+				t.Fatalf("source not covered: %+v", r.ir.coverage)
+			}
+			p := &r.ir.procedures[0]
+			child := p.operations[2].branch.then[0].assignment
+			chain := p.operations[3].assignment
+			local := p.operations[4].assignment
+			part := local.target.id
+			formal := p.parameters[0]
+			inner := chain.value.binary.left.binary
+			for _, read := range []struct {
+				value boundValue
+				id    boundID
+				use   string
+			}{
+				{child.value.binary.left, part, "part"},
+				{child.value.binary.right, p.result, "Normalize"},
+				{inner.left, formal, "row"},
+				{inner.right, p.result, "Normalize"},
+				{chain.value.binary.right, formal, "ROW"},
+				{local.value.binary.left, part, "part"},
+				{local.value.binary.right, p.result, "Normalize"},
+			} {
+				lo, hi := read.value.site.Span.Bounds()
+				if read.value.declaration != read.id || read.value.typ != "String" ||
+					read.value.site.Span.Source() != r.ir.source || text[lo:hi] != read.use {
+					t.Fatalf("read %q: %+v", read.use, read.value)
+				}
+			}
+			if inner.left.site.Span == chain.value.binary.right.site.Span ||
+				child.value.binary.left.site.Span == local.value.binary.left.site.Span {
+				t.Fatal("distinct uses of one declaration share a location")
+			}
+			got, err := issue71Run(t.Context(), text, "Normalize", "猫😀", 100000, mode.mode)
+			if err != nil || got.Value != (ExecutionValue{Type: "String", String: "L猫😀LX猫😀"}) {
+				t.Fatalf("old local and both formal reads: %+v %v", got, err)
+			}
+		})
+	}
+}
+
 func TestStringResultChainExcludedSources(t *testing.T) {
 	for _, body := range []string{
 		"Normalize = Normalize & row & \"!\" & \"?\"", "Normalize = (Normalize & row) & \"!\"", "Normalize = Normalize & (row & \"!\")",
