@@ -87,7 +87,9 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 		for _, checked := range facts {
 			if checked.index >= 0 && checked.index < len(proof.checks.ValueAssignments) &&
 				proof.checks.ValueAssignments[checked.index].Span == checked.fact.Span {
-				proof.checks.ValueAssignments[checked.index] = checked.fact
+				fact := checked.fact
+				fact.expression = freezeResultArithmeticExpression(fact.expression)
+				proof.checks.ValueAssignments[checked.index] = fact
 			}
 		}
 	}
@@ -111,6 +113,12 @@ func cloneStringResultFact(e *checkedExpression, depth int) *checkedExpression {
 // source body determines every operation's ancestry and ordinal; a source span
 // by itself cannot prove that an operation still occupies its author's place.
 func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
+	return m.validateStringResultReads(p, nil)
+}
+
+// Record the RHS only after its existing evidence has established that the
+// entire assignment belongs to this String result path.
+func (m *boundModule) validateStringResultReads(p *boundProcedure, approved map[source.Span]*boundAssignment) error {
 	fail := func(span source.Span) error {
 		return unsupported("String result preparation lacks matching source, checked and Bound evidence", span)
 	}
@@ -226,6 +234,9 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 			if copy, ok := m.original.stringResultCopies[item.Span]; ok && copy.owner == p.id {
 				// The complete K source/checked/Bound bijection was reconstructed
 				// above; its direct assignment is not a concat or local-chain case.
+				if approved != nil {
+					approved[op.span] = op.assignment
+				}
 				continue
 			}
 			if !mayReadStringResult(item.Arithmetic, nil, proc.Name) {
@@ -246,6 +257,9 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 					!m.matchesStringConcatAssignment(p, proc, decision.proof, checked, op.assignment) {
 					return fail(item.Span)
 				}
+				if approved != nil {
+					approved[op.span] = op.assignment
+				}
 				continue
 			}
 			if possibleStringChain(item.Arithmetic, checked.expression, proc.Name) {
@@ -255,11 +269,17 @@ func (m *boundModule) validateStringResultPreparation(p *boundProcedure) error {
 				if !ok || !m.matchesStringConcatAssignment(p, proc, proof, checked, op.assignment) {
 					return fail(item.Span)
 				}
+				if approved != nil {
+					approved[op.span] = op.assignment
+				}
 				continue
 			}
 			proof, ok := m.original.checks.stringResultConcat(*proc, item)
 			if !ok || !m.matchesStringConcatAssignment(p, proc, proof, checked, op.assignment) {
 				return fail(item.Span)
+			}
+			if approved != nil {
+				approved[op.span] = op.assignment
 			}
 		}
 		if index != len(ops) {

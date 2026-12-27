@@ -156,7 +156,8 @@ func (s resultArithmeticSource) destination() typedResultDestination {
 func (s resultArithmeticSource) matchesOwner(m *boundModule, proc *boundProcedure) bool {
 	dst := s.destination()
 	owner, ok := m.symbols[dst.owner]
-	return ok && proc.id == dst.owner && proc.result == dst.declaration.id && proc.span == s.procedure &&
+	witness := resultArithmeticSymbols{actual: m.symbols, original: m.resultArithmetic.declarations}
+	return ok && witness.matches(dst.owner) && witness.matches(dst.declaration.id) && proc.id == dst.owner && proc.result == dst.declaration.id && proc.span == s.procedure &&
 		owner.id == dst.owner && owner.owner == dst.owner && owner.kind == syntax.Function && owner.private == s.private &&
 		owner.name == s.header && owner.typ == s.typ && strings.EqualFold(s.typ.Text, "Long") &&
 		s.procedure.Source() == m.source && dst.declaration.matchesSymbol(m.symbols, proc.id, false)
@@ -191,10 +192,11 @@ type resultArithmeticReceipt struct {
 }
 
 type resultArithmeticEvidence struct {
-	sources  map[boundID][]resultArithmeticSource
-	checked  map[boundID][]resultArithmeticChecked
-	live     map[int]*ValueAssignment
-	receipts map[boundID][]resultArithmeticReceipt
+	declarations map[boundID]boundSymbol
+	sources      map[boundID][]resultArithmeticSource
+	checked      map[boundID][]resultArithmeticChecked
+	live         map[int]*ValueAssignment
+	receipts     map[boundID][]resultArithmeticReceipt
 }
 
 func (e *resultArithmeticEvidence) index(r *Result) map[source.Span]*resultArithmeticSite {

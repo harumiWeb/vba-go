@@ -251,53 +251,50 @@ type boundDoWhile struct {
 }
 
 func boundSymbols(module syntax.Module) map[boundID]boundSymbol {
-	symbols := map[boundID]boundSymbol{}
+	symbols := make(map[boundID]boundSymbol)
+	visitBoundDeclarations(module, func(symbol boundSymbol) {
+		symbol.arrayDimensions = slices.Clone(symbol.arrayDimensions)
+		symbols[symbol.id] = symbol
+	})
+	return symbols
+}
+
+// Emit normalized declaration values. Each inventory owns any array bounds
+// that it retains from the declaration.
+func visitBoundDeclarations(module syntax.Module, visit func(boundSymbol)) {
 	for _, proc := range module.Items {
 		if proc.Kind == syntax.ModuleVariable {
 			id := boundID{proc.Name.Span, boundModuleVariableRole}
-			symbols[id] = boundSymbol{id: id, name: proc.Name, typ: proc.Type, kind: proc.Kind}
+			visit(boundSymbol{id: id, name: proc.Name, typ: proc.Type, kind: proc.Kind})
 			continue
 		}
 		if proc.Kind != syntax.Sub && proc.Kind != syntax.Function {
 			continue
 		}
 		owner := boundID{proc.Name.Span, boundProcedureRole}
-		add := func(name, typ syntax.Atom, role boundRole, kind syntax.Kind) {
-			id := boundID{name.Span, role}
-			symbols[id] = boundSymbol{id: id, name: name, typ: typ, owner: owner, kind: kind}
-		}
-		add(proc.Name, proc.Type, boundProcedureRole, proc.Kind)
-		procedureID := boundID{proc.Name.Span, boundProcedureRole}
-		procedureSymbol := symbols[procedureID]
-		procedureSymbol.private = proc.Private
-		symbols[procedureID] = procedureSymbol
+		visit(boundSymbol{id: owner, name: proc.Name, typ: proc.Type, owner: owner, kind: proc.Kind, private: proc.Private})
 		if proc.Kind == syntax.Function {
-			add(proc.Name, proc.Type, boundResultRole, proc.Kind)
+			id := boundID{proc.Name.Span, boundResultRole}
+			visit(boundSymbol{id: id, name: proc.Name, typ: proc.Type, owner: owner, kind: proc.Kind})
 		}
 		for _, parameter := range proc.Parameters {
-			add(parameter.Name, parameter.Type, boundParameterRole, parameter.Kind)
 			id := boundID{parameter.Name.Span, boundParameterRole}
-			symbol := symbols[id]
-			symbol.passingMode, symbol.passing = parameter.PassingMode, parameter.Passing
-			symbol.optional, symbol.defaultValue = parameter.Optional, parameter.Value
-			symbol.paramArray, symbol.arrayBounds = parameter.ParamArray, parameter.ArrayBounds
-			symbols[id] = symbol
+			visit(boundSymbol{id: id, name: parameter.Name, typ: parameter.Type, owner: owner, kind: parameter.Kind,
+				passingMode: parameter.PassingMode, passing: parameter.Passing, optional: parameter.Optional,
+				defaultValue: parameter.Value, paramArray: parameter.ParamArray, arrayBounds: parameter.ArrayBounds})
 		}
 		for _, item := range proc.Body {
 			switch item.Kind {
 			case syntax.Local:
-				add(item.Name, item.Type, boundLocalRole, item.Kind)
 				id := boundID{item.Name.Span, boundLocalRole}
-				symbol := symbols[id]
-				symbol.arrayDimensions = slices.Clone(item.ArrayDimensions)
-				symbol.dynamicArray = item.DynamicArrayDeclaration
-				symbols[id] = symbol
+				visit(boundSymbol{id: id, name: item.Name, typ: item.Type, owner: owner, kind: item.Kind,
+					arrayDimensions: item.ArrayDimensions, dynamicArray: item.DynamicArrayDeclaration})
 			case syntax.Label:
-				add(item.Name, syntax.Atom{}, boundLabelRole, item.Kind)
+				id := boundID{item.Name.Span, boundLabelRole}
+				visit(boundSymbol{id: id, name: item.Name, owner: owner, kind: item.Kind})
 			}
 		}
 	}
-	return symbols
 }
 
 // No name lookup occurs here: every association is keyed by the exact declaration
@@ -452,7 +449,7 @@ func buildBoundProject(modules []syntax.Module, result *ProjectResult) *boundPro
 	}
 	for i, module := range modules {
 		r := &result.Modules[i].Result
-		r.ir = buildBoundModule(module, r, symbols)
+		r.ir = buildBoundModule(module, r, symbols, modules...)
 		p.modules = append(p.modules, r.ir)
 	}
 	return p
@@ -490,7 +487,7 @@ func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment)
 	return resultContext{header: proc.Name, raw: item.Arithmetic, mode: mode}, true
 }
 
-func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol) *boundModule {
+func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, project ...syntax.Module) *boundModule {
 	m := &boundModule{
 		source:    module.Source,
 		original:  retainBoundSourceEvidence(module, r),
@@ -532,6 +529,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	values := make(map[source.Span]*ValueAssignment, len(r.ValueAssignments))
 	basicCopies := indexBasicCopies(r)
 	resultArithmetic := m.resultArithmetic.index(r)
+	m.resultArithmetic.retainDeclarations(module, project)
 	for i := range r.ValueAssignments {
 		fact := &r.ValueAssignments[i]
 		values[fact.Span] = fact

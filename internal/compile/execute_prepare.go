@@ -381,10 +381,14 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 			return nil, nil, nil, unsupported("Function requires a required ByVal Long parameter or one String entry parameter", formal.name.Span)
 		}
 	}
-	if err := m.validateStringResultPreparation(proc); err != nil {
+	var stringReads map[source.Span]*boundAssignment
+	if strings.EqualFold(m.symbols[proc.id].typ.Text, "String") {
+		stringReads = make(map[source.Span]*boundAssignment)
+	}
+	if err := m.validateStringResultReads(proc, stringReads); err != nil {
 		return nil, nil, nil, err
 	}
-	locations, err := procedureLocations(m, proc)
+	locations, err := procedureLocationsWithStringReads(m, proc, stringReads)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -454,14 +458,25 @@ func prepareNoArgumentSubWithTargets(m *boundModule, id boundID, callTargets map
 }
 
 func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Location, error) {
+	return procedureLocationsWithStringReads(m, proc, nil)
+}
+
+func procedureLocationsWithStringReads(m *boundModule, proc *boundProcedure, stringReads map[source.Span]*boundAssignment) (map[boundID]vm.Location, error) {
 	if err := m.validateTrimActualPreparation(proc); err != nil {
 		return nil, err
 	}
 	wraps := make(map[int]source.Span)
-	if err := m.validateStringResultLocalProofBijection(proc, wraps); err != nil {
+	var originalString *syntax.Item
+	if stringReads == nil && strings.EqualFold(m.symbols[proc.id].typ.Text, "String") {
+		stringReads = make(map[source.Span]*boundAssignment)
+		if m.original != nil {
+			originalString, _ = originalProcedureAt(m.original.module, proc.id)
+		}
+	}
+	if err := m.validateStringResultLocalReads(proc, wraps, stringReads); err != nil {
 		return nil, err
 	}
-	arithmetic := resultArithmeticPreparation{module: m, proc: proc}
+	arithmetic := resultArithmeticPreparation{module: m, proc: proc, stringReads: stringReads, originalString: originalString}
 	arithmetic.index()
 	if err := m.validatePublicStringCopyPreparation(proc, true, &arithmetic); err != nil {
 		return nil, err

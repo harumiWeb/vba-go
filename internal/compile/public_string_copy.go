@@ -427,7 +427,7 @@ func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure, 
 				localCopies.visit(index, op, direct)
 			}
 			if arithmetic != nil {
-				arithmetic.visit(index, op, path)
+				arithmetic.visit(index, op, path, direct)
 			}
 			if op.branch != nil {
 				if err := walk(op.branch.then, false, arithmeticChildForPreparation(arithmetic, path, op, syntax.BlockIf, false)); err != nil {

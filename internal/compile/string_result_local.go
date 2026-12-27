@@ -126,6 +126,10 @@ func boundOperationPayloadCount(op boundOperation) int {
 // their checked facts, retained records and operations. The optional wraps
 // output carries only assignments fully verified for the chain validator.
 func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedure, wraps map[int]source.Span) error {
+	return m.validateStringResultLocalReads(proc, wraps, nil)
+}
+
+func (m *boundModule) validateStringResultLocalReads(proc *boundProcedure, wraps map[int]source.Span, approved map[source.Span]*boundAssignment) error {
 	fail := func(site source.Span) error {
 		return unsupported("String result-local evidence is not a source/checked/Bound bijection", site)
 	}
@@ -432,9 +436,12 @@ func (m *boundModule) validateStringResultLocalProofBijection(proc *boundProcedu
 	if err := walk(proc.operations, true); err != nil {
 		return err
 	}
-	for span := range expectedOps {
+	for span, index := range expectedOps {
 		if seen[span] != 1 {
 			return fail(span)
+		}
+		if approved != nil {
+			approved[span] = proc.operations[index].assignment
 		}
 	}
 	return nil

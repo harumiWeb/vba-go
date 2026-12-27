@@ -17,11 +17,13 @@ type resultArithmeticUse struct {
 }
 
 type resultArithmeticPreparation struct {
-	module  *boundModule
-	proc    *boundProcedure
-	uses    map[source.Span]*resultArithmeticUse
-	cases   map[source.Span]bool
-	failure source.Span
+	module         *boundModule
+	proc           *boundProcedure
+	uses           map[source.Span]*resultArithmeticUse
+	cases          map[source.Span]bool
+	stringReads    map[source.Span]*boundAssignment
+	originalString *syntax.Item
+	failure        source.Span
 }
 
 func (p *resultArithmeticPreparation) fail(span source.Span) {
@@ -37,7 +39,7 @@ func (p *resultArithmeticPreparation) index() {
 	m, proc := p.module, p.proc
 	e := &m.resultArithmetic
 	statements, facts, receipts := e.sources[proc.id], e.checked[proc.id], e.receipts[proc.id]
-	if len(statements)+len(facts)+len(receipts) == 0 {
+	if len(statements)+len(facts)+len(receipts) == 0 && p.originalString == nil {
 		return
 	}
 	p.uses = make(map[source.Span]*resultArithmeticUse, len(statements))
@@ -76,14 +78,15 @@ func (p *resultArithmeticPreparation) index() {
 	}
 }
 
-func (p *resultArithmeticPreparation) visit(index int, op boundOperation, path []resultArithmeticBranch) {
+func (p *resultArithmeticPreparation) visit(index int, op boundOperation, path []resultArithmeticBranch, direct bool) {
 	u := p.uses[op.span]
 	a := op.assignment
 	if u == nil {
 		if a != nil && a.association != nil {
 			u = p.uses[a.association.Span]
 		}
-		if u == nil && !p.looksLikeResultArithmetic(a) {
+		if u == nil && !looksLikeResultArithmetic(a) {
+			p.visitExpressions(op, !p.existingResultRHS(index, op, path, direct))
 			return
 		}
 	}
@@ -94,14 +97,97 @@ func (p *resultArithmeticPreparation) visit(index int, op boundOperation, path [
 		!sameResultArithmeticEvidence(&u.checked.fact, a.association) ||
 		!u.source.matchesAssignment(p.module, a, &u.checked.fact) {
 		p.fail(op.span)
+		p.visitExpressions(op, true)
 		return
 	}
 	u.consumed = true
+	p.visitExpressions(op, false)
+}
+
+func (p *resultArithmeticPreparation) visitExpressions(op boundOperation, scanRHS bool) {
+	visit := boundExpressionVisitor{visitValue: func(value boundValue) {
+		if value.declaration.role == boundResultRole {
+			// A displaced leaf can still carry the old operand's span.
+			// Attribute an unwitnessed read to its actual operation.
+			p.fail(op.span)
+		}
+	}}
+	// P(true) already visits each child operation. Only the real expression
+	// positions belonging to this operation are inventoried here.
+	visit.operation(op, scanRHS, nil)
+	if op.loop != nil {
+		visit.location(op.loop.counter)
+	}
+}
+
+func (p *resultArithmeticPreparation) existingResultRHS(index int, op boundOperation, path []resultArithmeticBranch, direct bool) bool {
+	if op.assignment == nil {
+		return false
+	}
+	if p.stringReads[op.span] == op.assignment || p.directStringConcat(op, path) {
+		return true
+	}
+	if direct {
+		for _, proof := range p.proc.longLocals {
+			if proof.span == op.span && proof.index == index && proof.procedure == p.proc.span {
+				// validateLongLocals checks the origin, complete RHS and
+				// position before this inventory can report any error.
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Direct slot preparation can be called without the earlier Function
+// preparation. For a single String concat, use the existing proof at this
+// exact source path instead of running a second structured operation walk.
+func (p *resultArithmeticPreparation) directStringConcat(op boundOperation, path []resultArithmeticBranch) bool {
+	original, a := p.originalString, op.assignment
+	if original == nil || a.target.id != p.proc.result || a.value.typ != "String" || a.value.binary == nil {
+		return false
+	}
+	binary := a.value.binary
+	if binary.left.declaration.role != boundResultRole && binary.right.declaration.role != boundResultRole {
+		return false
+	}
+	items := original.Body
+	for _, branch := range path {
+		parent := resultStatementAt(items, branch.span)
+		if parent == nil || parent.Kind != branch.kind {
+			return false
+		}
+		items = parent.Body
+		if branch.alternative {
+			items = parent.Alternative
+		}
+	}
+	stmt := resultStatementAt(items, op.span)
+	if stmt == nil {
+		return false
+	}
+	m := p.module
+	proof, ok := m.original.checks.stringResultConcat(*original, *stmt)
+	retained := checkedStringAssignment(&m.original.checks, stmt.Span)
+	return ok && m.matchesStringConcatAssignment(p.proc, original, proof, retained, a)
+}
+
+func resultStatementAt(items []syntax.Item, span source.Span) *syntax.Item {
+	var found *syntax.Item
+	for i := range items {
+		if items[i].Span == span {
+			if found != nil {
+				return nil
+			}
+			found = &items[i]
+		}
+	}
+	return found
 }
 
 // Reverse recognition is independent of the receipts and retained indexes.
 // A plain result store or a whole call has a different checked/Bound shape.
-func (p *resultArithmeticPreparation) looksLikeResultArithmetic(a *boundAssignment) bool {
+func looksLikeResultArithmetic(a *boundAssignment) bool {
 	if a == nil || a.target.array != nil {
 		return false
 	}
@@ -123,7 +209,7 @@ func (p *resultArithmeticPreparation) looksLikeResultArithmetic(a *boundAssignme
 }
 
 func arithmeticChildForPreparation(p *resultArithmeticPreparation, path []resultArithmeticBranch, op boundOperation, kind syntax.Kind, alternative bool) []resultArithmeticBranch {
-	if p == nil || len(p.uses) == 0 {
+	if p == nil || len(p.uses) == 0 && p.originalString == nil {
 		return nil
 	}
 	if kind == syntax.BlockIf && p.cases[op.span] {
@@ -141,10 +227,92 @@ func (p *resultArithmeticPreparation) finish() error {
 			p.fail(span)
 		}
 	}
+	p.inventoryRemainders()
 	if p.failure.HasLocation() {
 		return unsupported("Long result arithmetic lacks matching source, checked and Bound evidence", p.failure)
 	}
 	return nil
+}
+
+// Check orphan owner keys and the reverse index of live associations. A known
+// but unreachable owner need not be lowered just to account for its entries.
+func (p *resultArithmeticPreparation) inventoryRemainders() {
+	e := &p.module.resultArithmetic
+	if len(e.sources)+len(e.checked)+len(e.receipts)+len(e.live) == 0 {
+		return
+	}
+	owners := make(map[boundID]bool, len(p.module.procedures))
+	for _, proc := range p.module.procedures {
+		owners[proc.id] = true
+	}
+	type claim struct {
+		owner boundID
+		span  source.Span
+	}
+	sources := make(map[source.Span]boundID)
+	checked, issued := make(map[int]claim), make(map[int]claim)
+	for owner, statements := range e.sources {
+		if !owners[owner] && len(statements) == 0 {
+			p.fail(owner.declaration)
+		}
+		for _, record := range statements {
+			if _, duplicate := sources[record.statement]; duplicate || !owners[owner] ||
+				record.destination().owner != owner {
+				p.fail(record.statement)
+			}
+			sources[record.statement] = owner
+		}
+	}
+	for owner, facts := range e.checked {
+		if !owners[owner] && len(facts) == 0 {
+			p.fail(owner.declaration)
+		}
+		for _, fact := range facts {
+			s := fact.fact.Span
+			if prior, dup := checked[fact.index]; dup {
+				p.fail(prior.span)
+				p.fail(s)
+			}
+			if fromSource, ok := sources[s]; !ok || fromSource != owner || !owners[owner] ||
+				fact.fact.Declaration.Span != owner.declaration {
+				p.fail(s)
+			}
+			delete(sources, s)
+			checked[fact.index] = claim{owner, s}
+		}
+	}
+	for owner, receipts := range e.receipts {
+		if !owners[owner] && len(receipts) == 0 {
+			p.fail(owner.declaration)
+		}
+		for _, r := range receipts {
+			here := claim{owner, r.statement}
+			if prior, dup := issued[r.checked]; dup {
+				p.fail(prior.span)
+				p.fail(here.span)
+			}
+			if !owners[owner] || checked[r.checked] != here || e.live[r.checked] == nil {
+				p.fail(here.span)
+			}
+			issued[r.checked] = here
+		}
+	}
+	for span := range sources {
+		p.fail(span)
+	}
+	for index, want := range checked {
+		if _, ok := issued[index]; !ok {
+			p.fail(want.span)
+		}
+	}
+	for index, live := range e.live {
+		want, ok := issued[index]
+		if live == nil {
+			p.fail(want.span)
+		} else if !ok || live.Span != want.span || live.Declaration.Span != want.owner.declaration {
+			p.fail(live.Span)
+		}
+	}
 }
 
 func (s resultArithmeticSource) matchesAssignment(m *boundModule, actual *boundAssignment, expected *ValueAssignment) bool {
@@ -154,12 +322,13 @@ func (s resultArithmeticSource) matchesAssignment(m *boundModule, actual *boundA
 		actual.conversion != (letConversion{t, "Long"}) {
 		return false
 	}
-	return s.matchesOperand(m.symbols, s.expression, expected.expression, actual.value, resultAssignmentRoot)
+	symbols := resultArithmeticSymbols{actual: m.symbols, original: m.resultArithmetic.declarations}
+	return s.matchesOperand(symbols, s.expression, expected.expression, actual.value, resultAssignmentRoot)
 }
 
 // Compare actual operand nodes with the retained checked shapes. This is a
 // structural check on an emitted assignment. It neither binds nor lowers it.
-func (s resultArithmeticSource) matchesOperand(symbols map[boundID]boundSymbol, raw *syntax.Expression, e *checkedExpression, v boundValue, mode resultReadMode) bool {
+func (s resultArithmeticSource) matchesOperand(symbols resultArithmeticSymbols, raw *syntax.Expression, e *checkedExpression, v boundValue, mode resultReadMode) bool {
 	if e == nil || v.site != e.site || v.typ != e.typ {
 		return false
 	}
@@ -168,7 +337,7 @@ func (s resultArithmeticSource) matchesOperand(symbols map[boundID]boundSymbol, 
 			return false
 		}
 		read := functionResultRead(raw.Site, s.header, s.typ, "Long")
-		return read.matchesCheckedLeaf(e) && read.matchesBoundLeaf(v)
+		return symbols.matches(e.result) && read.matchesCheckedLeaf(e) && read.matchesBoundLeaf(v)
 	}
 	want := boundValue{}
 	if e.array != nil {
@@ -178,13 +347,13 @@ func (s resultArithmeticSource) matchesOperand(symbols map[boundID]boundSymbol, 
 			!s.matchesOperand(symbols, nil, e.array.index, got.index, noResultRead) {
 			return false
 		}
-		want.array, want.declaration = got, boundStorage(symbols, e.array.declaration)
+		want.array, want.declaration = got, symbols.storage(e.array.declaration)
 		return want.declaration != (boundID{}) && sameArithmeticOperandFields(want, v)
 	}
 	switch e.kind {
 	case syntax.NumberExpression, syntax.StringExpression, syntax.BooleanExpression, syntax.NullExpression:
 	case syntax.NameExpression, syntax.QualifiedNameExpression:
-		want.declaration = boundStorage(symbols, e.declaration)
+		want.declaration = symbols.storage(e.declaration)
 		if want.declaration == (boundID{}) {
 			return false
 		}
@@ -232,7 +401,7 @@ func (s resultArithmeticSource) matchesOperand(symbols map[boundID]boundSymbol, 
 			}
 			want.intrinsic = e.intrinsic
 			if e.arrayBound != nil {
-				want.declaration = boundStorage(symbols, e.arrayBound.declaration)
+				want.declaration = symbols.storage(e.arrayBound.declaration)
 				want.arrayBound, want.arrayBoundUpper, want.arrayBoundVariant = true, e.arrayBound.upper, e.arrayBound.variant
 				return want.declaration != (boundID{}) && sameArithmeticOperandFields(want, v)
 			}
@@ -244,7 +413,9 @@ func (s resultArithmeticSource) matchesOperand(symbols map[boundID]boundSymbol, 
 					return false
 				}
 			}
-			want.arguments = v.arguments
+			if len(e.arguments) != 0 {
+				want.arguments = v.arguments
+			}
 		}
 	default:
 		return false
@@ -257,16 +428,24 @@ func (s resultArithmeticSource) matchesOperand(symbols map[boundID]boundSymbol, 
 func sameArithmeticOperandFields(want, got boundValue) bool {
 	return want.declaration == got.declaration && want.call == got.call && want.binary == got.binary &&
 		want.group == got.group && want.unary == got.unary && want.unarySpan == got.unarySpan && want.array == got.array &&
-		want.intrinsic == got.intrinsic && len(want.arguments) == len(got.arguments) && want.arrayBound == got.arrayBound &&
+		want.intrinsic == got.intrinsic && len(want.arguments) == len(got.arguments) &&
+		(want.arguments == nil) == (got.arguments == nil) && want.arrayBound == got.arrayBound &&
 		want.arrayBoundUpper == got.arrayBoundUpper && want.arrayBoundVariant == got.arrayBoundVariant
 }
 
-func (s resultArithmeticSource) matchesCall(symbols map[boundID]boundSymbol, fact *Call, got *boundCall) bool {
+func (s resultArithmeticSource) matchesCall(symbols resultArithmeticSymbols, fact *Call, got *boundCall) bool {
 	if got == nil || got.target != (boundID{fact.Declaration.Span, boundProcedureRole}) ||
 		got.result != (boundID{fact.Declaration.Span, boundResultRole}) ||
+		!symbols.matches(got.target) || !symbols.matches(got.result) ||
 		got.paramArray != nil || !sameResultArithmeticEvidence(fact, got.fact) ||
-		!sameResultArithmeticEvidence(fact.omitted, got.omitted) || len(got.arguments) != len(fact.Arguments) {
+		!sameResultArithmeticEvidence(fact.omitted, got.omitted) || len(got.arguments) != len(fact.Arguments) ||
+		len(fact.Arguments) == 0 && got.arguments != nil {
 		return false
+	}
+	for _, formal := range fact.parameters {
+		if !symbols.matches(boundID{formal.Name.Span, boundParameterRole}) {
+			return false
+		}
 	}
 	for i, expected := range fact.Arguments {
 		a := got.arguments[i]
@@ -275,7 +454,7 @@ func (s resultArithmeticSource) matchesCall(symbols map[boundID]boundSymbol, fac
 		}
 		formal := fact.parameters[a.formalIndex]
 		id := boundID{formal.Name.Span, boundParameterRole}
-		parameter, ok := symbols[id]
+		parameter, ok := symbols.actual[id]
 		if !ok || formal.Name != expected.Parameter || parameter.owner != got.target || parameter.name != formal.Name ||
 			parameter.typ != formal.Type || parameter.passingMode != formal.PassingMode ||
 			a.parameter != (boundLocation{id: id, site: expected.Parameter, typ: executionTypeName(formal.Type.Text)}) ||
@@ -284,7 +463,7 @@ func (s resultArithmeticSource) matchesCall(symbols map[boundID]boundSymbol, fac
 		}
 		value := a.value
 		if expected.Declaration.Span.HasLocation() {
-			want := boundStorage(symbols, expected.Declaration)
+			want := symbols.storage(expected.Declaration)
 			if want == (boundID{}) || value.declaration != want {
 				return false
 			}
