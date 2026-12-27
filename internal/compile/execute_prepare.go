@@ -296,7 +296,7 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 	if err := m.validateTrimActualPreparation(proc); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := m.validatePublicStringCopyPreparation(proc); err != nil {
+	if err := m.validatePublicStringCopyPreparation(proc, false); err != nil {
 		return nil, nil, nil, err
 	}
 	// Formal-origin Case identity has its own original site. Validate it
@@ -461,7 +461,7 @@ func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Lo
 	if err := m.validateStringResultLocalProofBijection(proc, wraps); err != nil {
 		return nil, err
 	}
-	if err := m.validatePublicStringCopyPreparation(proc); err != nil {
+	if err := m.validatePublicStringCopyPreparation(proc, true); err != nil {
 		return nil, err
 	}
 	if err := m.validateFormalSelectorPreparation(proc); err != nil {

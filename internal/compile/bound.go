@@ -61,6 +61,11 @@ type boundModule struct {
 	mixedCalls      map[source.Span]*Call
 	selectorOrigins map[boundID]map[source.Span]selectorFormal
 	selectorCalls   []selectorCall
+
+	// Only owners of selected copies have entries in these inventories.
+	basicCopySource   map[boundID]*basicCopySource
+	basicCopyChecked  map[boundID][]int
+	basicCopyReceipts map[boundID][]basicCopyReceipt
 }
 
 // Execution support is tracked separately from static coverage. A complete
@@ -491,6 +496,9 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		symbols:   symbols,
 		coverage:  boundCoverage{gaps: slices.Clone(r.Gaps), violations: slices.Clone(r.Violations)},
 		execution: boundExecutionSupport{state: boundExecutionNotImplemented},
+
+		basicCopySource:  r.basicCopySource,
+		basicCopyChecked: r.basicCopyChecked,
 	}
 	for _, call := range r.Calls {
 		if call.byrefStaticComplete {
@@ -521,8 +529,13 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	// Bind value assignments during assembly, where the owning procedure
 	// and the normalized RHS are known independently of the checked facts.
 	values := make(map[source.Span]*ValueAssignment, len(r.ValueAssignments))
+	basicCopies := indexBasicCopies(r)
 	for i := range r.ValueAssignments {
-		values[r.ValueAssignments[i].Span] = &r.ValueAssignments[i]
+		fact := &r.ValueAssignments[i]
+		values[fact.Span] = fact
+		if site := basicCopies[fact.Span]; site != nil {
+			site.facts++
+		}
 	}
 	bindValue := func(owner *boundProcedure, proc, item *syntax.Item, a *ValueAssignment) *boundAssignment {
 		if m.original != nil {
@@ -674,7 +687,29 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	}
 	assemble = func(owner *boundProcedure, proc *syntax.Item, items []syntax.Item, parent syntax.Kind) []boundOperation {
 		var out []boundOperation
-		for _, item := range items {
+		ordinal := 0
+		for index, item := range items {
+			position := directStatementPosition{index, ordinal}
+			if item.Kind != syntax.Local {
+				ordinal++
+			}
+			if site := basicCopies[item.Span]; site != nil {
+				var assignment *boundAssignment
+				if !site.visited {
+					assignment = m.bindBasicCopy(owner, proc, item, parent, position, site, values[item.Span])
+				}
+				site.visited = true
+				if assignment == nil {
+					m.coverage.holes = append(m.coverage.holes, item.Span)
+				} else {
+					if m.basicCopyReceipts == nil {
+						m.basicCopyReceipts = make(map[boundID][]basicCopyReceipt)
+					}
+					m.basicCopyReceipts[owner.id] = append(m.basicCopyReceipts[owner.id], basicCopyReceipt{site.witness, len(out)})
+					out = append(out, boundOperation{span: item.Span, assignment: assignment})
+				}
+				continue
+			}
 			if parent != syntax.Unknown && !syntax.StructuredBodyStatement(item, parent) {
 				m.coverage.holes = append(m.coverage.holes, item.Span)
 				continue
@@ -857,6 +892,11 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	}
 	if len(unbound) != 0 && m.coverage.complete() {
 		m.coverage.holes = append(m.coverage.holes, firstMixedStatement(unbound))
+	}
+	if m.coverage.complete() {
+		if span, ok := firstUnvisitedBasicCopy(basicCopies); ok {
+			m.coverage.holes = append(m.coverage.holes, span)
+		}
 	}
 	return m
 }

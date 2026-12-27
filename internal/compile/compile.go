@@ -144,6 +144,8 @@ type Result struct {
 	ir                  *boundModule
 	mixedNamed          map[source.Span]mixedOrigin
 	sourceModule        syntax.Module // Immutable direct-body inventory for source-origin proofs.
+	basicCopySource     map[boundID]*basicCopySource
+	basicCopyChecked    map[boundID][]int // Indexes into ValueAssignments, recorded at emission.
 	stringLocalSites    map[source.Span][]stringLocalDirectSite
 	moduleNames         moduleDeclarations // Same-module namespace only; no lower-tier absence claim.
 	unknownModuleNames  []syntax.Atom      // Collision evidence for String result reads.
@@ -397,7 +399,12 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 	}
 	var checkItems func([]syntax.Item, syntax.Kind, diagnostic.Code)
 	checkItems = func(items []syntax.Item, parent syntax.Kind, bodyGap diagnostic.Code) {
-		for _, item := range items {
+		ordinal := 0
+		for index, item := range items {
+			position := directStatementPosition{index, ordinal}
+			if item.Kind != syntax.Local {
+				ordinal++
+			}
 			if bodyGap != "" && !syntax.StructuredBodyStatement(item, parent) {
 				r.gap(bodyGap, item.Span, "Structured body declarations, labels, jumps, nesting and unsupported statements remain unchecked")
 				continue
@@ -501,7 +508,7 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 					continue
 				}
 				if local, ok := locals[strings.ToLower(item.Name.Text)]; ok && (basicLocalType(local.Type.Text) != "" || runtimeVariantSlice && strings.EqualFold(local.Type.Text, "Variant")) {
-					checkBasicLocalAssignment(r, proc, item)
+					checkBasicLocalAssignment(r, proc, item, parent, position)
 					continue
 				}
 				if proc.Kind == syntax.Function && strings.EqualFold(item.Name.Text, proc.Name.Text) {

@@ -358,7 +358,7 @@ func (m *boundModule) isPublicStringCopyFact(owner boundID, fact ValueAssignment
 
 // Reconstruct each original direct-body position before actual lowering and
 // slot allocation. No marker on a mutable assignment can waive this check.
-func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure) error {
+func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure, checkLocalCopies bool) error {
 	fail := func(site source.Span) error {
 		return unsupported("Public String copy lacks matching source, checked and Bound evidence", site)
 	}
@@ -409,6 +409,10 @@ func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure) 
 	}
 	// Also reject an unwitnessed bare parameter->local String operation. Group
 	// and concatenation controls keep their existing independent value trees.
+	localCopies := basicCopyPreparation{module: m, proc: proc}
+	if checkLocalCopies {
+		localCopies.index()
+	}
 	var walk func([]boundOperation, bool) error
 	walk = func(ops []boundOperation, direct bool) error {
 		for index, op := range ops {
@@ -418,6 +422,9 @@ func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure) 
 				if !ok || !direct || p.operationIndex != index || !p.matchesOperation(op) {
 					return fail(op.span)
 				}
+			}
+			if checkLocalCopies {
+				localCopies.visit(index, op, direct)
 			}
 			if op.branch != nil {
 				if err := walk(op.branch.then, false); err != nil {
@@ -444,7 +451,7 @@ func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure) 
 		return err
 	}
 	if m.original == nil {
-		return nil
+		return localCopies.finish()
 	}
 	residualSite := func(site source.Span) source.Span {
 		if !site.HasLocation() || site.Source() != m.source {
@@ -476,5 +483,5 @@ func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure) 
 	if found {
 		return fail(first)
 	}
-	return nil
+	return localCopies.finish()
 }
