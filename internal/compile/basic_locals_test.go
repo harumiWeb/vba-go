@@ -56,6 +56,13 @@ func TestBasicLocalAssignments(t *testing.T) {
 						t.Fatalf("BL06 literal: %+v", literal)
 					}
 					name := r.ValueAssignments[1]
+					proc := r.ir.procedures[0]
+					saved := r.ir.basicCopySource[proc.id]
+					if saved == nil || len(saved.statements) != 1 ||
+						!slices.Equal(r.ir.basicCopyChecked[proc.id], []int{1}) ||
+						!slices.Equal(r.ir.basicCopyReceipts[proc.id], []basicCopyReceipt{{0, 1}}) {
+						t.Fatal("plain local copy did not retain one source, checked fact and emission receipt")
+					}
 					nameStart, nameEnd := name.Value.Span.Bounds()
 					if nameStart != strings.Index(text, "FiRsT") || nameEnd != nameStart+len("FiRsT") || name.SourceDeclaration != literal.Declaration || ops[1].assignment.value.declaration != ops[0].assignment.target.id {
 						t.Fatal("BL02 lost source local identity")
@@ -66,6 +73,43 @@ func TestBasicLocalAssignments(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestBasicLocalCopySelectsOnlyOrdinaryDirectCopies(t *testing.T) {
+	const text = `Option Explicit
+Private Function Rewrite(ByVal token As String, ByVal number As Long) As Long
+Dim first As String
+first = token
+Dim second As String
+Let second = first
+first = first
+second = (first)
+If number = 0 Then
+    second = first
+End If
+Rewrite = Len(second)
+End Function
+`
+	r := checked(t, text)
+	if !r.ir.coverage.complete() {
+		t.Fatalf("coverage: %+v", r.ir.coverage)
+	}
+	proc := &r.ir.procedures[0]
+	saved := r.ir.basicCopySource[proc.id]
+	if saved == nil || len(saved.statements) != 1 ||
+		!slices.Equal(r.ir.basicCopyChecked[proc.id], []int{1}) ||
+		!slices.Equal(r.ir.basicCopyReceipts[proc.id], []basicCopyReceipt{{0, 1}}) {
+		t.Fatal("only the ordinary direct local-to-local Let should be selected")
+	}
+	s := saved.statements[0]
+	start, end := s.span.Bounds()
+	if s.grammar != basicCopyExplicit || s.position != (directStatementPosition{3, 1}) ||
+		s.span.Source() != r.ir.source || text[start:end] != "Let second = first" {
+		t.Fatalf("source evidence: %+v", s)
+	}
+	if _, err := procedureLocations(r.ir, proc); err != nil {
+		t.Fatal(err)
 	}
 }
 

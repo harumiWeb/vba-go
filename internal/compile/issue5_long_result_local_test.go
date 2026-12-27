@@ -50,6 +50,7 @@ func TestLongLocalResultValues(t *testing.T) {
 		{product, "R", 2147483647, 0, 134},
 		{issue5Dim + "delta = 10 - Balance" + issue5End, "R", 7, 10, 0},
 		{issue5Dim + "delta = (Balance + 1)" + issue5End, "R", 7, 1, 0},
+		{issue5Dim + "delta = Balance" + issue5End, "R", 7, 0, 0},
 		{issue5Dim + "delta = 4\nBalance = 3\ndelta = ((Balance) + delta) * bALANCE" + issue5End, "", 7, 21, 0},
 		{inner, "", 7, 0, strings.LastIndex(inner, "+")},
 		{earlier, "", 7, 0, strings.Index(earlier, "*")},
@@ -99,7 +100,7 @@ func TestLongLocalResultBoundaries(t *testing.T) {
 	const stmt = "delta = Balance + 1"
 	const tail = "\nEnd Function\n"
 	for _, body := range []string{
-		"delta = Balance", "delta = (Balance)", "delta = -Balance + 1", "delta = Balance + -1",
+		"delta = (Balance)", "delta = -Balance + 1", "delta = Balance + -1",
 		"delta = Balance + Len(row)", "delta = Balance + Results.x", "delta = Balance + row",
 		"delta = Balance + Balance(row, n)", "delta = Balance + 32768",
 		"Dim items(0 To 1) As Long\ndelta = Balance + items(0)",
@@ -201,6 +202,25 @@ func TestLongLocalResultLoweringIdentity(t *testing.T) {
 			v[3].Op != vm.Convert || v[3].From != "Long" || v[3].To != "Long" || v[3].Span != b.operator.Span ||
 			v[4].Op != vm.Subtract || v[4].Type != "Long" || v[4].Span != b.operator.Span {
 			t.Fatalf("program: %+v", v)
+		}
+	}
+}
+
+func TestLongLocalArithmeticBindsUsedFormalWithUnusedByRef(t *testing.T) {
+	text := strings.Replace(issue5Dim, "ByVal row As String", "ByRef unused As Long", 1) +
+		"Balance = 19\ndelta = Balance + n" + issue5End
+	for _, r := range issue69Checks(t, text) {
+		if r.ir == nil || len(r.ir.procedures) != 1 {
+			t.Fatalf("missing function for local arithmetic: %v %v", r.Gaps, r.Violations)
+		}
+		proc := r.ir.procedures[0]
+		if len(proc.longLocals) != 1 || len(proc.operations) != 3 || len(proc.parameters) != 2 {
+			t.Fatalf("missing checked local arithmetic: %+v", proc)
+		}
+		a := proc.operations[1].assignment
+		if a == nil || a.value.binary == nil || a.value.binary.left.declaration != proc.result ||
+			a.value.binary.right.declaration != proc.parameters[1] {
+			t.Fatalf("expected the result and the second formal: %+v", a)
 		}
 	}
 }
