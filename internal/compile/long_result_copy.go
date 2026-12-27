@@ -161,28 +161,27 @@ func (p longLocalEvidence) assignment() ValueAssignment {
 		Value: p.rhs.site, SourceType: "Long", expression: p.rhs}
 }
 
-func (m *boundModule) longLocalAssignment(p longLocalEvidence, item syntax.Item, a *ValueAssignment) *boundAssignment {
+func (m *boundModule) longLocalAssignment(p longLocalEvidence, owner *boundProcedure, proc *syntax.Item, item syntax.Item, a *ValueAssignment) *boundAssignment {
 	if !p.matchesAssignment(a) {
 		return nil
 	}
-	var b *boundAssignment
+	var value boundValue
+	var ok bool
 	if p.bare {
 		result := p.declarations[p.header.Span]
 		read := functionResultRead(item.Value, p.header, result.typ, "Long")
-		value, ok := read.bind(m.symbols, a.expression)
-		if !ok {
-			return nil
-		}
-		dst := typedResultDestination{boundID{p.header.Span, boundProcedureRole}, p.declarations[p.destination.declaration], p.target}
-		b = dst.bindLet(m, a, value)
+		value, ok = read.bind(m.symbols, a.expression)
 	} else {
-		value, ok := makeBoundOperand(p.rhs, m.symbols, resultContext{header: p.header, raw: item.Arithmetic, mode: resultAssignmentRoot})
-		if !ok {
-			return nil
-		}
-		b = &boundAssignment{target: boundLocation{id: p.destination, site: p.target, typ: "Long"},
-			value: value, association: a, conversion: letConversion{"Long", "Long"}}
+		binding := longLocalBinding{proof: &p, owner: owner, proc: proc}
+		value, ok = makeBoundOperand(a.expression, m.symbols, resultContext{
+			header: p.header, raw: item.Arithmetic, mode: resultAssignmentRoot, longLocal: &binding, expected: p.rhs,
+		})
 	}
+	if !ok {
+		return nil
+	}
+	dst := typedResultDestination{boundID{p.header.Span, boundProcedureRole}, p.declarations[p.destination.declaration], p.target}
+	b := dst.bindLet(m, a, value)
 	if !p.valid(m, b) {
 		return nil
 	}

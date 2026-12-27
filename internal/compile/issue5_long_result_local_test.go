@@ -205,3 +205,22 @@ func TestLongLocalResultLoweringIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestLongLocalArithmeticBindsUsedFormalWithUnusedByRef(t *testing.T) {
+	text := strings.Replace(issue5Dim, "ByVal row As String", "ByRef unused As Long", 1) +
+		"Balance = 19\ndelta = Balance + n" + issue5End
+	for _, r := range issue69Checks(t, text) {
+		if r.ir == nil || len(r.ir.procedures) != 1 {
+			t.Fatalf("missing function for local arithmetic: %v %v", r.Gaps, r.Violations)
+		}
+		proc := r.ir.procedures[0]
+		if len(proc.longLocals) != 1 || len(proc.operations) != 3 || len(proc.parameters) != 2 {
+			t.Fatalf("missing checked local arithmetic: %+v", proc)
+		}
+		a := proc.operations[1].assignment
+		if a == nil || a.value.binary == nil || a.value.binary.left.declaration != proc.result ||
+			a.value.binary.right.declaration != proc.parameters[1] {
+			t.Fatalf("expected the result and the second formal: %+v", a)
+		}
+	}
+}

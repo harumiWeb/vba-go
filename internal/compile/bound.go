@@ -795,7 +795,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 					(longLocalReadSite(*proc, item) || checkedLongResult(a.expression, proc.Name)) {
 					if parent == syntax.Unknown {
 						var proof longLocalEvidence
-						assignment, proof = m.bindLongLocal(longOrigins, *proc, item, a, len(out))
+						assignment, proof = m.bindLongLocal(longOrigins, owner, proc, item, a, len(out))
 						if assignment != nil {
 							longLocals = append(longLocals, proof)
 						}

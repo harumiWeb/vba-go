@@ -648,11 +648,13 @@ func makeBoundExpression(e *checkedExpression, symbols map[boundID]boundSymbol) 
 // Match a checked read to the original operand, even when the same name
 // appears several times. A lost result ID must never select ordinary storage.
 type resultContext struct {
-	header   syntax.Atom
-	raw      *syntax.Expression
-	mode     resultReadMode
-	concat   *stringConcatBinding
-	position uint8
+	header    syntax.Atom
+	raw       *syntax.Expression
+	mode      resultReadMode
+	concat    *stringConcatBinding
+	position  uint8
+	longLocal *longLocalBinding
+	expected  *checkedExpression
 }
 
 func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx resultContext) (boundValue, bool) {
@@ -663,6 +665,14 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 	if ctx.mode != noResultRead {
 		if ctx.raw == nil || ctx.raw.Kind != e.kind || ctx.raw.Site != e.site || ctx.raw.Operator != e.operator {
 			return boundValue{}, false
+		}
+		if ctx.longLocal != nil {
+			if !matchesLongLocalOperand(ctx.raw, ctx.expected, e) {
+				return boundValue{}, false
+			}
+			if e.kind == syntax.NameExpression {
+				return ctx.longLocal.bindRead(ctx.expected, e, symbols, ctx.mode)
+			}
 		}
 		if ctx.mode == stringChainRoot || ctx.mode == stringResultRoot || ctx.mode == stringResultLeaf {
 			if ctx.concat == nil || ctx.position >= ctx.concat.proof.count || !plainChainNode(ctx.raw) {
@@ -724,6 +734,9 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 		if ctx.raw != nil {
 			ctx.raw = ctx.raw.Left
 		}
+		if ctx.longLocal != nil {
+			ctx.expected = ctx.expected.left
+		}
 		child, ok := makeBoundOperand(e.left, symbols, ctx)
 		if !ok {
 			return boundValue{}, false
@@ -743,7 +756,10 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 			lhs.raw, lhs.mode = ctx.raw.Left, l
 			rhs.raw, rhs.mode = ctx.raw.Right, r
 			lhs.position, rhs.position = uint8(concatNode.left), uint8(concatNode.right)
-		} else if ctx.concat != nil {
+			if ctx.longLocal != nil {
+				lhs.expected, rhs.expected = ctx.expected.left, ctx.expected.right
+			}
+		} else if ctx.concat != nil || ctx.longLocal != nil {
 			return boundValue{}, false
 		}
 		left, lok := makeBoundOperand(e.left, symbols, lhs)

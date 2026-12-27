@@ -200,13 +200,76 @@ func (r *Result) uniqueResultOwner(proc syntax.Item) bool {
 	return true
 }
 
-func (m *boundModule) bindLongLocal(origins map[source.Span]longLocalEvidence, proc, item syntax.Item, a *ValueAssignment, index int) (*boundAssignment, longLocalEvidence) {
+func (m *boundModule) bindLongLocal(origins map[source.Span]longLocalEvidence, owner *boundProcedure, proc *syntax.Item, item syntax.Item, a *ValueAssignment, index int) (*boundAssignment, longLocalEvidence) {
 	p, ok := origins[item.Span]
 	if !ok || p.procedure != proc.Span || p.header != proc.Name || p.target != item.Name || p.rhs.site != item.Value {
 		return nil, p
 	}
+	if !p.bare && !p.matchesArithmeticSite(owner, *proc, item) {
+		return nil, p
+	}
 	p.index = index
-	return m.longLocalAssignment(p, item, a), p.retained()
+	return m.longLocalAssignment(p, owner, proc, item, a), p.retained()
+}
+
+func (p *longLocalEvidence) matchesArithmeticSite(owner *boundProcedure, proc, item syntax.Item) bool {
+	result := p.declarations[p.header.Span]
+	if item.Kind != syntax.ArithmeticAssignment || !longLocalReadSite(proc, item) || !plainLongLocalTarget(item) ||
+		proc.Type != result.typ || proc.Private != p.private || owner.span != p.procedure ||
+		owner.id != (boundID{p.header.Span, boundProcedureRole}) || owner.result != result.id {
+		return false
+	}
+	position, ok := directStatementSite(proc, item)
+	return ok && position == (directStatementPosition{p.sourceIndex, p.index})
+}
+
+// A binding is scoped to one proven direct Long-local arithmetic statement.
+// Its expected operand advances in lockstep with the live syntax and fact.
+type longLocalBinding struct {
+	proof *longLocalEvidence
+	owner *boundProcedure
+	proc  *syntax.Item
+}
+
+func matchesLongLocalOperand(raw *syntax.Expression, want, actual *checkedExpression) bool {
+	if want == nil || raw.Kind != want.kind || raw.Site != want.site || raw.Operator != want.operator ||
+		actual.typ != want.typ || actual.declaration != want.declaration || actual.result != want.result ||
+		(raw.Left == nil) != (want.left == nil) || (raw.Right == nil) != (want.right == nil) ||
+		(actual.left == nil) != (want.left == nil) || (actual.right == nil) != (want.right == nil) ||
+		raw.Call != nil || len(raw.ArrayIndices) != 0 || raw.Qualifier != (syntax.Atom{}) || raw.Member != (syntax.Atom{}) {
+		return false
+	}
+	switch want.kind {
+	case syntax.NumberExpression, syntax.NameExpression, syntax.GroupExpression, syntax.BinaryExpression:
+		return true
+	}
+	return false
+}
+
+func (binding longLocalBinding) bindRead(want, actual *checkedExpression, symbols map[boundID]boundSymbol, mode resultReadMode) (boundValue, bool) {
+	p := binding.proof
+	d, ok := p.declarations[want.declaration.Span]
+	if !ok || d.name != want.declaration {
+		return boundValue{}, false
+	}
+	if d.id.role == boundResultRole {
+		if mode != resultOperand || d.id != binding.owner.result {
+			return boundValue{}, false
+		}
+		return functionResultRead(want.site, d.name, d.typ, want.typ).bind(symbols, actual)
+	}
+	if actual.result != (boundID{}) {
+		return boundValue{}, false
+	}
+	index := -1
+	if d.id.role == boundParameterRole {
+		index = slices.Index(p.parameters, d.id)
+		if index < 0 || slices.Contains(p.parameters[index+1:], d.id) {
+			return boundValue{}, false
+		}
+	}
+	read := declaredRead{use: want.site, declaration: d, owner: binding.owner.id, typ: want.typ}
+	return read.bindStorage(symbols, binding.owner, binding.proc, index, actual.site, actual.declaration, actual.typ)
 }
 
 func (p *longLocalEvidence) valid(m *boundModule, b *boundAssignment) bool {
