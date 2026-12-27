@@ -22,6 +22,9 @@ type boundSourceEvidence struct {
 	stringLocals       map[source.Span]stringLocalEvidence
 	stringResultWraps  map[source.Span]stringResultWrapEvidence
 	trimActuals        map[source.Span]trimActualEvidence
+	trimActualOrder    map[boundID][]source.Span
+	trimChecks         map[source.Span]trimActualChecks
+	trimCheckedOrder   map[boundID][]source.Span
 }
 
 func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvidence {

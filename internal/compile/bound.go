@@ -95,6 +95,7 @@ type boundProcedure struct {
 	stringChains  []stringChainEvidence
 	stringConcats []stringResultConcatReceipt
 	mixedNamed    []mixedProof
+	trimActuals   []trimActualReceipt
 }
 
 type boundCoverage struct {
@@ -815,7 +816,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				out = append(out, boundOperation{span: item.Span, label: label, target: boundID{label.Span, boundLabelRole}})
 			} else if a := values[item.Span]; a != nil {
 				var assignment *boundAssignment
-				var stringConcat bool
+				var stringConcat, trimActual bool
 				var selected *resultArithmeticSource
 				if origin, ok := unbound[item.Span]; ok {
 					delete(unbound, item.Span)
@@ -832,6 +833,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				} else if rawLongExpression(r.moduleNames, item) || trimExpressionCall(a.Call) || a.expression != nil && trimExpressionCall(a.expression.call) {
 					if parent == syntax.Unknown && item.Expression != nil {
 						assignment = m.bindTrimActual(*proc, item, a)
+						trimActual = true
 					}
 				} else if proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "String") && !a.FunctionResult &&
 					mayReadStringResult(item.Arithmetic, a.expression, proc.Name) {
@@ -883,6 +885,9 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 						})
 					}
 					out = append(out, boundOperation{span: item.Span, assignment: assignment})
+					if trimActual {
+						owner.trimActuals = append(owner.trimActuals, trimActualReceipt{owner.id, item.Span, len(out) - 1})
+					}
 				} else {
 					m.coverage.holes = append(m.coverage.holes, item.Span)
 				}
