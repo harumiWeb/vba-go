@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"reflect"
 	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/syntax"
@@ -99,8 +100,15 @@ func checkBasicLocalAssignment(r *Result, proc, item syntax.Item) {
 		}
 		source, ok := assignmentBasicBinding(proc, item, item.Value.Text)
 		if !ok {
-			if copy, accepted := r.publicStringCopyAssignment(proc, item); accepted {
-				r.ValueAssignments = append(r.ValueAssignments, copy)
+			if basicLocalType(local.Type.Text) == "String" && r.isCheckedStringResultCopy(proc, item, local) {
+				a.SourceType, a.SourceDeclaration = "String", proc.Name
+				a.expression = functionResultRead(item.Value, proc.Name, proc.Type, a.SourceType).checkedLeaf()
+				r.ValueAssignments = append(r.ValueAssignments, a)
+				return
+			}
+			if formal, accepted := r.checkedPublicStringCopyFormal(proc, item, local); accepted {
+				a.SourceDeclaration, a.SourceType = formal.Name, basicLocalType(formal.Type.Text)
+				r.ValueAssignments = append(r.ValueAssignments, a)
 				return
 			}
 			pending()
@@ -156,4 +164,18 @@ func assignmentBasicBinding(proc, item syntax.Item, name string) (syntax.Item, b
 		return d, ok && d.Name == proc.Parameters[0].Name
 	}
 	return syntax.Item{}, false
+}
+
+// The source gate checks uniqueness and spelling but does not choose the
+// destination for the checked assignment.
+func (r *Result) isCheckedStringResultCopy(proc, item, local syntax.Item) bool {
+	if !stringResultCopyShape(proc, item) || !r.uniqueResultOwner(proc) {
+		return false
+	}
+	declared, ok := copyUniqueDeclaration(proc, item.Name.Text)
+	if !ok || !reflect.DeepEqual(declared, local) {
+		return false
+	}
+	_, ok = stringResultCopySite(proc, item, local)
+	return ok
 }

@@ -78,12 +78,18 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item) {
 	} else if a.FunctionResult && strings.EqualFold(proc.Type.Text, "String") {
 		if _, ok := r.stringResultConcat(proc, item); ok {
 			mode = stringResultRoot
-		} else if _, ok := r.stringChainSource(proc, item); ok {
+		} else if _, ok := r.stringChainProof(proc, item); ok {
 			mode = stringChainRoot
 		}
 	} else if !a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && strings.EqualFold(proc.Type.Text, "String") {
-		if _, ok := r.stringLocalSource(proc, item); ok {
-			mode = stringResultRoot
+		decision := r.stringLocalAssignmentSource(proc, item)
+		if decision.kind == stringLocalProven {
+			switch decision.shape {
+			case stringLocalSingleConcat:
+				mode = stringResultRoot
+			case stringLocalFixedWrap:
+				mode = stringChainRoot
+			}
 		}
 	} else if longTarget != nil && proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
 		rawLongResult(item.Arithmetic, proc.Name.Text) {
@@ -642,41 +648,72 @@ func makeBoundExpression(e *checkedExpression, symbols map[boundID]boundSymbol) 
 // Match a checked read to the original operand, even when the same name
 // appears several times. A lost result ID must never select ordinary storage.
 type resultContext struct {
-	header syntax.Atom
-	raw    *syntax.Expression
-	mode   resultReadMode
+	header    syntax.Atom
+	raw       *syntax.Expression
+	mode      resultReadMode
+	concat    *stringConcatBinding
+	position  uint8
+	longLocal *longLocalBinding
+	expected  *checkedExpression
 }
 
 func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx resultContext) (boundValue, bool) {
 	if e == nil {
 		return boundValue{}, false
 	}
-	v := boundValue{site: e.site, typ: e.typ}
+	var concatNode stringConcatNode
 	if ctx.mode != noResultRead {
 		if ctx.raw == nil || ctx.raw.Kind != e.kind || ctx.raw.Site != e.site || ctx.raw.Operator != e.operator {
 			return boundValue{}, false
 		}
+		if ctx.longLocal != nil {
+			if !matchesLongLocalOperand(ctx.raw, ctx.expected, e) {
+				return boundValue{}, false
+			}
+			if e.kind == syntax.NameExpression {
+				return ctx.longLocal.bindRead(ctx.expected, e, symbols, ctx.mode)
+			}
+		}
 		if ctx.mode == stringChainRoot || ctx.mode == stringResultRoot || ctx.mode == stringResultLeaf {
-			if e.typ != "String" || e.operandType != "" || e.operand != nil || e.call != nil || e.intrinsic != intrinsic.Invalid ||
-				len(e.arguments) != 0 || e.array != nil || e.arrayBound != nil ||
-				ctx.mode != stringResultLeaf && e.declaration != (syntax.Atom{}) ||
-				ctx.mode == stringResultLeaf && (e.left != nil || e.right != nil) {
+			if ctx.concat == nil || ctx.position >= ctx.concat.proof.count || !plainChainNode(ctx.raw) {
+				return boundValue{}, false
+			}
+			concatNode = ctx.concat.proof.nodes[ctx.position]
+			if !concatNode.matchesChecked(e) || (ctx.raw.Left != nil) != (concatNode.left >= 0) ||
+				(ctx.raw.Right != nil) != (concatNode.right >= 0) {
+				return boundValue{}, false
+			}
+			if ctx.mode == stringResultLeaf && e.kind == syntax.NameExpression {
+				switch concatNode.role {
+				case stringConcatResult:
+					return functionResultRead(ctx.raw.Site, ctx.header, concatNode.declaration.typ, "String").bind(symbols, e)
+				case stringConcatFormal, stringConcatLocal:
+					if ctx.concat.proof.shape == stringLocalFixedWrap {
+						return boundValue{}, false
+					}
+					read := declaredRead{use: concatNode.site, declaration: concatNode.declaration, owner: ctx.concat.owner.id, typ: concatNode.typ}
+					return read.bindStorage(symbols, ctx.concat.owner, ctx.concat.proc, 0, e.site, e.declaration, e.typ)
+				default:
+					return boundValue{}, false
+				}
+			}
+			if ctx.mode == stringResultLeaf && concatNode.role != stringConcatLiteral ||
+				ctx.mode != stringResultLeaf && e.kind != syntax.BinaryExpression {
 				return boundValue{}, false
 			}
 		}
 		if e.kind == syntax.NameExpression && strings.EqualFold(e.site.Text, ctx.header.Text) {
-			typed := ctx.mode == resultOperand && e.typ == "Long" || ctx.mode == stringResultLeaf && e.typ == "String"
-			if !typed || e.result != (boundID{ctx.header.Span, boundResultRole}) ||
+			if ctx.mode != resultOperand || e.typ != "Long" || e.result != (boundID{ctx.header.Span, boundResultRole}) ||
 				e.declaration != ctx.header || e.site.Span.Source() != ctx.header.Span.Source() {
 				return boundValue{}, false
 			}
-			v.declaration = e.result
-			return v, true
+			return boundValue{site: e.site, typ: e.typ, declaration: e.result}, true
 		}
 	}
 	if e.result != (boundID{}) {
 		return boundValue{}, false
 	}
+	v := boundValue{site: e.site, typ: e.typ}
 	if e.array != nil {
 		index, ok := makeBoundExpression(e.array.index, symbols)
 		if !ok {
@@ -697,6 +734,9 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 		if ctx.raw != nil {
 			ctx.raw = ctx.raw.Left
 		}
+		if ctx.longLocal != nil {
+			ctx.expected = ctx.expected.left
+		}
 		child, ok := makeBoundOperand(e.left, symbols, ctx)
 		if !ok {
 			return boundValue{}, false
@@ -712,8 +752,15 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 	case syntax.BinaryExpression, syntax.ComparisonExpression:
 		var lhs, rhs resultContext
 		if l, r := ctx.mode.childModes(e.operator.Text); l != noResultRead && e.kind == syntax.BinaryExpression {
-			lhs = resultContext{ctx.header, ctx.raw.Left, l}
-			rhs = resultContext{ctx.header, ctx.raw.Right, r}
+			lhs, rhs = ctx, ctx
+			lhs.raw, lhs.mode = ctx.raw.Left, l
+			rhs.raw, rhs.mode = ctx.raw.Right, r
+			lhs.position, rhs.position = uint8(concatNode.left), uint8(concatNode.right)
+			if ctx.longLocal != nil {
+				lhs.expected, rhs.expected = ctx.expected.left, ctx.expected.right
+			}
+		} else if ctx.concat != nil || ctx.longLocal != nil {
+			return boundValue{}, false
 		}
 		left, lok := makeBoundOperand(e.left, symbols, lhs)
 		right, rok := makeBoundOperand(e.right, symbols, rhs)
