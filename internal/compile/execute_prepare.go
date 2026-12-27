@@ -73,6 +73,16 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 		if err := m.validateSelectorCalls(procedure); err != nil {
 			return err
 		}
+		if m.symbols[procedure.id].kind == syntax.Function {
+			if err := m.validateStringResultPreparation(procedure); err != nil {
+				return err
+			}
+		} else if err := m.validateStringLocalPreparation(procedure); err != nil {
+			return err
+		}
+		if err := m.validateLongLocals(procedure); err != nil {
+			return err
+		}
 		if seen[procedure.id] {
 			return nil
 		}
@@ -286,7 +296,7 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 	if err := m.validateTrimActualPreparation(proc); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := m.validatePublicStringCopyPreparation(proc); err != nil {
+	if err := m.validatePublicStringCopyPreparation(proc, false, nil); err != nil {
 		return nil, nil, nil, err
 	}
 	// Formal-origin Case identity has its own original site. Validate it
@@ -371,10 +381,14 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 			return nil, nil, nil, unsupported("Function requires a required ByVal Long parameter or one String entry parameter", formal.name.Span)
 		}
 	}
-	if err := m.validateStringResultPreparation(proc); err != nil {
+	var stringReads map[source.Span]*boundAssignment
+	if strings.EqualFold(m.symbols[proc.id].typ.Text, "String") {
+		stringReads = make(map[source.Span]*boundAssignment)
+	}
+	if err := m.validateStringResultReads(proc, stringReads); err != nil {
 		return nil, nil, nil, err
 	}
-	locations, err := procedureLocations(m, proc)
+	locations, err := procedureLocationsWithStringReads(m, proc, stringReads)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -444,13 +458,31 @@ func prepareNoArgumentSubWithTargets(m *boundModule, id boundID, callTargets map
 }
 
 func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Location, error) {
+	return procedureLocationsWithStringReads(m, proc, nil)
+}
+
+func procedureLocationsWithStringReads(m *boundModule, proc *boundProcedure, stringReads map[source.Span]*boundAssignment) (map[boundID]vm.Location, error) {
 	if err := m.validateTrimActualPreparation(proc); err != nil {
 		return nil, err
 	}
-	if err := m.validateStringLocalPreparation(proc); err != nil {
+	wraps := make(map[int]source.Span)
+	directString := stringReads == nil
+	var originalString *syntax.Item
+	if directString && strings.EqualFold(m.symbols[proc.id].typ.Text, "String") {
+		stringReads = make(map[source.Span]*boundAssignment)
+		if m.original != nil {
+			originalString, _ = originalProcedureAt(m.original.module, proc.id)
+		}
+	}
+	if err := m.validateStringResultLocalReads(proc, wraps, stringReads); err != nil {
 		return nil, err
 	}
-	if err := m.validatePublicStringCopyPreparation(proc); err != nil {
+	arithmetic := resultArithmeticPreparation{module: m, proc: proc, stringReads: stringReads, originalString: originalString}
+	if directString {
+		arithmetic.indexStringConcats()
+	}
+	arithmetic.index()
+	if err := m.validatePublicStringCopyPreparation(proc, true, &arithmetic); err != nil {
 		return nil, err
 	}
 	if err := m.validateFormalSelectorPreparation(proc); err != nil {
@@ -468,7 +500,10 @@ func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Lo
 	if err := m.validateLongLocals(proc); err != nil {
 		return nil, err
 	}
-	if err := m.validateStringChains(proc); err != nil {
+	if err := m.validateStringChains(proc, wraps); err != nil {
+		return nil, err
+	}
+	if err := arithmetic.finish(); err != nil {
 		return nil, err
 	}
 	locations := make(map[boundID]vm.Location)

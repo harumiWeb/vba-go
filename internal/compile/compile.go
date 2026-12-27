@@ -113,6 +113,7 @@ type ValueAssignment struct {
 	expression        *checkedExpression
 	longLiteral       *int32 // Exact source token value in the unambiguous decimal Long range; not evaluated code.
 	arrayTarget       *checkedArrayElement
+	longResultCopy    bool // Private source origin for the bare Long result copy.
 }
 
 // Argument records source type and association in source order. The exported
@@ -139,26 +140,33 @@ type Jump struct {
 // Result keeps independently proven violations separate from incomplete checks.
 // No result here constitutes whole-language acceptance or reference evidence.
 type Result struct {
-	selectorOrigins     map[source.Span]selectorFormal
-	ir                  *boundModule
-	mixedNamed          map[source.Span]mixedOrigin
-	moduleNames         moduleDeclarations // Same-module namespace only; no lower-tier absence claim.
-	unknownModuleNames  []syntax.Atom      // Collision evidence for String result reads.
-	qualifiedLong       func(syntax.Item, syntax.Item, syntax.Atom, syntax.Atom) (syntax.Item, bool)
-	typeBindings        []externalTypeBinding
-	labels              []syntax.Atom
-	conditions          []checkedCondition
-	uncheckedCaseBodies map[source.Span]*caseEvidence // Branch source witnesses when the selector condition was rejected.
-	loops               []checkedFor
-	dynamicRedims       []checkedRedim
-	exits               []checkedExit
-	Jumps               []Jump
-	Assignments         []Assignment
-	Calls               []Call
-	Violations          []Violation
-	Gaps                []diagnostic.Diagnostic
-	ValueAssignments    []ValueAssignment
-	runtimeVariantSlice bool
+	selectorOrigins         map[source.Span]selectorFormal
+	ir                      *boundModule
+	mixedNamed              map[source.Span]mixedOrigin
+	sourceModule            syntax.Module // Immutable direct-body inventory for source-origin proofs.
+	basicCopySource         map[boundID]*basicCopySource
+	basicCopyChecked        map[boundID][]int // Indexes into ValueAssignments, recorded at emission.
+	resultArithmeticSources map[boundID][]resultArithmeticSource
+	resultArithmeticChecked map[boundID][]resultArithmeticChecked
+	stringResultConcatSites map[boundID][]stringResultConcatSite
+	stringLocalSites        map[source.Span][]stringLocalDirectSite
+	moduleNames             moduleDeclarations // Same-module namespace only; no lower-tier absence claim.
+	unknownModuleNames      []syntax.Atom      // Collision evidence for String result reads.
+	qualifiedLong           func(syntax.Item, syntax.Item, syntax.Atom, syntax.Atom) (syntax.Item, bool)
+	typeBindings            []externalTypeBinding
+	labels                  []syntax.Atom
+	conditions              []checkedCondition
+	uncheckedCaseBodies     map[source.Span]*caseEvidence // Branch source witnesses when the selector condition was rejected.
+	loops                   []checkedFor
+	dynamicRedims           []checkedRedim
+	exits                   []checkedExit
+	Jumps                   []Jump
+	Assignments             []Assignment
+	Calls                   []Call
+	Violations              []Violation
+	Gaps                    []diagnostic.Diagnostic
+	ValueAssignments        []ValueAssignment
+	runtimeVariantSlice     bool
 }
 
 // Check parses actual source, copies syntax, closes the CST, then checks only
@@ -272,7 +280,8 @@ func checkWithBindings(input Input, module syntax.Module, bind func(*Result, syn
 			r.gap("compile.call-project-unverified", call.Span, "Qualified call requires project declarations and complete reference project names")
 		}
 	}
-	r := Result{moduleNames: declarations, qualifiedLong: bindVariable, runtimeVariantSlice: runtimeVariantSlice}
+	r := Result{sourceModule: module, stringLocalSites: stringLocalDirectSites(module), moduleNames: declarations,
+		qualifiedLong: bindVariable, runtimeVariantSlice: runtimeVariantSlice}
 	for _, item := range module.Items {
 		if retainedModuleDeclaration(item, module.Source) {
 			r.unknownModuleNames = append(r.unknownModuleNames, item.Name)
@@ -391,9 +400,14 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 			}
 		}
 	}
-	var checkItems func([]syntax.Item, syntax.Kind, diagnostic.Code)
-	checkItems = func(items []syntax.Item, parent syntax.Kind, bodyGap diagnostic.Code) {
-		for _, item := range items {
+	var checkItems func([]syntax.Item, syntax.Kind, diagnostic.Code, []resultArithmeticBranch)
+	checkItems = func(items []syntax.Item, parent syntax.Kind, bodyGap diagnostic.Code, path []resultArithmeticBranch) {
+		ordinal := 0
+		for index, item := range items {
+			position := directStatementPosition{index, ordinal}
+			if item.Kind != syntax.Local {
+				ordinal++
+			}
 			if bodyGap != "" && !syntax.StructuredBodyStatement(item, parent) {
 				r.gap(bodyGap, item.Span, "Structured body declarations, labels, jumps, nesting and unsupported statements remain unchecked")
 				continue
@@ -411,18 +425,18 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 				checkDynamicRedim(r, proc, item)
 			case syntax.ForNext:
 				checkFor(r, proc, item)
-				checkItems(item.Body, syntax.ForNext, "compile.for-body-unverified")
+				checkItems(item.Body, syntax.ForNext, "compile.for-body-unverified", arithmeticChild(path, item, false))
 			case syntax.DoWhile:
 				checkDoWhileCondition(r, proc, item)
-				checkItems(item.Body, syntax.DoWhile, "compile.do-while-body-unverified")
+				checkItems(item.Body, syntax.DoWhile, "compile.do-while-body-unverified", arithmeticChild(path, item, false))
 			case syntax.DoUntil:
 				checkDoUntilCondition(r, proc, item)
-				checkItems(item.Body, syntax.DoUntil, "compile.do-until-body-unverified")
+				checkItems(item.Body, syntax.DoUntil, "compile.do-until-body-unverified", arithmeticChild(path, item, false))
 			case syntax.SingleCase:
 				proof := checkSingleCase(r, proc, item)
 				first := len(r.ValueAssignments)
-				checkItems(item.Body, item.Kind, "compile.case-body-unverified")
-				checkItems(item.Alternative, item.Kind, "compile.case-body-unverified")
+				checkItems(item.Body, item.Kind, "compile.case-body-unverified", arithmeticChild(path, item, false))
+				checkItems(item.Alternative, item.Kind, "compile.case-body-unverified", arithmeticChild(path, item, true))
 				if proof == nil {
 					body := caseBodySource(proc, item)
 					if r.uncheckedCaseBodies == nil {
@@ -436,8 +450,8 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 				checkIfCondition(r, proc, item)
 				// Ordinary If never selects a branch during compilation, including
 				// literal False/True and conditions whose conversion is unverified.
-				checkItems(item.Body, syntax.BlockIf, "compile.if-body-unverified")
-				checkItems(item.Alternative, syntax.BlockIf, "compile.if-body-unverified")
+				checkItems(item.Body, syntax.BlockIf, "compile.if-body-unverified", arithmeticChild(path, item, false))
+				checkItems(item.Alternative, syntax.BlockIf, "compile.if-body-unverified", arithmeticChild(path, item, true))
 			case syntax.ArithmeticAssignment:
 				if len(item.Indices) > 0 {
 					checkArrayAssignment(r, proc, item)
@@ -446,7 +460,11 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 				if proc.Kind == syntax.Function && strings.EqualFold(item.Name.Text, proc.Name.Text) && strings.EqualFold(proc.Type.Text, "Boolean") {
 					checkResultAssignment(r, proc, item)
 				} else {
-					checkArithmeticAssignment(r, proc, item)
+					first := len(r.ValueAssignments)
+					checkArithmeticAssignment(r, proc, item, position, path)
+					if resultArithmeticTarget(proc, item) && len(r.ValueAssignments) == first+1 {
+						r.rememberResultArithmetic(proc, item, position, path, first)
+					}
 				}
 			case syntax.ComparisonAssignment:
 				checkComparisonAssignment(r, proc, item)
@@ -497,7 +515,7 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 					continue
 				}
 				if local, ok := locals[strings.ToLower(item.Name.Text)]; ok && (basicLocalType(local.Type.Text) != "" || runtimeVariantSlice && strings.EqualFold(local.Type.Text, "Variant")) {
-					checkBasicLocalAssignment(r, proc, item)
+					checkBasicLocalAssignment(r, proc, item, parent, position)
 					continue
 				}
 				if proc.Kind == syntax.Function && strings.EqualFold(item.Name.Text, proc.Name.Text) {
@@ -524,6 +542,19 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 					if _, ok := r.bodyLongBinding(proc, item, item.Name.Text); !ok {
 						r.gapWithReason(diagnostic.Unsupported, "compile.byref-parameter-unverified", item.Span, "ByRef target has no unique supported required Long parameter binding")
 						continue
+					}
+				}
+				if parent == syntax.Unknown && proc.Kind == syntax.Function && strings.EqualFold(item.Value.Text, proc.Name.Text) {
+					declared, unique := uniqueProcedureScalar(proc, item, item.Name.Text)
+					if unique && declared.Name == local.Name && declared.Type == local.Type && declared.Span == local.Span {
+						if _, ok := r.longResultCopySite(proc, item, local); ok {
+							r.ValueAssignments = append(r.ValueAssignments, ValueAssignment{
+								Span: item.Span, Target: item.Name, Declaration: local.Name, TargetType: local.Type,
+								Value: item.Value, SourceDeclaration: proc.Name, SourceType: "Long", longResultCopy: true,
+								expression: functionResultRead(item.Value, proc.Name, proc.Type, "Long").checkedLeaf(),
+							})
+							continue
+						}
 					}
 				}
 				if syntax.IsPlainIdentifier(item.Value.Text) {
@@ -563,7 +594,7 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 			}
 		}
 	}
-	checkItems(proc.Body, syntax.Unknown, "")
+	checkItems(proc.Body, syntax.Unknown, "", nil)
 }
 
 func smallInteger(text string) (int16, bool) {

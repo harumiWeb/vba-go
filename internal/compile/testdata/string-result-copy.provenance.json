@@ -1,0 +1,6 @@
+{
+  "origin": "Self-authored synthetic ordinary VBA; no captured workbook or specification text.",
+  "source": "string-result-copy.bas",
+  "sha256": "2d7fe1ba32cedd6f937264ca91bf53358475a7e59d60f3b259db1b3e0fe87c05",
+  "scope": "Finite bare same-Function String result copy into a unique preceding String local; no Microsoft observation."
+}

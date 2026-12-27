@@ -14,7 +14,8 @@ import (
 // expression pointers, argument associations and the mutable Bound graph.
 type trimActualEvidence struct {
 	caller, callee, statement, formalSite source.Span
-	sourceIndex, index                    int
+	destinationSite, leafSite             source.Span
+	sourceIndex, index, leafFormal        int
 	owner, helper, formal, destination    longLocalDeclaration
 	callerParameters                      [3]longLocalDeclaration
 	parameterCount                        int
@@ -22,8 +23,23 @@ type trimActualEvidence struct {
 	target, value, member, actual, trim   syntax.Atom
 	leaf                                  syntax.Atom
 	leafKind                              syntax.ExpressionKind
+	intrinsicID                           intrinsic.ID
 	arrayCandidate                        bool // Normalizer's optional index-shaped syntax; never an array binding.
 	leafDeclaration                       longLocalDeclaration
+}
+
+// Resolve from the original token, independently of checked expressions and
+// registry-wide lookup. Only these three String intrinsics belong to this route.
+func trimActualIntrinsic(name string) intrinsic.ID {
+	switch strings.ToLower(name) {
+	case "trim$":
+		return intrinsic.TrimString
+	case "rtrim$":
+		return intrinsic.RTrimString
+	case "ltrim$":
+		return intrinsic.LTrimString
+	}
+	return intrinsic.Invalid
 }
 
 func singleStringLong(d syntax.Item) bool {
@@ -32,7 +48,7 @@ func singleStringLong(d syntax.Item) bool {
 }
 
 func (r *Result) trimActualSource(proc, call syntax.Item) (trimActualEvidence, bool) {
-	var p trimActualEvidence
+	p := trimActualEvidence{leafFormal: -1}
 	d := r.moduleNames
 	key, owner := strings.ToLower(call.Name.Text), strings.ToLower(proc.Name.Text)
 	if !d.complete || !d.explicit || !proc.Span.HasLocation() || proc.Kind != syntax.Function ||
@@ -90,11 +106,11 @@ func (r *Result) trimActualSource(proc, call syntax.Item) (trimActualEvidence, b
 	if strings.EqualFold(stmt.Name.Text, proc.Name.Text) {
 		p.destination = mixedDeclaration(proc, boundResultRole)
 	} else {
-		local, _, ok := mixedScalar(proc, *stmt, stmt.Name)
+		local, declaration, ok := mixedScalar(proc, *stmt, stmt.Name)
 		if !ok || local.id.role != boundLocalRole {
 			return p, false
 		}
-		p.destination = local
+		p.destination, p.destinationSite = local, declaration
 	}
 	if !strings.EqualFold(p.destination.typ.Text, "Long") {
 		return p, false
@@ -108,9 +124,10 @@ func (r *Result) trimActualSource(proc, call syntax.Item) (trimActualEvidence, b
 		return p, false
 	}
 	inner := e.Call
+	id := trimActualIntrinsic(inner.Name.Text)
 	if inner.Kind != syntax.SimpleValueCall || inner.Qualifier != (syntax.Atom{}) || inner.Member != (syntax.Atom{}) ||
-		inner.Span != e.Site.Span || !inner.ArgumentsKnown || !strings.EqualFold(inner.Name.Text, "Trim$") ||
-		len(inner.Arguments) != 1 || stringIntrinsicShadowed(r, proc, inner.Name.Text) || stringIntrinsicShadowed(r, proc, "Trim") || !caseSites(inner.Span, inner.Name) ||
+		inner.Span != e.Site.Span || !inner.ArgumentsKnown || id == intrinsic.Invalid ||
+		len(inner.Arguments) != 1 || stringIntrinsicShadowed(r, proc, inner.Name.Text) || stringIntrinsicShadowed(r, proc, strings.TrimSuffix(inner.Name.Text, "$")) || !caseSites(inner.Span, inner.Name) ||
 		!caseSites(call.Span, call.Name, a.Value) {
 		return p, false
 	}
@@ -132,23 +149,29 @@ func (r *Result) trimActualSource(proc, call syntax.Item) (trimActualEvidence, b
 		return p, false
 	}
 	p.actual, p.trim, p.leaf, p.leafKind = a.Value, inner.Name, leaf.Value, l.Kind
+	p.intrinsicID = id
 	p.arrayCandidate = len(indices) == 1
 	if l.Kind == syntax.StringExpression {
 		if _, ok := decodeStringLiteral(l.Site.Text); !ok {
 			return p, false
 		}
 	} else {
-		decl, _, ok := mixedScalar(proc, *stmt, leaf.Value)
+		decl, declaration, ok := mixedScalar(proc, *stmt, leaf.Value)
 		if !ok || !strings.EqualFold(decl.typ.Text, "String") {
 			return p, false
 		}
-		p.leafDeclaration = decl
+		p.leafDeclaration, p.leafSite = decl, declaration
+		for i, formal := range p.callerParameters[:p.parameterCount] {
+			if formal == decl {
+				p.leafFormal = i
+			}
+		}
 	}
 	return p, true
 }
 
 func (p trimActualEvidence) expression() *checkedExpression {
-	return &checkedExpression{kind: syntax.FunctionCallExpression, site: p.actual, typ: "String", intrinsic: intrinsic.TrimString,
+	return &checkedExpression{kind: syntax.FunctionCallExpression, site: p.actual, typ: "String", intrinsic: p.intrinsicID,
 		arguments: []*checkedExpression{{kind: p.leafKind, site: p.leaf, typ: "String", declaration: p.leafDeclaration.name}}}
 }
 
@@ -215,38 +238,98 @@ func cloneTrimCall(c *Call) *Call {
 	return copy
 }
 
+// The checked indexes point into the separately retained slices. The live
+// pointer is used only for identity with the association supplied to Bound.
+type trimActualChecks struct {
+	assignment, listed int
+	assignments, calls int
+	live               *ValueAssignment
+}
+
+type trimActualReceipt struct {
+	owner     boundID
+	statement source.Span
+	index     int
+}
+
 func retainTrimActuals(dst *boundSourceEvidence, src *Result) {
+	var byRHS map[source.Span]trimActualEvidence
+	var owners []trimSourceOwner
 	for _, proc := range dst.module.Items {
+		if (proc.Kind == syntax.Function || proc.Kind == syntax.Sub) && trimContains(proc.Span, proc.Name.Span) &&
+			proc.Span.Source() == dst.module.Source {
+			owners = append(owners, trimSourceOwner{boundID{proc.Name.Span, boundProcedureRole}, proc.Span})
+		}
 		for _, item := range proc.Body {
 			if !rawLongExpression(src.moduleNames, item) {
 				continue
 			}
 			p, ok := src.trimActualSource(proc, *item.Expression)
-			if ok {
-				if dst.trimActuals == nil {
-					dst.trimActuals = make(map[source.Span]trimActualEvidence)
-				}
-				dst.trimActuals[item.Span] = p
+			if !ok {
+				continue
+			}
+			if dst.trimActuals == nil {
+				dst.trimActuals = make(map[source.Span]trimActualEvidence)
+				dst.trimActualOrder = make(map[boundID][]source.Span)
+				dst.trimFormals = make(map[boundID]syntax.Item)
+				byRHS = make(map[source.Span]trimActualEvidence)
+			}
+			dst.trimActuals[item.Span] = p
+			dst.trimActualOrder[p.owner.id] = append(dst.trimActualOrder[p.owner.id], item.Span)
+			byRHS[p.value.Span] = p
+			if _, held := dst.trimFormals[p.formal.id]; !held {
+				// trimActualSource resolved this one original formal. Keep
+				// its entire normalized shape apart from the checked copies.
+				helper := src.moduleNames.procedures[strings.ToLower(p.helper.name.Text)][0]
+				dst.trimFormals[p.formal.id] = cloneLongLocalItems(helper.Parameters)[0]
 			}
 		}
 	}
-	if len(dst.trimActuals) == 0 {
-		return
+	if len(dst.trimActuals) != 0 {
+		dst.trimChecks = make(map[source.Span]trimActualChecks, len(dst.trimActuals))
+		dst.trimCheckedOrder = make(map[boundID][]source.Span)
+		// Preserve any independent named-call copies already retained above.
+		if dst.checks.Calls == nil {
+			dst.checks.Calls = slices.Clone(src.Calls)
+		}
 	}
-	// Preserve any independent named-call copies already retained above.
-	if dst.checks.Calls == nil {
-		dst.checks.Calls = slices.Clone(src.Calls)
+	index := func(p trimActualEvidence) trimActualChecks {
+		c, exists := dst.trimChecks[p.statement]
+		if !exists {
+			dst.trimCheckedOrder[p.owner.id] = append(dst.trimCheckedOrder[p.owner.id], p.statement)
+		}
+		return c
 	}
-	for i := range dst.checks.Calls {
-		if trimExpressionCall(&src.Calls[i]) {
-			dst.checks.Calls[i] = *cloneTrimCall(&src.Calls[i])
+	for i := range src.Calls {
+		call := &src.Calls[i]
+		if p, ok := byRHS[call.Span]; ok {
+			c := index(p)
+			c.listed, c.calls = i, c.calls+1
+			dst.trimChecks[p.statement] = c
+		} else if unmatchedTrimCheckedCall(call) {
+			dst.recordTrimCheckedResidue(owners, call.Span, call.trimStatement)
+		}
+		if len(dst.trimActuals) != 0 && trimExpressionCall(call) {
+			dst.checks.Calls[i] = *cloneTrimCall(call)
 		}
 	}
 	for i := range dst.checks.ValueAssignments {
 		a := &dst.checks.ValueAssignments[i]
-		if _, ok := dst.trimActuals[a.Span]; !ok {
+		p, ok := dst.trimActuals[a.Span]
+		if !ok {
+			if unmatchedTrimCheckedCall(a.Call) {
+				dst.recordTrimCheckedResidue(owners, a.Span, a.Value.Span, a.Call.Span, a.Call.trimStatement)
+			}
+			if a.expression != nil && unmatchedTrimCheckedCall(a.expression.call) {
+				call := a.expression.call
+				dst.recordTrimCheckedResidue(owners, a.Span, a.Value.Span, call.Span, call.trimStatement)
+			}
 			continue
 		}
+		c := index(p)
+		c.assignment, c.assignments = i, c.assignments+1
+		c.live = &src.ValueAssignments[i]
+		dst.trimChecks[p.statement] = c
 		a.Call = cloneTrimCall(a.Call)
 		if a.expression != nil {
 			a.expression = new(*a.expression)
@@ -256,17 +339,17 @@ func retainTrimActuals(dst *boundSourceEvidence, src *Result) {
 }
 
 func (p trimActualEvidence) matchesCall(c *Call) bool {
-	if c == nil || c.trimStatement != p.statement || !c.ArgumentsChecked || !c.argumentsAssociated ||
+	if c == nil || c.trimStatement != p.statement || c.mixedStatement != (source.Span{}) || !c.ArgumentsChecked || !c.argumentsAssociated ||
 		c.ProcedureKind != syntax.Function || c.Span != p.value.Span || c.Member != p.member || c.Qualifier != (syntax.Atom{}) ||
 		c.Declaration != p.helper.name || c.ReturnType != p.helper.typ || len(c.parameters) != 1 || len(c.associations) != 1 ||
-		len(c.Arguments) != 1 || c.paramArray != nil || c.byrefStaticComplete || len(c.omitted)+len(c.byrefLocals) != 0 {
+		len(c.Arguments) != 1 || c.paramArray != nil || c.byrefStaticComplete || c.omitted != nil || c.byrefLocals != nil {
 		return false
 	}
 	f, pair, a := c.parameters[0], c.associations[0], c.Arguments[0]
 	if !mixedParameter(syntax.Item{Name: p.helper.name, Type: p.helper.typ, Span: p.callee}, f) || f.Span != p.formalSite ||
-		mixedDeclaration(f, boundParameterRole) != p.formal || !reflect.DeepEqual(pair.parameter, f) ||
+		mixedDeclaration(f, boundParameterRole) != p.formal || !sameResultArithmeticEvidence(pair.parameter, f) ||
 		a.Label != (syntax.Atom{}) || a.Expression != p.actual || a.Parameter != p.formal.name || a.Declaration != (syntax.Atom{}) ||
-		a.SourceType != "String" || !reflect.DeepEqual(a.expression, p.expression()) {
+		a.SourceType != "String" || !sameResultArithmeticEvidence(a.expression, p.expression()) {
 		return false
 	}
 	raw := pair.actual
@@ -289,7 +372,8 @@ func (p trimActualEvidence) matchesCall(c *Call) bool {
 
 func (p trimActualEvidence) assignmentCall(a *ValueAssignment) *Call {
 	if a == nil || a.Span != p.statement || a.Target != p.target || a.Declaration != p.destination.name || a.TargetType != p.destination.typ ||
-		a.Value != p.value || a.SourceType != "Long" || a.FunctionResult != (p.destination.id.role == boundResultRole) || a.arrayTarget != nil || a.longLiteral != nil {
+		a.Value != p.value || a.SourceType != "Long" || a.FunctionResult != (p.destination.id.role == boundResultRole) || a.arrayTarget != nil || a.longLiteral != nil ||
+		a.longResultCopy {
 		return nil
 	}
 	if a.FunctionResult {
@@ -298,7 +382,7 @@ func (p trimActualEvidence) assignmentCall(a *ValueAssignment) *Call {
 			return nil
 		}
 		expected := &checkedExpression{kind: syntax.FunctionCallExpression, site: p.value, typ: "Long", call: e.call}
-		if !reflect.DeepEqual(e, expected) {
+		if !sameResultArithmeticEvidence(e, expected) {
 			return nil
 		}
 		return e.call
@@ -309,128 +393,116 @@ func (p trimActualEvidence) assignmentCall(a *ValueAssignment) *Call {
 	return a.Call
 }
 
+// Pair the live association with both independent checked copies. The
+// normalized actual is also compared to its original source occurrence.
+func (m *boundModule) trimCheckedCalls(p trimActualEvidence, item syntax.Item, a *ValueAssignment) (live, frozen *Call) {
+	original := m.original
+	if retained, ok := original.trimActuals[item.Span]; !ok || p != retained {
+		return nil, nil
+	}
+	c := original.trimChecks[item.Span]
+	if c.assignments != 1 || c.calls != 1 || a == nil || a != c.live ||
+		c.assignment < 0 || c.assignment >= len(original.checks.ValueAssignments) ||
+		c.listed < 0 || c.listed >= len(original.checks.Calls) {
+		return nil, nil
+	}
+	checked := &original.checks.ValueAssignments[c.assignment]
+	listed := &original.checks.Calls[c.listed]
+	formal, hasFormal := original.trimFormals[p.formal.id]
+	live, frozen = p.assignmentCall(a), p.assignmentCall(checked)
+	if a == checked || live == frozen || frozen == listed || !hasFormal || !p.matchesCall(live) ||
+		!sameResultArithmeticEvidence(formal, live.parameters[0]) ||
+		!sameResultArithmeticEvidence(formal, live.associations[0].parameter) ||
+		!sameResultArithmeticEvidence(checked, a) || !sameResultArithmeticEvidence(listed, frozen) ||
+		!sameResultArithmeticEvidence(item.Expression.Arguments[0], frozen.associations[0].actual) {
+		return nil, nil
+	}
+	return live, frozen
+}
+
+func (p trimActualEvidence) matchesSymbols(m *boundModule) bool {
+	if !p.owner.matches(m, p.owner.id, p.private) || !p.helper.matches(m, p.helper.id, true) ||
+		!p.destination.matches(m, p.owner.id, false) || !p.formal.matches(m, p.helper.id, false) {
+		return false
+	}
+	ownerResult, helperResult := p.owner, p.helper
+	ownerResult.id.role, helperResult.id.role = boundResultRole, boundResultRole
+	if !ownerResult.matches(m, p.owner.id, false) || !helperResult.matches(m, p.helper.id, false) {
+		return false
+	}
+	if p.destination.id.role == boundLocalRole && boundStorage(m.symbols, p.destination.name) != p.destination.id {
+		return false
+	}
+	if p.leafKind == syntax.NameExpression &&
+		(!p.leafDeclaration.matches(m, p.owner.id, false) || boundStorage(m.symbols, p.leafDeclaration.name) != p.leafDeclaration.id) {
+		return false
+	}
+	original := boundSymbols(m.original.module)
+	for id, symbol := range original {
+		if (symbol.owner == p.owner.id || symbol.owner == p.helper.id) &&
+			!sameResultArithmeticEvidence(m.symbols[id], symbol) {
+			return false
+		}
+	}
+	for id, symbol := range m.symbols {
+		want, exists := original[id]
+		owner := want.owner
+		switch {
+		case trimContains(p.caller, id.declaration):
+			owner = p.owner.id
+		case trimContains(p.callee, id.declaration):
+			owner = p.helper.id
+		}
+		// The actual owner can pull a suspicious symbol into the
+		// inventory, but only the original declaration can authorize it.
+		if symbol.owner == p.owner.id || symbol.owner == p.helper.id || owner == p.owner.id || owner == p.helper.id {
+			if !exists || (owner != p.owner.id && owner != p.helper.id) || want.owner != owner ||
+				!sameResultArithmeticEvidence(want, symbol) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (p trimActualEvidence) matchesBoundCall(c *boundCall, live, frozen *Call) bool {
+	if c == nil || c.fact != live || c.target != p.helper.id ||
+		c.result != (boundID{p.helper.name.Span, boundResultRole}) || c.paramArray != nil ||
+		!sameResultArithmeticEvidence(c.omitted, frozen.omitted) || len(c.arguments) != 1 {
+		return false
+	}
+	arg := c.arguments[0]
+	if arg.formalIndex != 0 || arg.passingMode != syntax.ByVal ||
+		arg.parameter != (boundLocation{id: p.formal.id, site: p.formal.name, typ: "String"}) ||
+		arg.fact != live.Arguments[0] || !sameResultArithmeticEvidence(arg.fact, frozen.Arguments[0]) {
+		return false
+	}
+	value := arg.value
+	if value.intrinsic != p.intrinsicID || len(value.arguments) != 1 {
+		return false
+	}
+	leaf := value.arguments[0]
+	value.intrinsic, value.arguments = intrinsic.Invalid, nil
+	return (declaredRead{use: p.actual, typ: "String"}).matchesBoundLeaf(value) &&
+		(declaredRead{use: p.leaf, declaration: p.leafDeclaration, typ: "String"}).matchesBoundLeaf(leaf)
+}
+
 func (m *boundModule) bindTrimActual(proc, item syntax.Item, a *ValueAssignment) *boundAssignment {
 	if m.original == nil || m.original.module.Source != m.source {
 		return nil
 	}
 	p, ok := m.original.checks.trimActualSource(proc, *item.Expression)
-	retained, exists := m.original.trimActuals[item.Span]
-	if !ok || !exists || p != retained || !p.matchesCall(p.assignmentCall(a)) {
+	if !ok {
 		return nil
 	}
-	var checked *ValueAssignment
-	for i := range m.original.checks.ValueAssignments {
-		v := &m.original.checks.ValueAssignments[i]
-		if v.Span == item.Span {
-			if checked != nil {
-				return nil
-			}
-			checked = v
-		}
-	}
-	if checked == nil || !reflect.DeepEqual(checked, a) {
+	live, frozen := m.trimCheckedCalls(p, item, a)
+	if live == nil || !p.matchesSymbols(m) {
 		return nil
 	}
-	listed := 0
-	for i := range m.original.checks.Calls {
-		f := &m.original.checks.Calls[i]
-		if f.Span == p.value.Span {
-			if !p.matchesCall(f) || !reflect.DeepEqual(f, p.assignmentCall(checked)) {
-				return nil
-			}
-			listed++
-		}
-	}
-	if listed != 1 {
+	call := assembleBoundCall(live, m.symbols, false)
+	if !p.matchesBoundCall(call, live, frozen) {
 		return nil
 	}
-	originalSymbols := boundSymbols(m.original.module)
-	for id, symbol := range originalSymbols {
-		if symbol.owner == p.owner.id || symbol.owner == p.helper.id {
-			if !reflect.DeepEqual(m.symbols[id], symbol) {
-				return nil
-			}
-		}
-	}
-	for id, symbol := range m.symbols {
-		if symbol.owner == p.owner.id || symbol.owner == p.helper.id {
-			if _, ok := originalSymbols[id]; !ok {
-				return nil
-			}
-		}
-	}
-	c := assembleBoundCall(p.assignmentCall(a), m.symbols, false)
-	if c == nil || c.target != p.helper.id || c.result != (boundID{p.helper.name.Span, boundResultRole}) || len(c.arguments) != 1 {
-		return nil
-	}
-	arg := c.arguments[0]
-	expected, ok := makeBoundExpression(p.expression(), originalSymbols)
-	if !ok || arg.formalIndex != 0 || arg.passingMode != syntax.ByVal ||
-		arg.parameter != (boundLocation{id: p.formal.id, site: p.formal.name, typ: "String"}) || !reflect.DeepEqual(arg.value, expected) {
-		return nil
-	}
-	return &boundAssignment{target: boundLocation{id: p.destination.id, site: p.target, typ: "Long"},
-		value: boundValue{site: p.value, typ: "Long", call: c}, association: a, conversion: letConversion{"Long", "Long"}}
-}
-
-// Run before slot allocation and before the target's visited shortcut. Source
-// membership and operation ordinal do not depend on a checked call marker.
-func (m *boundModule) validateTrimActualPreparation(proc *boundProcedure) error {
-	fail := func(s source.Span) error {
-		return unsupported("Trim actual lacks independent direct source, checked and Bound evidence", s)
-	}
-	proofs := make(map[source.Span]trimActualEvidence)
-	if m.original != nil {
-		for _, raw := range m.original.module.Items {
-			if (boundID{raw.Name.Span, boundProcedureRole}) != proc.id {
-				continue
-			}
-			for _, item := range raw.Body {
-				if !rawLongExpression(m.original.checks.moduleNames, item) {
-					continue
-				}
-				p, ok := m.original.checks.trimActualSource(raw, *item.Expression)
-				if !ok || proc.span != p.caller || proc.result != (boundID{raw.Name.Span, boundResultRole}) || len(proc.parameters) != p.parameterCount || p.index >= len(proc.operations) {
-					return fail(item.Span)
-				}
-				for i, id := range proc.parameters {
-					if id != p.callerParameters[i].id {
-						return fail(item.Span)
-					}
-				}
-				op := proc.operations[p.index]
-				if op.assignment == nil || op != (boundOperation{span: p.statement, assignment: op.assignment}) {
-					return fail(item.Span)
-				}
-				expected := m.bindTrimActual(raw, item, op.assignment.association)
-				if expected == nil || !reflect.DeepEqual(op.assignment, expected) {
-					return fail(p.value.Span)
-				}
-				var target *boundProcedure
-				for i := range m.procedures {
-					if m.procedures[i].id == p.helper.id {
-						if target != nil {
-							return fail(p.value.Span)
-						}
-						target = &m.procedures[i]
-					}
-				}
-				if target == nil || target.span != p.callee || target.result != expected.value.call.result || !slices.Equal(target.parameters, []boundID{p.formal.id}) {
-					return fail(p.value.Span)
-				}
-				proofs[p.statement] = p
-			}
-		}
-	}
-	for i, op := range proc.operations {
-		for _, call := range operationCalls(op) {
-			if trimExpressionCall(call.fact) {
-				p, ok := proofs[op.span]
-				if !ok || p.index != i || op.assignment == nil || op.assignment.value.call != call {
-					return fail(op.span)
-				}
-			}
-		}
-	}
-	return nil
+	destination := typedResultDestination{owner: p.owner.id, declaration: p.destination, use: p.target}
+	return destination.bindLet(m, a, boundValue{site: a.Value, typ: a.SourceType, call: call})
 }
