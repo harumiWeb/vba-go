@@ -6,81 +6,98 @@ func operationCalls(operation boundOperation) []*boundCall {
 	return calls
 }
 
-// walkBoundOperation visits calls in every executable expression child of an
-// operation. Keep this traversal aligned with the private Bound IR shape so
-// reachability checks cannot omit future nested expression paths.
+// Calls and result-read inventory use the same executable expression edges.
+// The caller decides whether to descend into structured child operations.
+type boundExpressionVisitor struct {
+	visitCall  func(*boundCall)
+	visitValue func(boundValue)
+}
+
+func (visit boundExpressionVisitor) call(c *boundCall) {
+	if c == nil {
+		return
+	}
+	if visit.visitCall != nil {
+		visit.visitCall(c)
+	}
+	for _, argument := range c.arguments {
+		visit.value(argument.value)
+	}
+	if c.paramArray != nil {
+		for _, argument := range c.paramArray.elements {
+			visit.value(argument.value)
+		}
+	}
+}
+
+func (visit boundExpressionVisitor) location(loc boundLocation) {
+	if loc.array != nil {
+		visit.value(loc.array.index)
+	}
+}
+
+func (visit boundExpressionVisitor) value(v boundValue) {
+	if visit.visitValue != nil {
+		visit.visitValue(v)
+	}
+	visit.call(v.call)
+	if v.binary != nil {
+		visit.value(v.binary.left)
+		visit.value(v.binary.right)
+	}
+	if v.group != nil {
+		visit.value(*v.group)
+	}
+	if v.unary != nil {
+		visit.value(*v.unary)
+	}
+	if v.array != nil {
+		visit.value(v.array.index)
+	}
+	for _, argument := range v.arguments {
+		visit.value(argument)
+	}
+}
+
+func (visit boundExpressionVisitor) operation(op boundOperation, scanRHS bool, descend func([]boundOperation)) {
+	if op.assignment != nil {
+		visit.location(op.assignment.target)
+		if scanRHS {
+			visit.value(op.assignment.value)
+		}
+	}
+	visit.call(op.call)
+	if op.branch != nil {
+		visit.value(op.branch.condition)
+		if descend != nil {
+			descend(op.branch.then)
+			descend(op.branch.otherwise)
+		}
+	}
+	if op.loop != nil {
+		visit.value(op.loop.start.value)
+		visit.value(op.loop.limit.value)
+		visit.value(op.loop.step.value)
+		if descend != nil {
+			descend(op.loop.body)
+		}
+	}
+	if op.doWhile != nil {
+		visit.value(op.doWhile.condition)
+		if descend != nil {
+			descend(op.doWhile.body)
+		}
+	}
+}
+
+// The actual call graph retains its source traversal order.
 func walkBoundOperation(operation boundOperation, visitCall func(*boundCall)) {
-	var value func(boundValue)
-	var call func(*boundCall)
-	var location func(boundLocation)
-	var operationWalk func(boundOperation)
-	call = func(c *boundCall) {
-		if c == nil {
-			return
-		}
-		visitCall(c)
-		for _, argument := range c.arguments {
-			value(argument.value)
-		}
-		if c.paramArray != nil {
-			for _, argument := range c.paramArray.elements {
-				value(argument.value)
-			}
+	visit := boundExpressionVisitor{visitCall: visitCall}
+	var descend func([]boundOperation)
+	descend = func(ops []boundOperation) {
+		for _, child := range ops {
+			visit.operation(child, true, descend)
 		}
 	}
-	location = func(loc boundLocation) {
-		if loc.array != nil {
-			value(loc.array.index)
-		}
-	}
-	value = func(v boundValue) {
-		call(v.call)
-		if v.binary != nil {
-			value(v.binary.left)
-			value(v.binary.right)
-		}
-		if v.group != nil {
-			value(*v.group)
-		}
-		if v.unary != nil {
-			value(*v.unary)
-		}
-		if v.array != nil {
-			value(v.array.index)
-		}
-		for _, argument := range v.arguments {
-			value(argument)
-		}
-	}
-	operationWalk = func(op boundOperation) {
-		if op.assignment != nil {
-			location(op.assignment.target)
-			value(op.assignment.value)
-		}
-		call(op.call)
-		if op.branch != nil {
-			value(op.branch.condition)
-			for _, child := range op.branch.then {
-				operationWalk(child)
-			}
-			for _, child := range op.branch.otherwise {
-				operationWalk(child)
-			}
-		}
-		if op.loop != nil {
-			value(op.loop.start.value)
-			value(op.loop.limit.value)
-			value(op.loop.step.value)
-			for _, child := range op.loop.body {
-				operationWalk(child)
-			}
-		}
-		if op.doWhile != nil {
-			value(op.doWhile.condition)
-			for _, child := range op.doWhile.body {
-				operationWalk(child)
-			}
-		}
-	}
-	operationWalk(operation)
+	visit.operation(operation, true, descend)
 }

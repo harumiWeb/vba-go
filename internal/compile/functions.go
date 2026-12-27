@@ -9,17 +9,7 @@ import (
 // A result location is introduced by the Function header, never by fabricating
 // a Dim declaration. Collisions and incomplete procedure scopes remain pending.
 func resultLocationKnown(proc syntax.Item) bool {
-	for _, parameter := range proc.Parameters {
-		if strings.EqualFold(parameter.Name.Text, proc.Name.Text) {
-			return false
-		}
-	}
-	for _, item := range proc.Body {
-		if syntax.UnverifiedScope(item) || item.Kind == syntax.Local && strings.EqualFold(item.Name.Text, proc.Name.Text) {
-			return false
-		}
-	}
-	return true
+	return procedureNameBlocker(proc, proc.Name.Text) == procedureNameClear
 }
 
 func checkResultAssignment(r *Result, proc, item syntax.Item) {

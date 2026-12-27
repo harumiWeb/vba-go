@@ -616,28 +616,11 @@ func groupedByRefValue(proc, call syntax.Item, association argumentAssociation) 
 // precedingByRefLocal admits only explicitly declared Dim locals. In particular
 // a parameter's name/type is not proof that reference forwarding is implemented.
 func precedingByRefLocal(proc, call syntax.Item, name string) (syntax.Item, bool) {
-	if !syntax.IsPlainIdentifier(name) || proc.Kind == syntax.Function && strings.EqualFold(proc.Name.Text, name) {
+	if !syntax.IsPlainIdentifier(name) {
 		return syntax.Item{}, false
 	}
-	for _, parameter := range proc.Parameters {
-		if strings.EqualFold(parameter.Name.Text, name) {
-			return syntax.Item{}, false
-		}
-	}
-	var candidate syntax.Item
-	count := 0
-	for _, item := range proc.Body {
-		if syntax.UnverifiedScope(item) {
-			return syntax.Item{}, false
-		}
-		if item.Kind == syntax.Local && strings.EqualFold(item.Name.Text, name) {
-			candidate = item
-			count++
-		}
-	}
-	start, _ := call.Span.Bounds()
-	localStart, _ := candidate.Span.Bounds()
-	return candidate, count == 1 && localStart < start && (strings.EqualFold(candidate.Type.Text, "Long") || basicLocalType(candidate.Type.Text) != "")
+	candidate, ok := precedingLocal(proc, call, name)
+	return candidate, ok && (strings.EqualFold(candidate.Type.Text, "Long") || basicLocalType(candidate.Type.Text) != "")
 }
 
 func precedingLong(proc, call syntax.Item, name string) (syntax.Item, bool) {
