@@ -24,6 +24,7 @@ const (
 	MidStringToEnd
 	RTrimString
 	LTrimString
+	UCaseString
 )
 
 // DefinitionType names a declared type, runtime kind, or compiler-only operand.
@@ -113,6 +114,9 @@ var definitions = [...]Definition{
 		argument([]DefinitionType{StringType}, []DefinitionType{StringType}),
 	}, Result: StringType},
 	{ID: LTrimString, Name: "LTrim$", Arity: 1, Arguments: [3]Argument{
+		argument([]DefinitionType{StringType}, []DefinitionType{StringType}),
+	}, Result: StringType},
+	{ID: UCaseString, Name: "UCase$", Arity: 1, Arguments: [3]Argument{
 		argument([]DefinitionType{StringType}, []DefinitionType{StringType}),
 	}, Result: StringType},
 }

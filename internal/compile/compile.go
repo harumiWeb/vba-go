@@ -150,6 +150,7 @@ type Result struct {
 	resultArithmeticChecked map[boundID][]resultArithmeticChecked
 	stringResultConcatSites map[boundID][]stringResultConcatSite
 	stringLocalSites        map[source.Span][]stringLocalDirectSite
+	declaredString          *declaredStringScope
 	moduleNames             moduleDeclarations // Same-module namespace only; no lower-tier absence claim.
 	unknownModuleNames      []syntax.Atom      // Collision evidence for String result reads.
 	qualifiedLong           func(syntax.Item, syntax.Item, syntax.Atom, syntax.Atom) (syntax.Item, bool)
@@ -291,6 +292,9 @@ func checkWithBindings(input Input, module syntax.Module, bind func(*Result, syn
 	r.Gaps = append(r.Gaps, module.Recovery...)
 	whole, _ := module.Source.Span(0, len(module.Source.Text()))
 	identitySupported := syntax.IsLatinName(input.ProjectName) && syntax.IsLatinName(input.ModuleName) && len(input.ModuleName) <= 31 && !strings.EqualFold(input.ProjectName, input.ModuleName)
+	if identitySupported && declarations.complete {
+		r.declaredString = findDeclaredStringScope(module, r.stringLocalSites)
+	}
 	if identitySupported && input.AttributesKnownEmpty {
 		for _, site := range module.MissingLetExpressions {
 			r.Violations = append(r.Violations, Violation{Code: "compile.syntax.missing-let-expression", Span: site})
@@ -352,7 +356,8 @@ func checkWithBindings(input Input, module syntax.Module, bind func(*Result, syn
 			r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", item.Span, "Unsupported module item: "+item.Grammar)
 		}
 	}
-	if !explicit {
+	declaredOnly := r.finishDeclaredStringScope(explicit)
+	if !explicit && !declaredOnly {
 		if sectionKnown {
 			r.gapWithReason(diagnostic.Unsupported, "compile.implicit-mode", whole, "Implicit-mode semantics are outside this slice")
 		} else {

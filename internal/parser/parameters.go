@@ -86,18 +86,18 @@ func normalizeParameters(n *sitter.Node, s source.Snapshot) ([]syntax.Item, bool
 // Validate separators from CST children, never reconstruct omitted positions
 // from named children alone. Unsupported expressions retain a call coverage gap.
 func normalizeArguments(n *sitter.Node, s source.Snapshot) ([]syntax.Argument, bool) {
-	return normalizeArgumentsWithModes(n, s, false, false)
+	return normalizeArgumentsWithModes(n, s, false, false, false)
 }
 
 func normalizeArgumentsWithExpressions(n *sitter.Node, s source.Snapshot, allowExpressions bool) ([]syntax.Argument, bool) {
-	return normalizeArgumentsWithModes(n, s, allowExpressions, allowExpressions)
+	return normalizeArgumentsWithModes(n, s, allowExpressions, allowExpressions, false)
 }
 
 func normalizeArgumentsWithArrayAccess(n *sitter.Node, s source.Snapshot) ([]syntax.Argument, bool) {
-	return normalizeArgumentsWithModes(n, s, false, true)
+	return normalizeArgumentsWithModes(n, s, false, true, false)
 }
 
-func normalizeArgumentsWithModes(n *sitter.Node, s source.Snapshot, allowExpressions, allowArrayAccess bool) ([]syntax.Argument, bool) {
+func normalizeArgumentsWithModes(n *sitter.Node, s source.Snapshot, allowExpressions, allowArrayAccess, allowGroupedStringLiteral bool) ([]syntax.Argument, bool) {
 	if n.Kind() != "argument_list" || n.HasError() || n.IsMissing() || strings.ContainsAny(atom(n, s).Text, "\r\n") {
 		return nil, false
 	}
@@ -129,7 +129,7 @@ func normalizeArgumentsWithModes(n *sitter.Node, s source.Snapshot, allowExpress
 				}
 			}
 			if c.Kind() == "parenthesized_expression" {
-				argument.Group = normalizeArgumentGroup(c, s, allowExpressions)
+				argument.Group = normalizeArgumentGroup(c, s, allowExpressions, allowGroupedStringLiteral)
 				if argument.Group == nil {
 					return nil, false
 				}
@@ -158,7 +158,7 @@ func normalizeArgumentsWithModes(n *sitter.Node, s source.Snapshot, allowExpress
 				}
 			}
 			if value.Kind() == "parenthesized_expression" {
-				argument.Group = normalizeArgumentGroup(value, s, allowExpressions)
+				argument.Group = normalizeArgumentGroup(value, s, allowExpressions, false)
 				if argument.Group == nil {
 					return nil, false
 				}
@@ -177,8 +177,8 @@ func normalizeArgumentsWithModes(n *sitter.Node, s source.Snapshot, allowExpress
 
 // Copy only individual CST groups ending in a name/number. Arithmetic, members,
 // calls and other leaves remain unsupported; binding establishes types later.
-func normalizeArgumentGroup(n *sitter.Node, s source.Snapshot, allowExpressions bool) *syntax.Expression {
-	e := normalizeArithmetic(n, s)
+func normalizeArgumentGroup(n *sitter.Node, s source.Snapshot, allowExpressions, allowGroupedStringLiteral bool) *syntax.Expression {
+	e := normalizeArithmeticMode(n, s, allowGroupedStringLiteral)
 	if e == nil || e.Kind != syntax.GroupExpression {
 		return nil
 	}

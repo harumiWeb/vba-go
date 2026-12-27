@@ -491,7 +491,7 @@ func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants ma
 				}
 			}
 		case "binary_expression", "parenthesized_expression":
-			out.Arithmetic = normalizeArithmetic(right, s)
+			out.Arithmetic = normalizeArithmeticMode(right, s, true)
 			out.Kind = syntax.ArithmeticAssignment
 			if out.Arithmetic == nil {
 				out.Kind = syntax.Unknown
@@ -613,9 +613,15 @@ func normalizeValueCallWithArguments(n *sitter.Node, s source.Snapshot, allowExp
 	if callee == nil || args == nil || len(named(n)) != 2 {
 		return nil
 	}
-	if callee.Kind() == "identifier" && (syntax.IsPlainIdentifier(atom(callee, s).Text) || isStringIntrinsic(atom(callee, s).Text)) {
-		arguments, known := normalizeArgumentsWithExpressions(args, s, allowExpressions)
-		return &syntax.Item{Kind: syntax.SimpleValueCall, Span: atom(n, s).Span, Name: atom(callee, s), Arguments: arguments, ArgumentsKnown: known}
+	if callee.Kind() == "identifier" {
+		name := atom(callee, s)
+		definition, registered := intrinsic.Lookup(name.Text)
+		if !syntax.IsPlainIdentifier(name.Text) && !registered {
+			return nil
+		}
+		groupedString := allowExpressions && (definition.ID == intrinsic.TrimString || definition.ID == intrinsic.UCaseString)
+		arguments, known := normalizeArgumentsWithModes(args, s, allowExpressions, allowExpressions, groupedString)
+		return &syntax.Item{Kind: syntax.SimpleValueCall, Span: atom(n, s).Span, Name: name, Arguments: arguments, ArgumentsKnown: known}
 	}
 	if callee.Kind() != "qualified_member_expression" {
 		return nil
@@ -626,9 +632,4 @@ func normalizeValueCallWithArguments(n *sitter.Node, s source.Snapshot, allowExp
 	}
 	arguments, known := normalizeArgumentsWithExpressions(args, s, allowExpressions)
 	return &syntax.Item{Kind: syntax.QualifiedValueCall, Span: atom(n, s).Span, Qualifier: atom(receiver, s), Name: atom(member, s), Arguments: arguments, ArgumentsKnown: known}
-}
-
-func isStringIntrinsic(name string) bool {
-	_, ok := intrinsic.Lookup(name)
-	return ok
 }

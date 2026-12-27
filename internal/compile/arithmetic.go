@@ -45,6 +45,10 @@ type checkedArrayElement struct {
 }
 
 func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position directStatementPosition, path []resultArithmeticBranch) {
+	if groupedStringLiteral(item.Arithmetic) && !r.noteDeclaredStringExpression(proc, item.Value.Span) {
+		r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", item.Span, "A grouped String literal requires a closed declared String function")
+		return
+	}
 	a := ValueAssignment{Span: item.Span, Target: item.Name, Value: item.Value}
 	var longTarget *syntax.Item
 	if proc.Kind == syntax.Function && strings.EqualFold(proc.Name.Text, item.Name.Text) {

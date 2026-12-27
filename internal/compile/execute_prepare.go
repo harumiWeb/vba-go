@@ -293,6 +293,9 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 	if proc == nil {
 		return nil, nil, nil, unsupported("Function has no checked result", source.Span{})
 	}
+	if err := m.validateDeclaredStringOperations(proc); err != nil {
+		return nil, nil, nil, err
+	}
 	if err := m.validateTrimActualPreparation(proc); err != nil {
 		return nil, nil, nil, err
 	}

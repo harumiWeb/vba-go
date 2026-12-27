@@ -44,6 +44,7 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 	proof := &boundSourceEvidence{module: module, stringConcatSites: r.stringResultConcatSites, checks: Result{
 		sourceModule:       module,
 		stringLocalSites:   cloneStringLocalDirectSites(r.stringLocalSites),
+		declaredString:     r.declaredString,
 		moduleNames:        r.moduleNames,
 		unknownModuleNames: slices.Clone(r.unknownModuleNames),
 		ValueAssignments:   slices.Clone(r.ValueAssignments),

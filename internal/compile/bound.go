@@ -61,6 +61,7 @@ type boundModule struct {
 	mixedCalls      map[source.Span]*Call
 	selectorOrigins map[boundID]map[source.Span]selectorFormal
 	selectorCalls   []selectorCall
+	declaredString  boundID // Set when execution requires the declared String source proof.
 
 	// Only owners of selected copies have entries in these inventories.
 	basicCopySource   map[boundID]*basicCopySource
@@ -500,6 +501,9 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		basicCopySource:  r.basicCopySource,
 		basicCopyChecked: r.basicCopyChecked,
 	}
+	if r.declaredString != nil {
+		m.declaredString = r.declaredString.owner
+	}
 	for _, call := range r.Calls {
 		if call.byrefStaticComplete {
 			m.execution.unavailable = append(m.execution.unavailable, call.Span)
@@ -593,6 +597,9 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		}
 		if arithmetic != nil && a.SourceType == "Long" {
 			return arithmetic.destination().bindLet(m, a, value), false
+		}
+		if scope := m.original.checks.declaredString; scope != nil && scope.owner == owner.id {
+			return scope.destination(item.Name).bindLet(m, a, value), false
 		}
 		var arrayTarget *boundArrayElement
 		if a.arrayTarget != nil {

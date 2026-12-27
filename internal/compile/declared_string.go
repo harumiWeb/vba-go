@@ -1,0 +1,338 @@
+package compile
+
+import (
+	"strings"
+
+	"github.com/harumiWeb/vba-go/internal/intrinsic"
+	"github.com/harumiWeb/vba-go/internal/source"
+	"github.com/harumiWeb/vba-go/internal/syntax"
+)
+
+// The declaration index describes a single closed namespace. The syntax and
+// statement order remain in the module's existing source evidence.
+type declaredStringScope struct {
+	owner          boundID
+	procedure      source.Span
+	firstStatement int
+	names          map[string]longLocalDeclaration
+	extensionSite  source.Span
+}
+
+func findDeclaredStringScope(module syntax.Module, sites map[source.Span][]stringLocalDirectSite) *declaredStringScope {
+	items := module.Items
+	if len(items) == 2 && items[0].Kind == syntax.Explicit {
+		items = items[1:]
+	}
+	if len(items) != 1 || !module.TokenInventoryComplete || len(module.Recovery) != 0 || len(module.MissingLetExpressions) != 0 {
+		return nil
+	}
+	proc := items[0]
+	if proc.Kind != syntax.Function || proc.Private || len(proc.Parameters) != 1 || !requiredScalarByVal(proc.Parameters[0]) {
+		return nil
+	}
+	src := module.Source
+	start, end := proc.Span.Bounds()
+	nameStart, _ := proc.Name.Span.Bounds()
+	if !longLocalToken(src, proc.Name, start, end) ||
+		!strings.EqualFold(strings.Join(strings.Fields(src.Text()[start:nameStart]), " "), "Public Function") {
+		return nil
+	}
+	p := &declaredStringScope{
+		owner:     boundID{proc.Name.Span, boundProcedureRole},
+		procedure: proc.Span,
+		names:     make(map[string]longLocalDeclaration),
+	}
+	add := func(d syntax.Item, role boundRole) bool {
+		key := strings.ToLower(d.Name.Text)
+		lo, hi := d.Span.Bounds()
+		_, afterName := d.Name.Span.Bounds()
+		if d.Span.Source() != src || !scalarDeclaration(d) || !syntax.IsPlainIdentifier(d.Name.Text) ||
+			!strings.EqualFold(d.Type.Text, "String") || !longLocalToken(src, d.Name, lo, hi) ||
+			!longLocalToken(src, d.Type, afterName, hi) || p.names[key].id != (boundID{}) {
+			return false
+		}
+		p.names[key] = longLocalDeclaration{boundID{d.Name.Span, role}, d.Name, d.Type, d.Passing}
+		return true
+	}
+	formal := proc.Parameters[0]
+	_, afterProcName := proc.Name.Span.Bounds()
+	formalStart, formalEnd := formal.Span.Bounds()
+	formalNameStart, _ := formal.Name.Span.Bounds()
+	headerTypeStart, previous := proc.Type.Span.Bounds()
+	if proc.Span.Source() != src || formalStart < afterProcName || formalEnd > headerTypeStart ||
+		!longLocalToken(src, formal.Passing, formalStart, formalNameStart) ||
+		!add(proc, boundResultRole) || !add(formal, boundParameterRole) {
+		return nil
+	}
+	for i, stmt := range proc.Body {
+		lo, hi := stmt.Span.Bounds()
+		owners := sites[stmt.Span]
+		if stmt.Span.Source() != src || lo < previous || hi <= lo || hi > end || len(owners) != 1 ||
+			owners[0].procedure != proc.Span || owners[0].sourceIndex != i {
+			return nil
+		}
+		previous = hi
+		if stmt.Kind == syntax.Local {
+			if i != p.firstStatement || stmt.Grammar != "variable_declaration" || !add(stmt, boundLocalRole) {
+				return nil
+			}
+			p.firstStatement++
+			continue
+		}
+		if !declaredStringAssignment(stmt) {
+			return nil
+		}
+	}
+	return p
+}
+
+func declaredStringAssignment(stmt syntax.Item) bool {
+	return (stmt.Grammar == "assignment_statement" || stmt.Grammar == "let_statement") &&
+		(stmt.Kind == syntax.Assignment || stmt.Kind == syntax.ArithmeticAssignment || stmt.Kind == syntax.ValueAssignment) &&
+		syntax.IsPlainIdentifier(stmt.Name.Text) && stmt.Qualifier == (syntax.Atom{}) && stmt.Member == (syntax.Atom{}) &&
+		len(stmt.Indices) == 0 && !stmt.ArrayAccessSpan.HasLocation() && len(stmt.Body) == 0 && len(stmt.Alternative) == 0
+}
+
+func (p *declaredStringScope) shadows(name string) bool {
+	key := strings.ToLower(name)
+	return p.names[key].id != (boundID{}) || p.names[strings.TrimSuffix(key, "$")].id != (boundID{})
+}
+
+func (p *declaredStringScope) destination(use syntax.Atom) typedResultDestination {
+	return typedResultDestination{p.owner, p.names[strings.ToLower(use.Text)], use}
+}
+
+func groupedStringLiteral(raw *syntax.Expression) bool {
+	if raw == nil || raw.Kind != syntax.GroupExpression {
+		return false
+	}
+	for raw != nil && raw.Kind == syntax.GroupExpression {
+		raw = raw.Left
+	}
+	return raw != nil && raw.Kind == syntax.StringExpression
+}
+
+func (r *Result) noteDeclaredStringExpression(proc syntax.Item, span source.Span) bool {
+	p := r.declaredString
+	if p == nil || p.procedure != proc.Span {
+		return false
+	}
+	if !p.extensionSite.HasLocation() {
+		p.extensionSite = span
+	}
+	return true
+}
+
+// Discharge implicit mode only after every normalized statement has a checked
+// String assignment with independently verified declarations and operands.
+func (r *Result) finishDeclaredStringScope(explicit bool) bool {
+	p := r.declaredString
+	r.declaredString = nil
+	if p == nil || explicit && !p.extensionSite.HasLocation() || len(r.Gaps) != 0 || len(r.Violations) != 0 {
+		return false
+	}
+	proc := &r.sourceModule.Items[len(r.sourceModule.Items)-1]
+	body := proc.Body[p.firstStatement:]
+	valid := len(r.ValueAssignments) == len(body) && len(r.Assignments) == 0 && len(r.Calls) == 0
+	for i := 0; valid && i < len(body); i++ {
+		valid = p.matchesAssignment(body[i], &r.ValueAssignments[i], nil)
+	}
+	if !valid {
+		if p.extensionSite.HasLocation() {
+			r.gap("compile.string-scope-unverified", p.extensionSite, "The expression requires fully declared String assignments and supported String operands")
+		}
+		return false
+	}
+	r.declaredString = p
+	return !explicit
+}
+
+// Match the checked association against raw source even when Bound has not
+// been built. At preparation the same contract also checks the actual value,
+// operation and Let edge, without constructing a second tree.
+func (p *declaredStringScope) matchesAssignment(stmt syntax.Item, a *ValueAssignment, bound *boundAssignment) bool {
+	if a == nil || !declaredStringAssignment(stmt) || a.Span != stmt.Span || a.Value != stmt.Value || a.Target != stmt.Name ||
+		a.SourceType != "String" || a.Call != nil || a.arrayTarget != nil || a.longLiteral != nil || a.longResultCopy {
+		return false
+	}
+	dst := p.destination(stmt.Name).declaration
+	lo, hi := stmt.Span.Bounds()
+	_, afterTarget := stmt.Name.Span.Bounds()
+	if (dst.id.role != boundLocalRole && dst.id.role != boundResultRole) ||
+		a.FunctionResult != (dst.id.role == boundResultRole) || a.Declaration != dst.name || a.TargetType != dst.typ ||
+		!longLocalToken(p.procedure.Source(), stmt.Name, lo, hi) || !longLocalToken(p.procedure.Source(), stmt.Value, afterTarget, hi) {
+		return false
+	}
+	var v *boundValue
+	if bound != nil {
+		if bound.integer != nil || bound.target != (boundLocation{id: dst.id, site: stmt.Name, typ: "String"}) ||
+			bound.conversion != (letConversion{"String", "String"}) {
+			return false
+		}
+		v = &bound.value
+	}
+	valueStart, valueEnd := stmt.Value.Span.Bounds()
+	switch stmt.Kind {
+	case syntax.Assignment:
+		if a.expression != nil || stmt.Arithmetic != nil || stmt.Expression != nil {
+			return false
+		}
+		read := declaredRead{use: stmt.Value, owner: p.owner, typ: "String"}
+		if stmt.LiteralKind == syntax.StringExpression {
+			if _, ok := decodeStringLiteral(stmt.Value.Text); !ok {
+				return false
+			}
+		} else {
+			read.declaration = p.names[strings.ToLower(stmt.Value.Text)]
+			if stmt.LiteralKind != 0 || !ordinaryStringRead(read.declaration) {
+				return false
+			}
+		}
+		return a.SourceDeclaration == read.declaration.name && (v == nil || read.matchesBoundLeaf(*v))
+	case syntax.ArithmeticAssignment:
+		return stmt.Arithmetic != nil && stmt.Arithmetic.Site == stmt.Value && a.SourceDeclaration == (syntax.Atom{}) &&
+			p.matchesExpression(stmt.Arithmetic, a.expression, v, valueStart, valueEnd)
+	case syntax.ValueAssignment:
+		rhs := syntax.Expression{Kind: syntax.FunctionCallExpression, Site: stmt.Value, Call: stmt.Expression}
+		return a.SourceDeclaration == (syntax.Atom{}) && p.matchesExpression(&rhs, a.expression, v, valueStart, valueEnd)
+	}
+	return false
+}
+
+func ordinaryStringRead(d longLocalDeclaration) bool {
+	return d.id.role == boundLocalRole || d.id.role == boundParameterRole
+}
+
+func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked *checkedExpression, value *boundValue, lo, hi int) bool {
+	if raw == nil || checked == nil || checked.kind != raw.Kind || checked.site != raw.Site || checked.operator != raw.Operator ||
+		checked.typ != "String" || checked.result != (boundID{}) || checked.stringComparison != "" || checked.operandType != "" ||
+		checked.call != nil || checked.array != nil || checked.arrayBound != nil || checked.operand != nil ||
+		!longLocalToken(p.procedure.Source(), raw.Site, lo, hi) {
+		return false
+	}
+	// Strip only the payload selected by this raw node. Other payloads must
+	// be absent, including conversions from a different operator profile.
+	head := *checked
+	leaf := declaredRead{use: raw.Site, owner: p.owner, typ: "String"}
+	var bound boundValue
+	if value != nil {
+		bound = *value
+	}
+	start, end := raw.Site.Span.Bounds()
+	switch raw.Kind {
+	case syntax.StringExpression:
+		if _, ok := decodeStringLiteral(raw.Site.Text); !ok {
+			return false
+		}
+	case syntax.NameExpression:
+		leaf.declaration = p.names[strings.ToLower(raw.Site.Text)]
+		if !ordinaryStringRead(leaf.declaration) || head.declaration != leaf.declaration.name {
+			return false
+		}
+		head.declaration = syntax.Atom{}
+	case syntax.GroupExpression:
+		if value != nil && bound.group == nil ||
+			!p.matchesExpression(raw.Left, head.left, bound.group, start+1, end-1) {
+			return false
+		}
+		head.left, bound.group = nil, nil
+	case syntax.BinaryExpression:
+		opStart, opEnd := raw.Operator.Span.Bounds()
+		if raw.Operator.Text != "&" || !longLocalToken(p.procedure.Source(), raw.Operator, start, end) {
+			return false
+		}
+		var left, right *boundValue
+		if value != nil {
+			b := bound.binary
+			identity := letConversion{"String", "String"}
+			if b == nil || b.operator != raw.Operator || b.stringComparison != "" ||
+				b.leftConversion != identity || b.rightConversion != identity {
+				return false
+			}
+			left, right = &b.left, &b.right
+		}
+		if !p.matchesExpression(raw.Left, head.left, left, start, opStart) || !p.matchesExpression(raw.Right, head.right, right, opEnd, end) {
+			return false
+		}
+		head.left, head.right, bound.binary = nil, nil, nil
+	case syntax.FunctionCallExpression:
+		call := raw.Call
+		if call == nil || call.Kind != syntax.SimpleValueCall || call.Span != raw.Site.Span ||
+			!call.ArgumentsKnown || len(call.Arguments) != 1 || p.shadows(call.Name.Text) ||
+			!longLocalToken(p.procedure.Source(), call.Name, start, end) {
+			return false
+		}
+		def, ok := intrinsic.Lookup(call.Name.Text)
+		arg := call.Arguments[0]
+		if !ok || (def.ID != intrinsic.TrimString && def.ID != intrinsic.UCaseString) ||
+			head.intrinsic != def.ID || len(head.arguments) != 1 || arg.Label != (syntax.Atom{}) || arg.Omitted != (syntax.Atom{}) {
+			return false
+		}
+		var operand *boundValue
+		if value != nil {
+			if bound.intrinsic != def.ID || len(bound.arguments) != 1 {
+				return false
+			}
+			operand = &bound.arguments[0]
+		}
+		child := expressionForStringCallArgument(arg)
+		_, nameEnd := call.Name.Span.Bounds()
+		if child.Site != arg.Value || !p.matchesExpression(child, head.arguments[0], operand, nameEnd+1, end-1) {
+			return false
+		}
+		head.intrinsic, head.arguments = intrinsic.Invalid, nil
+		bound.intrinsic, bound.arguments = intrinsic.Invalid, nil
+	default:
+		return false
+	}
+	return head.declaration == (syntax.Atom{}) && head.left == nil && head.right == nil &&
+		head.intrinsic == intrinsic.Invalid && head.arguments == nil && (value == nil || leaf.matchesBoundLeaf(bound))
+}
+
+func (m *boundModule) validateDeclaredStringOperations(proc *boundProcedure) error {
+	if m.declaredString == (boundID{}) && (m.original == nil || m.original.checks.declaredString == nil) {
+		return nil
+	}
+	if m.original == nil || m.original.checks.declaredString == nil {
+		return unsupported("declared String source proof is missing", proc.span)
+	}
+	p := m.original.checks.declaredString
+	original, _ := originalProcedureAt(m.original.module, p.owner)
+	if original == nil || m.original.module.Source != m.source || proc.id != p.owner || proc.span != p.procedure || m.declaredString != p.owner ||
+		len(original.Parameters) != 1 || p.firstStatement > len(original.Body) {
+		return unsupported("declared String procedure does not match its source", p.procedure)
+	}
+	d := p.names[strings.ToLower(original.Name.Text)]
+	if proc.result != d.id || len(proc.parameters) != 1 ||
+		proc.parameters[0] != p.names[strings.ToLower(original.Parameters[0].Name.Text)].id {
+		return unsupported("declared String signature does not match its source", p.procedure)
+	}
+	d.id = p.owner
+	if !d.matchesSymbol(m.symbols, p.owner, false) {
+		return unsupported("declared String procedure symbol does not match its source", d.name.Span)
+	}
+	for id, symbol := range m.symbols {
+		if symbol.owner == p.owner && (id.role == boundLocalRole || id.role == boundParameterRole || id.role == boundResultRole) &&
+			p.names[strings.ToLower(symbol.name.Text)].id != id {
+			return unsupported("unexpected declared String storage", symbol.name.Span)
+		}
+	}
+	for _, decl := range p.names {
+		if !decl.matchesSymbol(m.symbols, p.owner, false) {
+			return unsupported("declared String storage does not match its source", decl.name.Span)
+		}
+	}
+	body := original.Body[p.firstStatement:]
+	if len(body) != len(proc.operations) {
+		return unsupported("declared String operations do not cover the source body", p.procedure)
+	}
+	for i, stmt := range body {
+		op := proc.operations[i]
+		a := op.assignment
+		if a == nil || op != (boundOperation{span: stmt.Span, assignment: a}) ||
+			!p.matchesAssignment(stmt, a.association, a) {
+			return unsupported("declared String assignment does not match its source", stmt.Span)
+		}
+	}
+	return nil
+}

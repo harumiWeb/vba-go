@@ -100,6 +100,13 @@ expression actual、既存署名・body制約は維持します。元sourceか�
 unsuffixed名は対象外です。順に両端・左端・右端のU+0020を除き、tab/NBSPとUTF-16単位を保持します。
 scanとcopyの費用はintrinsicごとに異なる場合があります。
 
+明示的な Public Function が一つだけある標準モジュールでは、必須の
+`ByVal String` 仮引数と String 戻り値を持ち、先行する String 局所宣言だけで
+すべての読み書き先が確定する場合に、`Option Explicit` を省略しても実行できます。
+直接代入ではリテラル、宣言済み変数の読み取り、括弧、`&`、`Trim$`、`UCase$` を
+組み合わせられます。`UCase$` は ASCII の英小文字を大文字にし、非 ASCII の値は
+呼び出し位置で拒否します。プロジェクト全体の検証とロケール依存の大文字変換は対象外です。
+
 限定された[named Stringリテラルの例](internal/compile/testdata/named-string-literal.bas)では、
 通常の括弧なしStringリテラル一つとpure Long裸名一つを、両方namedで同moduleの一意な
 Private `ByVal String, ByVal Long`・Long戻りFunctionへ渡します。直接bodyのwhole RHS代入で、

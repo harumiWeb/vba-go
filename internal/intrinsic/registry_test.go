@@ -3,7 +3,7 @@ package intrinsic
 import "testing"
 
 func TestRegistryContainsOnlySupportedCallShapes(t *testing.T) {
-	if Invalid != 0 || Len != 1 || MidString != 2 || VarType != 3 || IsNumeric != 4 || CDbl != 5 || LBound != 6 || UBound != 7 || Split != 8 || CVar != 9 || LeftString != 10 || RightString != 11 || TrimString != 12 || MidStringToEnd != 13 || RTrimString != 14 || LTrimString != 15 {
+	if Invalid != 0 || Len != 1 || MidString != 2 || VarType != 3 || IsNumeric != 4 || CDbl != 5 || LBound != 6 || UBound != 7 || Split != 8 || CVar != 9 || LeftString != 10 || RightString != 11 || TrimString != 12 || MidStringToEnd != 13 || RTrimString != 14 || LTrimString != 15 || UCaseString != 16 {
 		t.Fatalf("intrinsic IDs changed: Len=%d Mid$=%d VarType=%d IsNumeric=%d CDbl=%d LBound=%d UBound=%d Split=%d CVar=%d Left$=%d Right$=%d", Len, MidString, VarType, IsNumeric, CDbl, LBound, UBound, Split, CVar, LeftString, RightString)
 	}
 	for _, tc := range []struct {
@@ -25,6 +25,7 @@ func TestRegistryContainsOnlySupportedCallShapes(t *testing.T) {
 		{"Trim$", TrimString, [][]string{{"String"}}, "String", false},
 		{"RTrim$", RTrimString, [][]string{{"String"}}, "String", false},
 		{"lTrIm$", LTrimString, [][]string{{"String"}}, "String", false},
+		{"uCaSe$", UCaseString, [][]string{{"String"}}, "String", false},
 	} {
 		definition, ok := Lookup(tc.name)
 		if !ok || definition.ID != tc.id || definition.Result != DefinitionType(tc.result) || definition.RuntimeOnly != tc.runtimeOnly || int(definition.Arity) != len(tc.arguments) {

@@ -188,6 +188,25 @@ func (v *interpreter) evaluateIntrinsic(instruction Instruction, stack []Value) 
 			}
 		}
 		result = Value{Kind: ValueKindString, String: slices.Clone(textValue.String[start:end])}
+	case intrinsic.UCaseString:
+		text := arguments[0].String
+		// Charge each UTF-16 unit before allocating, as with the Trim family.
+		for _, unit := range text {
+			if err := v.tick(instruction.Span); err != nil {
+				return nil, err
+			}
+			if unit > 0x7f {
+				return nil, unsupported("UCase$ supports only ASCII String values", instruction.Span)
+			}
+		}
+		upper := make([]uint16, len(text))
+		for i, unit := range text {
+			if unit >= 'a' && unit <= 'z' {
+				unit -= 'a' - 'A'
+			}
+			upper[i] = unit
+		}
+		result = Value{Kind: ValueKindString, String: upper}
 	case intrinsic.RTrimString:
 		textValue := arguments[0]
 		if textValue.Kind != ValueKindString {

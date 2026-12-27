@@ -121,6 +121,14 @@ names form a closed set with source-derived IDs; unsuffixed forms remain outside
 They remove U+0020 at both ends, the left end or the right end, respectively, while
 preserving tabs/NBSP and UTF-16 units. Their scan and copy charges can differ.
 
+A standard module with a single explicit Public Function from ByVal String
+to String can run without `Option Explicit` when its String locals precede
+the assignments and every read and destination resolves to a declaration.
+Direct assignments can compose literals, declared reads, parentheses, `&`,
+`Trim$` and `UCase$`. `UCase$` uppercases ASCII letters and rejects non-ASCII
+values at the call site. Project-wide checks and locale-specific casing remain
+outside this execution profile.
+
 The finite [named String literal example](internal/compile/testdata/named-string-literal.bas)
 passes one ordinary ungrouped String literal and one pure Long name, both named,
 to an existing unique same-module Private `ByVal String, ByVal Long` Function
