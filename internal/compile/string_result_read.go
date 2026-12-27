@@ -25,6 +25,8 @@ type boundSourceEvidence struct {
 	trimActualOrder    map[boundID][]source.Span
 	trimChecks         map[source.Span]trimActualChecks
 	trimCheckedOrder   map[boundID][]source.Span
+	trimCheckedResidue map[boundID][]source.Span
+	trimFormals        map[boundID]syntax.Item
 }
 
 func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvidence {

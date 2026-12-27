@@ -254,7 +254,12 @@ type trimActualReceipt struct {
 
 func retainTrimActuals(dst *boundSourceEvidence, src *Result) {
 	var byRHS map[source.Span]trimActualEvidence
+	var owners []trimSourceOwner
 	for _, proc := range dst.module.Items {
+		if (proc.Kind == syntax.Function || proc.Kind == syntax.Sub) && trimContains(proc.Span, proc.Name.Span) &&
+			proc.Span.Source() == dst.module.Source {
+			owners = append(owners, trimSourceOwner{boundID{proc.Name.Span, boundProcedureRole}, proc.Span})
+		}
 		for _, item := range proc.Body {
 			if !rawLongExpression(src.moduleNames, item) {
 				continue
@@ -266,18 +271,28 @@ func retainTrimActuals(dst *boundSourceEvidence, src *Result) {
 			if dst.trimActuals == nil {
 				dst.trimActuals = make(map[source.Span]trimActualEvidence)
 				dst.trimActualOrder = make(map[boundID][]source.Span)
+				dst.trimFormals = make(map[boundID]syntax.Item)
 				byRHS = make(map[source.Span]trimActualEvidence)
 			}
 			dst.trimActuals[item.Span] = p
 			dst.trimActualOrder[p.owner.id] = append(dst.trimActualOrder[p.owner.id], item.Span)
 			byRHS[p.value.Span] = p
+			if _, held := dst.trimFormals[p.formal.id]; !held {
+				// trimActualSource resolved this one original formal. Keep
+				// its entire normalized shape apart from the checked copies.
+				helper := src.moduleNames.procedures[strings.ToLower(p.helper.name.Text)][0]
+				dst.trimFormals[p.formal.id] = cloneLongLocalItems(helper.Parameters)[0]
+			}
 		}
 	}
-	if len(dst.trimActuals) == 0 {
-		return
+	if len(dst.trimActuals) != 0 {
+		dst.trimChecks = make(map[source.Span]trimActualChecks, len(dst.trimActuals))
+		dst.trimCheckedOrder = make(map[boundID][]source.Span)
+		// Preserve any independent named-call copies already retained above.
+		if dst.checks.Calls == nil {
+			dst.checks.Calls = slices.Clone(src.Calls)
+		}
 	}
-	dst.trimChecks = make(map[source.Span]trimActualChecks, len(dst.trimActuals))
-	dst.trimCheckedOrder = make(map[boundID][]source.Span)
 	index := func(p trimActualEvidence) trimActualChecks {
 		c, exists := dst.trimChecks[p.statement]
 		if !exists {
@@ -285,18 +300,16 @@ func retainTrimActuals(dst *boundSourceEvidence, src *Result) {
 		}
 		return c
 	}
-	// Preserve any independent named-call copies already retained above.
-	if dst.checks.Calls == nil {
-		dst.checks.Calls = slices.Clone(src.Calls)
-	}
-	for i := range dst.checks.Calls {
+	for i := range src.Calls {
 		call := &src.Calls[i]
 		if p, ok := byRHS[call.Span]; ok {
 			c := index(p)
 			c.listed, c.calls = i, c.calls+1
 			dst.trimChecks[p.statement] = c
+		} else if unmatchedTrimCheckedCall(call) {
+			dst.recordTrimCheckedResidue(owners, call.Span, call.trimStatement)
 		}
-		if trimExpressionCall(call) {
+		if len(dst.trimActuals) != 0 && trimExpressionCall(call) {
 			dst.checks.Calls[i] = *cloneTrimCall(call)
 		}
 	}
@@ -304,6 +317,13 @@ func retainTrimActuals(dst *boundSourceEvidence, src *Result) {
 		a := &dst.checks.ValueAssignments[i]
 		p, ok := dst.trimActuals[a.Span]
 		if !ok {
+			if unmatchedTrimCheckedCall(a.Call) {
+				dst.recordTrimCheckedResidue(owners, a.Span, a.Value.Span, a.Call.Span, a.Call.trimStatement)
+			}
+			if a.expression != nil && unmatchedTrimCheckedCall(a.expression.call) {
+				call := a.expression.call
+				dst.recordTrimCheckedResidue(owners, a.Span, a.Value.Span, call.Span, call.trimStatement)
+			}
 			continue
 		}
 		c := index(p)
@@ -388,8 +408,11 @@ func (m *boundModule) trimCheckedCalls(p trimActualEvidence, item syntax.Item, a
 	}
 	checked := &original.checks.ValueAssignments[c.assignment]
 	listed := &original.checks.Calls[c.listed]
+	formal, hasFormal := original.trimFormals[p.formal.id]
 	live, frozen = p.assignmentCall(a), p.assignmentCall(checked)
-	if a == checked || live == frozen || frozen == listed || !p.matchesCall(live) ||
+	if a == checked || live == frozen || frozen == listed || !hasFormal || !p.matchesCall(live) ||
+		!sameResultArithmeticEvidence(formal, live.parameters[0]) ||
+		!sameResultArithmeticEvidence(formal, live.associations[0].parameter) ||
 		!sameResultArithmeticEvidence(checked, a) || !sameResultArithmeticEvidence(listed, frozen) ||
 		!sameResultArithmeticEvidence(item.Expression.Arguments[0], frozen.associations[0].actual) {
 		return nil, nil
@@ -422,8 +445,19 @@ func (p trimActualEvidence) matchesSymbols(m *boundModule) bool {
 		}
 	}
 	for id, symbol := range m.symbols {
-		if symbol.owner == p.owner.id || symbol.owner == p.helper.id {
-			if _, ok := original[id]; !ok {
+		want, exists := original[id]
+		owner := want.owner
+		switch {
+		case trimContains(p.caller, id.declaration):
+			owner = p.owner.id
+		case trimContains(p.callee, id.declaration):
+			owner = p.helper.id
+		}
+		// The actual owner can pull a suspicious symbol into the
+		// inventory, but only the original declaration can authorize it.
+		if symbol.owner == p.owner.id || symbol.owner == p.helper.id || owner == p.owner.id || owner == p.helper.id {
+			if !exists || (owner != p.owner.id && owner != p.helper.id) || want.owner != owner ||
+				!sameResultArithmeticEvidence(want, symbol) {
 				return false
 			}
 		}

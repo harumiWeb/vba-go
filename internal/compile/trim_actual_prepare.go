@@ -92,9 +92,7 @@ func (m *boundModule) validateTrimActualPreparation(proc *boundProcedure) error 
 	// Report retained source and checked residues in source order, and then
 	// unconsumed receipts in the order in which the assembler appended them.
 	site := func(span source.Span) source.Span {
-		start, end := span.Bounds()
-		from, to := proc.span.Bounds()
-		if !span.HasLocation() || span.Source() != proc.span.Source() || start < from || end > to {
+		if !trimContains(proc.span, span) {
 			return proc.span
 		}
 		return span
@@ -111,6 +109,14 @@ func (m *boundModule) validateTrimActualPreparation(proc *boundProcedure) error 
 			}
 		}
 	}
+	if m.original != nil {
+		for _, span := range m.original.trimCheckedResidue[proc.id] {
+			span = site(span)
+			if !found || earlierArithmeticSpan(span, first) {
+				first, found = span, true
+			}
+		}
+	}
 	if found {
 		return fail(first)
 	}
@@ -118,6 +124,11 @@ func (m *boundModule) validateTrimActualPreparation(proc *boundProcedure) error 
 		if !uses[receipt.statement].consumed {
 			return fail(site(receipt.statement))
 		}
+	}
+	// An unowned occurrence must also be rejected, after the existing
+	// procedure-scoped diagnostics and receipt checks have had priority.
+	if m.original != nil && len(m.original.trimCheckedResidue[boundID{}]) != 0 {
+		return fail(proc.span)
 	}
 	return nil
 }
