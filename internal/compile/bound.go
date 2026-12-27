@@ -66,6 +66,7 @@ type boundModule struct {
 	basicCopySource   map[boundID]*basicCopySource
 	basicCopyChecked  map[boundID][]int
 	basicCopyReceipts map[boundID][]basicCopyReceipt
+	resultArithmetic  resultArithmeticEvidence
 }
 
 // Execution support is tracked separately from static coverage. A complete
@@ -530,14 +531,19 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	// and the normalized RHS are known independently of the checked facts.
 	values := make(map[source.Span]*ValueAssignment, len(r.ValueAssignments))
 	basicCopies := indexBasicCopies(r)
+	resultArithmetic := m.resultArithmetic.index(r)
 	for i := range r.ValueAssignments {
 		fact := &r.ValueAssignments[i]
 		values[fact.Span] = fact
 		if site := basicCopies[fact.Span]; site != nil {
 			site.facts++
 		}
+		if site := resultArithmetic[fact.Span]; site != nil {
+			site.facts++
+			site.actualIndex = i
+		}
 	}
-	bindValue := func(owner *boundProcedure, proc, item *syntax.Item, a *ValueAssignment) *boundAssignment {
+	bindValue := func(owner *boundProcedure, proc, item *syntax.Item, a *ValueAssignment, arithmetic *resultArithmeticSource) *boundAssignment {
 		if m.original != nil {
 			if _, ok := m.original.stringResultCopies[item.Span]; ok {
 				return m.bindStringResultCopy(*proc, *item, a)
@@ -554,6 +560,12 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		}
 		if ctx.mode == stringResultRoot {
 			return m.bindStringResultConcat(owner, proc, *item, a)
+		}
+		if arithmetic != nil {
+			if ctx.mode != resultAssignmentRoot {
+				return nil
+			}
+			ctx.raw, ctx.longResult = arithmetic.expression, arithmetic
 		}
 		target := boundStorage(symbols, a.Declaration)
 		if a.FunctionResult {
@@ -576,6 +588,9 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			if value.declaration == (boundID{}) {
 				return nil
 			}
+		}
+		if arithmetic != nil && a.SourceType == "Long" {
+			return arithmetic.destination().bindLet(m, a, value)
 		}
 		var arrayTarget *boundArrayElement
 		if a.arrayTarget != nil {
@@ -658,14 +673,14 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		}
 		mixedDeclarations = collectDeclarations(projectModule{attributesKnownEmpty: r.moduleNames.complete}, module)
 	}
-	var assemble func(*boundProcedure, *syntax.Item, []syntax.Item, syntax.Kind) []boundOperation
+	var assemble func(*boundProcedure, *syntax.Item, []syntax.Item, syntax.Kind, []resultArithmeticBranch, []boundOperation, int) []boundOperation
 	staticOnlyByRefCalls := make(map[source.Span]bool)
 	for _, call := range r.Calls {
 		if call.byrefStaticComplete {
 			staticOnlyByRefCalls[call.Span] = true
 		}
 	}
-	assembleCaseBranch := func(owner *boundProcedure, proc *syntax.Item, items []syntax.Item, before, after source.Span, original []caseStatement, rhs map[source.Span][]caseOperand) []boundOperation {
+	assembleCaseBranch := func(owner *boundProcedure, proc *syntax.Item, items []syntax.Item, before, after source.Span, original []caseStatement, rhs map[source.Span][]caseOperand, path []resultArithmeticBranch) []boundOperation {
 		sites, ok := caseStatements(items, before, after)
 		if !ok {
 			return nil
@@ -681,15 +696,17 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				m.coverage.holes = append(m.coverage.holes, site.span)
 				continue
 			}
-			out = append(out, assemble(owner, proc, items[i:i+1], syntax.SingleCase)...)
+			// This is already the actual branch slice. A selected assignment
+			// receipts its position after the preceding Case statements.
+			out = assemble(owner, proc, items[i:i+1], syntax.SingleCase, path, out, i)
 		}
 		return out
 	}
-	assemble = func(owner *boundProcedure, proc *syntax.Item, items []syntax.Item, parent syntax.Kind) []boundOperation {
-		var out []boundOperation
-		ordinal := 0
+	assemble = func(owner *boundProcedure, proc *syntax.Item, items []syntax.Item, parent syntax.Kind, path []resultArithmeticBranch, out []boundOperation, start int) []boundOperation {
+		ordinal := start // Case's one-item slices contain assignments only.
 		for index, item := range items {
-			position := directStatementPosition{index, ordinal}
+			position := directStatementPosition{index + start, ordinal}
+			arithmetic := resultArithmetic[item.Span]
 			if item.Kind != syntax.Local {
 				ordinal++
 			}
@@ -699,6 +716,10 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 					assignment = m.bindBasicCopy(owner, proc, item, parent, position, site, values[item.Span])
 				}
 				site.visited = true
+				if arithmetic != nil {
+					arithmetic.visited = true
+					assignment = nil
+				}
 				if assignment == nil {
 					m.coverage.holes = append(m.coverage.holes, item.Span)
 				} else {
@@ -716,7 +737,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			}
 			if item.Kind == syntax.ForNext {
 				b := makeBoundFor(item, loops[item.Span], symbols, &m.coverage)
-				b.body = assemble(owner, proc, item.Body, syntax.ForNext)
+				b.body = assemble(owner, proc, item.Body, syntax.ForNext, arithmeticChild(path, item, false), nil, 0)
 				out = append(out, boundOperation{span: item.Span, loop: b})
 			} else if item.Kind == syntax.DoWhile || item.Kind == syntax.DoUntil {
 				b := &boundDoWhile{contextType: "Boolean", until: item.Kind == syntax.DoUntil}
@@ -740,7 +761,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				if b.conversion == nil {
 					m.coverage.holes = append(m.coverage.holes, item.Condition.Site.Span)
 				}
-				b.body = assemble(owner, proc, item.Body, syntax.DoWhile)
+				b.body = assemble(owner, proc, item.Body, syntax.DoWhile, arithmeticChild(path, item, false), nil, 0)
 				out = append(out, boundOperation{span: item.Span, doWhile: b})
 			} else if item.Kind == syntax.SingleCase {
 				b := &boundIf{contextType: "Boolean", elseSite: item.Else, endSite: item.End}
@@ -759,8 +780,8 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 					original = r.uncheckedCaseBodies[item.Span]
 				}
 				if original.ownsCase(*proc, item) {
-					b.then = assembleCaseBranch(owner, proc, item.Body, original.clause.Header.Span, original.otherwise.Span, original.yes, original.rhs)
-					b.otherwise = assembleCaseBranch(owner, proc, item.Alternative, original.otherwise.Span, original.end.Span, original.no, original.rhs)
+					b.then = assembleCaseBranch(owner, proc, item.Body, original.clause.Header.Span, original.otherwise.Span, original.yes, original.rhs, arithmeticChild(path, item, false))
+					b.otherwise = assembleCaseBranch(owner, proc, item.Alternative, original.otherwise.Span, original.end.Span, original.no, original.rhs, arithmeticChild(path, item, true))
 				}
 				out = append(out, boundOperation{span: item.Span, branch: b})
 			} else if item.Kind == syntax.BlockIf {
@@ -785,7 +806,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				if b.conversion == nil {
 					m.coverage.holes = append(m.coverage.holes, item.Condition.Site.Span)
 				}
-				b.then, b.otherwise = assemble(owner, proc, item.Body, syntax.BlockIf), assemble(owner, proc, item.Alternative, syntax.BlockIf)
+				b.then, b.otherwise = assemble(owner, proc, item.Body, syntax.BlockIf, arithmeticChild(path, item, false), nil, 0), assemble(owner, proc, item.Alternative, syntax.BlockIf, arithmeticChild(path, item, true), nil, 0)
 				out = append(out, boundOperation{span: item.Span, branch: b})
 			} else if item.Kind == syntax.Local {
 				continue
@@ -793,6 +814,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				out = append(out, boundOperation{span: item.Span, label: label, target: boundID{label.Span, boundLabelRole}})
 			} else if a := values[item.Span]; a != nil {
 				var assignment *boundAssignment
+				var selected *resultArithmeticSource
 				if origin, ok := unbound[item.Span]; ok {
 					delete(unbound, item.Span)
 					if parent == syntax.Unknown {
@@ -835,14 +857,30 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 							longLocals = append(longLocals, proof)
 						}
 					}
+				} else if arithmetic != nil || resultArithmeticTarget(*proc, item) {
+					if arithmetic.matches(m, owner, proc, &item, position, path, a) {
+						selected = arithmetic.source
+						assignment = bindValue(owner, proc, &item, a, selected)
+					}
 				} else {
-					assignment = bindValue(owner, proc, &item, a)
+					assignment = bindValue(owner, proc, &item, a, nil)
+				}
+				if arithmetic != nil {
+					if assignment != nil && selected != nil {
+						m.resultArithmetic.record(owner.id, arithmetic, len(out), path, a)
+					} else {
+						arithmetic.visited = true
+						assignment = nil
+					}
 				}
 				if assignment != nil {
 					out = append(out, boundOperation{span: item.Span, assignment: assignment})
 				} else {
 					m.coverage.holes = append(m.coverage.holes, item.Span)
 				}
+			} else if arithmetic != nil {
+				arithmetic.visited = true
+				m.coverage.holes = append(m.coverage.holes, item.Span)
 			} else if op, ok := operations[item.Span]; ok && (item.Kind != syntax.ValueAssignment || op.assignment != nil) {
 				out = append(out, op)
 			} else if staticOnlyByRefCalls[item.Span] {
@@ -876,7 +914,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		stringChains = nil
 		mixedNamed = nil
 		cases = nil
-		p.operations = assemble(&p, &proc, proc.Body, syntax.Unknown)
+		p.operations = assemble(&p, &proc, proc.Body, syntax.Unknown, nil, nil, 0)
 		p.longLocals = longLocals
 		p.stringChains = stringChains
 		p.mixedNamed = mixedNamed
@@ -895,6 +933,11 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	}
 	if m.coverage.complete() {
 		if span, ok := firstUnvisitedBasicCopy(basicCopies); ok {
+			m.coverage.holes = append(m.coverage.holes, span)
+		}
+	}
+	if m.coverage.complete() {
+		if span, ok := firstUnvisitedResultArithmetic(resultArithmetic); ok {
 			m.coverage.holes = append(m.coverage.holes, span)
 		}
 	}

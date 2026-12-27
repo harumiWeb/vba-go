@@ -140,30 +140,32 @@ type Jump struct {
 // Result keeps independently proven violations separate from incomplete checks.
 // No result here constitutes whole-language acceptance or reference evidence.
 type Result struct {
-	selectorOrigins     map[source.Span]selectorFormal
-	ir                  *boundModule
-	mixedNamed          map[source.Span]mixedOrigin
-	sourceModule        syntax.Module // Immutable direct-body inventory for source-origin proofs.
-	basicCopySource     map[boundID]*basicCopySource
-	basicCopyChecked    map[boundID][]int // Indexes into ValueAssignments, recorded at emission.
-	stringLocalSites    map[source.Span][]stringLocalDirectSite
-	moduleNames         moduleDeclarations // Same-module namespace only; no lower-tier absence claim.
-	unknownModuleNames  []syntax.Atom      // Collision evidence for String result reads.
-	qualifiedLong       func(syntax.Item, syntax.Item, syntax.Atom, syntax.Atom) (syntax.Item, bool)
-	typeBindings        []externalTypeBinding
-	labels              []syntax.Atom
-	conditions          []checkedCondition
-	uncheckedCaseBodies map[source.Span]*caseEvidence // Branch source witnesses when the selector condition was rejected.
-	loops               []checkedFor
-	dynamicRedims       []checkedRedim
-	exits               []checkedExit
-	Jumps               []Jump
-	Assignments         []Assignment
-	Calls               []Call
-	Violations          []Violation
-	Gaps                []diagnostic.Diagnostic
-	ValueAssignments    []ValueAssignment
-	runtimeVariantSlice bool
+	selectorOrigins         map[source.Span]selectorFormal
+	ir                      *boundModule
+	mixedNamed              map[source.Span]mixedOrigin
+	sourceModule            syntax.Module // Immutable direct-body inventory for source-origin proofs.
+	basicCopySource         map[boundID]*basicCopySource
+	basicCopyChecked        map[boundID][]int // Indexes into ValueAssignments, recorded at emission.
+	resultArithmeticSources map[boundID][]resultArithmeticSource
+	resultArithmeticChecked map[boundID][]resultArithmeticChecked
+	stringLocalSites        map[source.Span][]stringLocalDirectSite
+	moduleNames             moduleDeclarations // Same-module namespace only; no lower-tier absence claim.
+	unknownModuleNames      []syntax.Atom      // Collision evidence for String result reads.
+	qualifiedLong           func(syntax.Item, syntax.Item, syntax.Atom, syntax.Atom) (syntax.Item, bool)
+	typeBindings            []externalTypeBinding
+	labels                  []syntax.Atom
+	conditions              []checkedCondition
+	uncheckedCaseBodies     map[source.Span]*caseEvidence // Branch source witnesses when the selector condition was rejected.
+	loops                   []checkedFor
+	dynamicRedims           []checkedRedim
+	exits                   []checkedExit
+	Jumps                   []Jump
+	Assignments             []Assignment
+	Calls                   []Call
+	Violations              []Violation
+	Gaps                    []diagnostic.Diagnostic
+	ValueAssignments        []ValueAssignment
+	runtimeVariantSlice     bool
 }
 
 // Check parses actual source, copies syntax, closes the CST, then checks only
@@ -397,8 +399,8 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 			}
 		}
 	}
-	var checkItems func([]syntax.Item, syntax.Kind, diagnostic.Code)
-	checkItems = func(items []syntax.Item, parent syntax.Kind, bodyGap diagnostic.Code) {
+	var checkItems func([]syntax.Item, syntax.Kind, diagnostic.Code, []resultArithmeticBranch)
+	checkItems = func(items []syntax.Item, parent syntax.Kind, bodyGap diagnostic.Code, path []resultArithmeticBranch) {
 		ordinal := 0
 		for index, item := range items {
 			position := directStatementPosition{index, ordinal}
@@ -422,18 +424,18 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 				checkDynamicRedim(r, proc, item)
 			case syntax.ForNext:
 				checkFor(r, proc, item)
-				checkItems(item.Body, syntax.ForNext, "compile.for-body-unverified")
+				checkItems(item.Body, syntax.ForNext, "compile.for-body-unverified", arithmeticChild(path, item, false))
 			case syntax.DoWhile:
 				checkDoWhileCondition(r, proc, item)
-				checkItems(item.Body, syntax.DoWhile, "compile.do-while-body-unverified")
+				checkItems(item.Body, syntax.DoWhile, "compile.do-while-body-unverified", arithmeticChild(path, item, false))
 			case syntax.DoUntil:
 				checkDoUntilCondition(r, proc, item)
-				checkItems(item.Body, syntax.DoUntil, "compile.do-until-body-unverified")
+				checkItems(item.Body, syntax.DoUntil, "compile.do-until-body-unverified", arithmeticChild(path, item, false))
 			case syntax.SingleCase:
 				proof := checkSingleCase(r, proc, item)
 				first := len(r.ValueAssignments)
-				checkItems(item.Body, item.Kind, "compile.case-body-unverified")
-				checkItems(item.Alternative, item.Kind, "compile.case-body-unverified")
+				checkItems(item.Body, item.Kind, "compile.case-body-unverified", arithmeticChild(path, item, false))
+				checkItems(item.Alternative, item.Kind, "compile.case-body-unverified", arithmeticChild(path, item, true))
 				if proof == nil {
 					body := caseBodySource(proc, item)
 					if r.uncheckedCaseBodies == nil {
@@ -447,8 +449,8 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 				checkIfCondition(r, proc, item)
 				// Ordinary If never selects a branch during compilation, including
 				// literal False/True and conditions whose conversion is unverified.
-				checkItems(item.Body, syntax.BlockIf, "compile.if-body-unverified")
-				checkItems(item.Alternative, syntax.BlockIf, "compile.if-body-unverified")
+				checkItems(item.Body, syntax.BlockIf, "compile.if-body-unverified", arithmeticChild(path, item, false))
+				checkItems(item.Alternative, syntax.BlockIf, "compile.if-body-unverified", arithmeticChild(path, item, true))
 			case syntax.ArithmeticAssignment:
 				if len(item.Indices) > 0 {
 					checkArrayAssignment(r, proc, item)
@@ -457,7 +459,11 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 				if proc.Kind == syntax.Function && strings.EqualFold(item.Name.Text, proc.Name.Text) && strings.EqualFold(proc.Type.Text, "Boolean") {
 					checkResultAssignment(r, proc, item)
 				} else {
+					first := len(r.ValueAssignments)
 					checkArithmeticAssignment(r, proc, item)
+					if resultArithmeticTarget(proc, item) && len(r.ValueAssignments) == first+1 {
+						r.rememberResultArithmetic(proc, item, position, path, first)
+					}
 				}
 			case syntax.ComparisonAssignment:
 				checkComparisonAssignment(r, proc, item)
@@ -587,7 +593,7 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 			}
 		}
 	}
-	checkItems(proc.Body, syntax.Unknown, "")
+	checkItems(proc.Body, syntax.Unknown, "", nil)
 }
 
 func smallInteger(text string) (int16, bool) {

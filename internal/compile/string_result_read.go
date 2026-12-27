@@ -81,6 +81,16 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 			a.expression = cloneStringResultFact(read, 0)
 		}
 	}
+	// Long result arithmetic has its own detached checked inventory. Use it
+	// here as well so the general checked copy cannot keep a second live alias.
+	for _, facts := range r.resultArithmeticChecked {
+		for _, checked := range facts {
+			if checked.index >= 0 && checked.index < len(proof.checks.ValueAssignments) &&
+				proof.checks.ValueAssignments[checked.index].Span == checked.fact.Span {
+				proof.checks.ValueAssignments[checked.index] = checked.fact
+			}
+		}
+	}
 	return proof
 }
 

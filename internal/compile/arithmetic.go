@@ -648,13 +648,14 @@ func makeBoundExpression(e *checkedExpression, symbols map[boundID]boundSymbol) 
 // Match a checked read to the original operand, even when the same name
 // appears several times. A lost result ID must never select ordinary storage.
 type resultContext struct {
-	header    syntax.Atom
-	raw       *syntax.Expression
-	mode      resultReadMode
-	concat    *stringConcatBinding
-	position  uint8
-	longLocal *longLocalBinding
-	expected  *checkedExpression
+	header     syntax.Atom
+	raw        *syntax.Expression
+	mode       resultReadMode
+	concat     *stringConcatBinding
+	position   uint8
+	longLocal  *longLocalBinding
+	longResult *resultArithmeticSource
+	expected   *checkedExpression
 }
 
 func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx resultContext) (boundValue, bool) {
@@ -703,11 +704,10 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 			}
 		}
 		if e.kind == syntax.NameExpression && strings.EqualFold(e.site.Text, ctx.header.Text) {
-			if ctx.mode != resultOperand || e.typ != "Long" || e.result != (boundID{ctx.header.Span, boundResultRole}) ||
-				e.declaration != ctx.header || e.site.Span.Source() != ctx.header.Span.Source() {
+			if ctx.longResult == nil || ctx.mode != resultOperand || !syntax.IsPlainIdentifier(ctx.raw.Site.Text) {
 				return boundValue{}, false
 			}
-			return boundValue{site: e.site, typ: e.typ, declaration: e.result}, true
+			return functionResultRead(ctx.raw.Site, ctx.longResult.header, ctx.longResult.typ, "Long").bind(symbols, e)
 		}
 	}
 	if e.result != (boundID{}) {

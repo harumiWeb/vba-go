@@ -358,7 +358,7 @@ func (m *boundModule) isPublicStringCopyFact(owner boundID, fact ValueAssignment
 
 // Reconstruct each original direct-body position before actual lowering and
 // slot allocation. No marker on a mutable assignment can waive this check.
-func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure, checkLocalCopies bool) error {
+func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure, checkLocalCopies bool, arithmetic *resultArithmeticPreparation) error {
 	fail := func(site source.Span) error {
 		return unsupported("Public String copy lacks matching source, checked and Bound evidence", site)
 	}
@@ -413,8 +413,8 @@ func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure, 
 	if checkLocalCopies {
 		localCopies.index()
 	}
-	var walk func([]boundOperation, bool) error
-	walk = func(ops []boundOperation, direct bool) error {
+	var walk func([]boundOperation, bool, []resultArithmeticBranch) error
+	walk = func(ops []boundOperation, direct bool, path []resultArithmeticBranch) error {
 		for index, op := range ops {
 			if a := op.assignment; a != nil && a.target.array == nil && !m.symbols[proc.id].private && a.target.id.role == boundLocalRole &&
 				a.target.typ == "String" && a.value.declaration.role == boundParameterRole {
@@ -426,28 +426,31 @@ func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure, 
 			if checkLocalCopies {
 				localCopies.visit(index, op, direct)
 			}
+			if arithmetic != nil {
+				arithmetic.visit(index, op, path)
+			}
 			if op.branch != nil {
-				if err := walk(op.branch.then, false); err != nil {
+				if err := walk(op.branch.then, false, arithmeticChildForPreparation(arithmetic, path, op, syntax.BlockIf, false)); err != nil {
 					return err
 				}
-				if err := walk(op.branch.otherwise, false); err != nil {
+				if err := walk(op.branch.otherwise, false, arithmeticChildForPreparation(arithmetic, path, op, syntax.BlockIf, true)); err != nil {
 					return err
 				}
 			}
 			if op.loop != nil {
-				if err := walk(op.loop.body, false); err != nil {
+				if err := walk(op.loop.body, false, arithmeticChildForPreparation(arithmetic, path, op, syntax.ForNext, false)); err != nil {
 					return err
 				}
 			}
 			if op.doWhile != nil {
-				if err := walk(op.doWhile.body, false); err != nil {
+				if err := walk(op.doWhile.body, false, arithmeticChildForPreparation(arithmetic, path, op, syntax.DoWhile, false)); err != nil {
 					return err
 				}
 			}
 		}
 		return nil
 	}
-	if err := walk(proc.operations, true); err != nil {
+	if err := walk(proc.operations, true, nil); err != nil {
 		return err
 	}
 	if m.original == nil {
