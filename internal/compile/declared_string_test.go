@@ -173,6 +173,21 @@ func TestDeclaredStringClosureBoundaries(t *testing.T) {
 	})
 }
 
+func TestDeclaredStringCyclicBoundRejectedBeforeCallWalk(t *testing.T) {
+	r, err := checkRuntime(declaredStringInput(declaredFormatter))
+	if err != nil || !r.ir.coverage.complete() {
+		t.Fatalf("cannot check formatter: %v, gaps=%+v", err, r.Gaps)
+	}
+	op := &r.ir.procedures[0].operations[0]
+	value := &op.assignment.value
+	value.group = value
+	_, _, err = prepareCallableModule(r.ir, "FormatName")
+	var failure *ExecutionError
+	if !errors.As(err, &failure) || failure.Code != ExecutionUnsupported || failure.Span != op.span {
+		t.Fatalf("prepare returned %v, want unsupported at first assignment", err)
+	}
+}
+
 func TestDeclaredStringIndependentBoundOperations(t *testing.T) {
 	for _, tc := range []struct {
 		name string

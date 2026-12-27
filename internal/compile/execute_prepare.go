@@ -64,6 +64,10 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 	}
 	var visit func(*boundProcedure) error
 	visit = func(procedure *boundProcedure) error {
+		// Match the source tree before validators recurse through Bound operands.
+		if err := m.validateDeclaredStringOperations(procedure); err != nil {
+			return err
+		}
 		if err := m.validateMixedNamed(procedure); err != nil {
 			return err
 		}
