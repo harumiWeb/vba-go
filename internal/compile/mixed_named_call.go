@@ -457,12 +457,9 @@ func (m *boundModule) bindMixedNamed(r *Result, declarations moduleDeclarations,
 		return nil, proof
 	}
 	proof.origin, proof.index = *p, index
-	b := &boundAssignment{
-		target:      boundLocation{id: p.destination.id, site: a.Target, typ: "Long"},
-		value:       boundValue{site: a.Value, typ: a.SourceType, call: assembleBoundCall(fact, m.symbols, false)},
-		association: a,
-		conversion:  letConversion{a.SourceType, "Long"},
-	}
+	destination := typedResultDestination{owner: p.owner.id, declaration: p.destination, use: p.target}
+	rhs := boundValue{site: a.Value, typ: a.SourceType, call: assembleBoundCall(fact, m.symbols, false)}
+	b := destination.bindLet(m, a, rhs)
 	if !proof.valid(m, b) {
 		return nil, proof
 	}
