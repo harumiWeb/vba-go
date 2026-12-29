@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/intrinsic"
@@ -19,16 +20,27 @@ type declaredStringScope struct {
 	runtime        bool
 }
 
-func findDeclaredStringScope(module syntax.Module, sites map[source.Span][]stringLocalDirectSite, runtime bool) *declaredStringScope {
+func declaredStringProcedure(module syntax.Module) (*syntax.Item, bool) {
 	items := module.Items
-	if len(items) == 2 && items[0].Kind == syntax.Explicit {
+	explicit := len(items) == 2 && items[0].Kind == syntax.Explicit
+	if explicit {
 		items = items[1:]
 	}
 	if len(items) != 1 || !module.TokenInventoryComplete || len(module.Recovery) != 0 || len(module.MissingLetExpressions) != 0 {
-		return nil
+		return nil, explicit
 	}
-	proc := items[0]
-	if proc.Kind != syntax.Function || proc.Private || len(proc.Parameters) != 1 || !requiredScalarByVal(proc.Parameters[0]) {
+	proc := &items[0]
+	if proc.Kind != syntax.Function || proc.Private || len(proc.Parameters) != 1 ||
+		!requiredScalarByVal(proc.Parameters[0]) || !strings.EqualFold(proc.Type.Text, "String") ||
+		!strings.EqualFold(proc.Parameters[0].Type.Text, "String") {
+		return nil, explicit
+	}
+	return proc, explicit
+}
+
+func findDeclaredStringScope(module syntax.Module, sites map[source.Span][]stringLocalDirectSite, runtime bool) *declaredStringScope {
+	proc, _ := declaredStringProcedure(module)
+	if proc == nil {
 		return nil
 	}
 	src := module.Source
@@ -63,7 +75,7 @@ func findDeclaredStringScope(module syntax.Module, sites map[source.Span][]strin
 	headerTypeStart, previous := proc.Type.Span.Bounds()
 	if proc.Span.Source() != src || formalStart < afterProcName || formalEnd > headerTypeStart ||
 		!longLocalToken(src, formal.Passing, formalStart, formalNameStart) ||
-		!add(proc, boundResultRole) || !add(formal, boundParameterRole) {
+		!add(*proc, boundResultRole) || !add(formal, boundParameterRole) {
 		return nil
 	}
 	for i, stmt := range proc.Body {
@@ -108,10 +120,116 @@ func groupedStringLiteral(raw *syntax.Expression) bool {
 	if raw == nil || raw.Kind != syntax.GroupExpression {
 		return false
 	}
+	src := raw.Site.Span.Source()
+	lo, hi := raw.Site.Span.Bounds()
 	for raw != nil && raw.Kind == syntax.GroupExpression {
+		if !longLocalToken(src, raw.Site, lo, hi) {
+			return false
+		}
+		lo, hi = raw.Site.Span.Bounds()
+		lo++
+		hi--
 		raw = raw.Left
 	}
-	return raw != nil && raw.Kind == syntax.StringExpression
+	return raw != nil && raw.Kind == syntax.StringExpression && longLocalToken(src, raw.Site, lo, hi)
+}
+
+// Determine the obligation from the retained source and checking mode. An
+// implicit module needs the declaration proof; an explicit one needs it
+// when the checker uses a closure-only expression site.
+func requiredDeclaredStringScope(module syntax.Module, runtime bool) *declaredStringScope {
+	proc, explicit := declaredStringProcedure(module)
+	if proc == nil {
+		return nil
+	}
+	src := module.Source
+	var extension source.Span
+	for _, stmt := range proc.Body {
+		lo, hi := stmt.Value.Span.Bounds()
+		switch stmt.Kind {
+		case syntax.ArithmeticAssignment:
+			if stmt.Arithmetic != nil && stmt.Arithmetic.Site == stmt.Value && groupedStringLiteral(stmt.Arithmetic) {
+				extension = stmt.Value.Span
+			} else {
+				extension = declaredStringExtension(src, stmt.Arithmetic, lo, hi)
+			}
+		case syntax.ValueAssignment:
+			rhs := syntax.Expression{Kind: syntax.FunctionCallExpression, Site: stmt.Value, Call: stmt.Expression}
+			extension = declaredStringExtension(src, &rhs, lo, hi)
+		}
+		if extension.HasLocation() {
+			break
+		}
+	}
+	if explicit && !extension.HasLocation() {
+		return nil
+	}
+	p := findDeclaredStringScope(module, stringLocalDirectSites(module), runtime)
+	if p != nil {
+		p.extensionSite = extension
+	}
+	return p
+}
+
+func declaredStringExtension(src source.Snapshot, raw *syntax.Expression, lo, hi int) source.Span {
+	if raw == nil || !longLocalToken(src, raw.Site, lo, hi) {
+		return source.Span{}
+	}
+	start, end := raw.Site.Span.Bounds()
+	switch raw.Kind {
+	case syntax.GroupExpression:
+		return declaredStringExtension(src, raw.Left, start+1, end-1)
+	case syntax.BinaryExpression:
+		opStart, opEnd := raw.Operator.Span.Bounds()
+		if longLocalToken(src, raw.Operator, start, end) {
+			if site := declaredStringExtension(src, raw.Left, start, opStart); site.HasLocation() {
+				return site
+			}
+			return declaredStringExtension(src, raw.Right, opEnd, end)
+		}
+	case syntax.FunctionCallExpression:
+		call := raw.Call
+		if call == nil || call.Kind != syntax.SimpleValueCall || call.Span != raw.Site.Span ||
+			!longLocalToken(src, call.Name, start, end) {
+			break
+		}
+		def, ok := intrinsic.Lookup(call.Name.Text)
+		if !ok {
+			break
+		}
+		if def.ID == intrinsic.UCaseString {
+			return call.Span
+		}
+		_, nameEnd := call.Name.Span.Bounds()
+		for _, arg := range call.Arguments {
+			if !longLocalToken(src, arg.Value, nameEnd+1, end-1) {
+				continue
+			}
+			child := arg.Expression
+			if child == nil {
+				child = arg.Group
+			}
+			if child == nil || child.Site != arg.Value {
+				continue
+			}
+			lo, hi := arg.Value.Span.Bounds()
+			if def.ID == intrinsic.TrimString && groupedStringLiteral(child) {
+				return arg.Value.Span
+			}
+			if site := declaredStringExtension(src, child, lo, hi); site.HasLocation() {
+				return site
+			}
+		}
+	}
+	return source.Span{}
+}
+
+func (p *declaredStringScope) matchesScope(checked *declaredStringScope) bool {
+	if p == nil || checked == nil {
+		return p == checked
+	}
+	return p.owner == checked.owner && p.procedure == checked.procedure && p.firstStatement == checked.firstStatement &&
+		p.extensionSite == checked.extensionSite && p.runtime == checked.runtime && maps.Equal(p.names, checked.names)
 }
 
 func (r *Result) noteDeclaredStringExpression(proc syntax.Item, span source.Span) bool {
@@ -134,12 +252,7 @@ func (r *Result) finishDeclaredStringScope(explicit bool) bool {
 		return false
 	}
 	proc := &r.sourceModule.Items[len(r.sourceModule.Items)-1]
-	body := proc.Body[p.firstStatement:]
-	valid := len(r.ValueAssignments) == len(body) && len(r.Assignments) == 0 && len(r.Calls) == 0
-	for i := 0; valid && i < len(body); i++ {
-		valid = p.matchesAssignment(body[i], &r.ValueAssignments[i], nil)
-	}
-	if !valid {
+	if !p.matchesCheckedBody(proc, r) {
 		if p.extensionSite.HasLocation() {
 			r.gap("compile.string-scope-unverified", p.extensionSite, "The expression requires fully declared String assignments and supported String operands")
 		}
@@ -147,6 +260,19 @@ func (r *Result) finishDeclaredStringScope(explicit bool) bool {
 	}
 	r.declaredString = p
 	return !explicit
+}
+
+func (p *declaredStringScope) matchesCheckedBody(proc *syntax.Item, r *Result) bool {
+	body := proc.Body[p.firstStatement:]
+	if len(r.ValueAssignments) != len(body) || len(r.Assignments) != 0 || len(r.Calls) != 0 {
+		return false
+	}
+	for i, stmt := range body {
+		if !p.matchesAssignment(stmt, &r.ValueAssignments[i], nil) {
+			return false
+		}
+	}
+	return true
 }
 
 // Match the checked association against raw source even when Bound has not
@@ -205,6 +331,17 @@ func ordinaryStringRead(d longLocalDeclaration) bool {
 	return d.id.role == boundLocalRole || d.id.role == boundParameterRole
 }
 
+// Each operand owns all of its portion of the expression apart from
+// the padding between the original tokens.
+func declaredStringOperandFills(src source.Snapshot, raw *syntax.Expression, lo, hi int) bool {
+	if raw == nil || !longLocalToken(src, raw.Site, lo, hi) {
+		return false
+	}
+	start, end := raw.Site.Span.Bounds()
+	text := src.Text()
+	return strings.Trim(text[lo:start], " \t") == "" && strings.Trim(text[end:hi], " \t") == ""
+}
+
 func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked *checkedExpression, value *boundValue, lo, hi int, withinUppercase, withinPrefix bool) bool {
 	if raw == nil || checked == nil || checked.kind != raw.Kind || checked.site != raw.Site || checked.operator != raw.Operator ||
 		checked.typ != "String" || checked.result != (boundID{}) || checked.stringComparison != "" || checked.operandType != "" ||
@@ -244,8 +381,9 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 		}
 		head.declaration = syntax.Atom{}
 	case syntax.GroupExpression:
-		if withinPrefix && (raw.Right != nil || raw.Operator != (syntax.Atom{}) ||
-			!strings.HasPrefix(raw.Site.Text, "(") || !strings.HasSuffix(raw.Site.Text, ")")) {
+		if !strings.HasPrefix(raw.Site.Text, "(") || !strings.HasSuffix(raw.Site.Text, ")") ||
+			!declaredStringOperandFills(p.procedure.Source(), raw.Left, start+1, end-1) ||
+			withinPrefix && (raw.Right != nil || raw.Operator != (syntax.Atom{})) {
 			return false
 		}
 		if value != nil && bound.group == nil ||
@@ -255,7 +393,10 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 		head.left, bound.group = nil, nil
 	case syntax.BinaryExpression:
 		opStart, opEnd := raw.Operator.Span.Bounds()
-		if raw.Operator.Text != "&" || !longLocalToken(p.procedure.Source(), raw.Operator, start, end) {
+		src := p.procedure.Source()
+		if raw.Operator.Text != "&" || !longLocalToken(src, raw.Operator, start, end) ||
+			!declaredStringOperandFills(src, raw.Left, start, opStart) ||
+			!declaredStringOperandFills(src, raw.Right, opEnd, end) {
 			return false
 		}
 		var left, right *boundValue
@@ -402,17 +543,23 @@ func matchesDeclaredStringLength(arg syntax.Argument, checked *checkedExpression
 }
 
 func (m *boundModule) validateDeclaredStringOperations(proc *boundProcedure) error {
-	if m.declaredString == (boundID{}) && (m.original == nil || m.original.checks.declaredString == nil) {
+	if m.original == nil || m.original.module.Source != m.source {
+		return unsupported("declared String source inventory is unavailable", proc.span)
+	}
+	originalModule := m.original.module
+	original, duplicate := originalProcedureAt(originalModule, proc.id)
+	if original == nil || duplicate != nil || original.Span != proc.span {
+		return unsupported("procedure does not match the source inventory", proc.span)
+	}
+	checked := &m.original.checks
+	p := requiredDeclaredStringScope(originalModule, checked.runtimeVariantSlice)
+	if !p.matchesScope(checked.declaredString) || p == nil && m.declaredString != (boundID{}) {
+		return unsupported("declared String source proof is missing or inconsistent", proc.span)
+	}
+	if p == nil {
 		return nil
 	}
-	if m.original == nil || m.original.checks.declaredString == nil {
-		return unsupported("declared String source proof is missing", proc.span)
-	}
-	p := m.original.checks.declaredString
-	original, _ := originalProcedureAt(m.original.module, p.owner)
-	if original == nil || m.original.module.Source != m.source || proc.id != p.owner || proc.span != p.procedure || m.declaredString != p.owner ||
-		len(original.Parameters) != 1 || p.firstStatement < 0 || p.firstStatement > len(original.Body) ||
-		p.runtime != m.original.checks.runtimeVariantSlice {
+	if checked.sourceModule.Source != m.source || proc.id != p.owner || proc.span != p.procedure || m.declaredString != p.owner {
 		return unsupported("declared String procedure does not match its source", p.procedure)
 	}
 	d := p.names[strings.ToLower(original.Name.Text)]

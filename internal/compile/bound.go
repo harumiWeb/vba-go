@@ -492,6 +492,24 @@ func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment)
 }
 
 func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, project ...syntax.Module) *boundModule {
+	// Incomplete checking already prevents preparation. For complete
+	// checks, establish the source obligation before walking checked operands.
+	if len(r.Gaps) == 0 && len(r.Violations) == 0 {
+		scope := requiredDeclaredStringScope(module, r.runtimeVariantSlice)
+		if !scope.matchesScope(r.declaredString) {
+			span := source.Span{}
+			if scope != nil {
+				span = scope.procedure
+			}
+			return incompleteBoundAt(module.Source, r, span)
+		}
+		if scope != nil {
+			proc, _ := declaredStringProcedure(module)
+			if r.sourceModule.Source != module.Source || !scope.matchesCheckedBody(proc, r) {
+				return incompleteBoundAt(module.Source, r, scope.procedure)
+			}
+		}
+	}
 	variantEntry := variantArrayDeclaration(module)
 	subtotalEntry := variantSubtotalDeclaration(module)
 	// Identify the entry from source before retaining evidence or walking any
