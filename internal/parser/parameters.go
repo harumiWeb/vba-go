@@ -150,6 +150,10 @@ func normalizeArgumentsWithArrayAccess(n *sitter.Node, s source.Snapshot) ([]syn
 }
 
 func normalizeArgumentsWithModes(n *sitter.Node, s source.Snapshot, allowExpressions, allowArrayAccess, allowGroupedStringLiteral bool) ([]syntax.Argument, bool) {
+	return normalizeArgumentsContext(n, s, allowExpressions, allowArrayAccess, allowGroupedStringLiteral, false)
+}
+
+func normalizeArgumentsContext(n *sitter.Node, s source.Snapshot, allowExpressions, allowArrayAccess, allowGroupedStringLiteral, runtimeString bool) ([]syntax.Argument, bool) {
 	if n.Kind() != "argument_list" || n.HasError() || n.IsMissing() || strings.ContainsAny(atom(n, s).Text, "\r\n") {
 		return nil, false
 	}
@@ -175,13 +179,13 @@ func normalizeArgumentsWithModes(n *sitter.Node, s source.Snapshot, allowExpress
 			}
 			argument := syntax.Argument{Value: atom(c, s)}
 			if c.Kind() == "binary_expression" || c.Kind() == "call_expression" {
-				argument.Expression = normalizeArithmetic(c, s)
+				argument.Expression = normalizeArithmeticContext(c, s, false, runtimeString && len(result) == 0)
 				if argument.Expression == nil {
 					return nil, false
 				}
 			}
 			if c.Kind() == "parenthesized_expression" {
-				argument.Group = normalizeArgumentGroup(c, s, allowExpressions, allowGroupedStringLiteral)
+				argument.Group = normalizeArgumentGroupContext(c, s, allowExpressions, allowGroupedStringLiteral, runtimeString && len(result) == 0)
 				if argument.Group == nil {
 					return nil, false
 				}
@@ -230,7 +234,11 @@ func normalizeArgumentsWithModes(n *sitter.Node, s source.Snapshot, allowExpress
 // Copy only individual CST groups ending in a name/number. Arithmetic, members,
 // calls and other leaves remain unsupported; binding establishes types later.
 func normalizeArgumentGroup(n *sitter.Node, s source.Snapshot, allowExpressions, allowGroupedStringLiteral bool) *syntax.Expression {
-	e := normalizeArithmeticMode(n, s, allowGroupedStringLiteral)
+	return normalizeArgumentGroupContext(n, s, allowExpressions, allowGroupedStringLiteral, false)
+}
+
+func normalizeArgumentGroupContext(n *sitter.Node, s source.Snapshot, allowExpressions, allowGroupedStringLiteral, runtimeString bool) *syntax.Expression {
+	e := normalizeArithmeticContext(n, s, allowGroupedStringLiteral, runtimeString)
 	if e == nil || e.Kind != syntax.GroupExpression {
 		return nil
 	}

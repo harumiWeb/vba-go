@@ -15,6 +15,10 @@ func normalizeArithmetic(n *sitter.Node, s source.Snapshot) *syntax.Expression {
 }
 
 func normalizeArithmeticMode(n *sitter.Node, s source.Snapshot, allowStringLiteral bool) *syntax.Expression {
+	return normalizeArithmeticContext(n, s, allowStringLiteral, false)
+}
+
+func normalizeArithmeticContext(n *sitter.Node, s source.Snapshot, allowStringLiteral, runtimeString bool) *syntax.Expression {
 	if n == nil || n.HasError() || n.IsMissing() {
 		return nil
 	}
@@ -54,7 +58,7 @@ func normalizeArithmeticMode(n *sitter.Node, s source.Snapshot, allowStringLiter
 		}
 		e.Kind, e.Qualifier, e.Member = syntax.QualifiedNameExpression, q, m
 	case "call_expression":
-		call := normalizeValueCallWithArguments(n, s, true)
+		call := normalizeValueCallContext(n, s, true, runtimeString)
 		if call == nil || call.Kind != syntax.SimpleValueCall {
 			return nil
 		}
@@ -77,7 +81,7 @@ func normalizeArithmeticMode(n *sitter.Node, s source.Snapshot, allowStringLiter
 		}
 		e.Kind, e.Operator = syntax.BinaryExpression, atom(operator, s)
 		allowStringOperands := operator.Kind() == "&"
-		e.Left, e.Right = normalizeArithmeticMode(n.Child(0), s, allowStringOperands), normalizeArithmeticMode(n.Child(2), s, allowStringOperands)
+		e.Left, e.Right = normalizeArithmeticContext(n.Child(0), s, allowStringOperands, runtimeString && allowStringOperands), normalizeArithmeticContext(n.Child(2), s, allowStringOperands, runtimeString && allowStringOperands)
 		if e.Left == nil || e.Right == nil {
 			return nil
 		}
@@ -126,7 +130,7 @@ func normalizeArithmeticMode(n *sitter.Node, s source.Snapshot, allowStringLiter
 		if n.ChildCount() != 3 || len(named(n)) != 1 || n.Child(0).Kind() != "(" || n.Child(2).Kind() != ")" || n.Child(0).IsMissing() || n.Child(2).IsMissing() {
 			return nil
 		}
-		e.Kind, e.Left = syntax.GroupExpression, normalizeArithmeticMode(n.Child(1), s, allowStringLiteral)
+		e.Kind, e.Left = syntax.GroupExpression, normalizeArithmeticContext(n.Child(1), s, allowStringLiteral, runtimeString)
 		if e.Left == nil {
 			return nil
 		}

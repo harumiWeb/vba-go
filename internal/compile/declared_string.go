@@ -19,6 +19,7 @@ type declaredStringScope struct {
 	firstStatement int
 	names          map[string]longLocalDeclaration
 	extensionSite  source.Span
+	lowercaseSite  source.Span
 	runtime        bool
 }
 
@@ -189,8 +190,11 @@ func requiredDeclaredStringScope(module syntax.Module, checked *Result) (*declar
 		return nil, false
 	}
 	owner := boundID{original.Name.Span, boundProcedureRole}
-	extension := declaredStringExtensionSite(src, original)
-	required := !explicit || extension.HasLocation()
+	extension := declaredStringExtensions(src, original)
+	if extension.lowercase.HasLocation() && !checked.runtimeVariantSlice {
+		return nil, false
+	}
+	required := !explicit || extension.first.HasLocation()
 	for _, inventory := range []syntax.Module{module, checked.sourceModule} {
 		if inventory.Source != src || !completeDeclaredStringSource(inventory) ||
 			!slices.Equal(inventory.StringDateTokens, names.stringTokens) || len(inventory.Items) == 0 {
@@ -205,7 +209,7 @@ func requiredDeclaredStringScope(module syntax.Module, checked *Result) (*declar
 			if len(inventory.Items) != len(module.Items) || !reflect.DeepEqual(proc, original) {
 				return nil, false
 			}
-		} else if declaredStringExtensionSite(src, proc).HasLocation() {
+		} else if declaredStringExtensions(src, proc).first.HasLocation() {
 			return nil, false
 		}
 	}
@@ -214,61 +218,75 @@ func requiredDeclaredStringScope(module syntax.Module, checked *Result) (*declar
 	}
 	p := findDeclaredStringScope(module, stringLocalDirectSites(module), checked.runtimeVariantSlice)
 	if p != nil {
-		p.extensionSite = extension
+		p.extensionSite = extension.first
+		p.lowercaseSite = extension.lowercase
 	}
 	return p, p != nil
 }
 
-func declaredStringExtensionSite(src source.Snapshot, proc *syntax.Item) source.Span {
-	var extension source.Span
+type stringExtensionSites struct {
+	first, lowercase source.Span
+}
+
+func (sites *stringExtensionSites) note(span source.Span, id intrinsic.ID) {
+	if !sites.first.HasLocation() {
+		sites.first = span
+	}
+	if id == intrinsic.LCaseString && !sites.lowercase.HasLocation() {
+		sites.lowercase = span
+	}
+}
+
+func declaredStringExtensions(src source.Snapshot, proc *syntax.Item) stringExtensionSites {
+	var sites stringExtensionSites
 	for _, stmt := range proc.Body {
 		lo, hi := stmt.Value.Span.Bounds()
 		switch stmt.Kind {
 		case syntax.ArithmeticAssignment:
 			if stmt.Arithmetic != nil && stmt.Arithmetic.Site == stmt.Value && groupedStringLiteral(stmt.Arithmetic) {
-				extension = stmt.Value.Span
+				sites.note(stmt.Value.Span, intrinsic.Invalid)
 			} else {
-				extension = declaredStringExtension(src, stmt.Arithmetic, lo, hi)
+				sites.visit(src, stmt.Arithmetic, lo, hi)
 			}
 		case syntax.ValueAssignment:
 			rhs := syntax.Expression{Kind: syntax.FunctionCallExpression, Site: stmt.Value, Call: stmt.Expression}
-			extension = declaredStringExtension(src, &rhs, lo, hi)
+			sites.visit(src, &rhs, lo, hi)
 		}
-		if extension.HasLocation() {
+		if sites.lowercase.HasLocation() {
 			break
 		}
 	}
-	return extension
+	return sites
 }
 
-func declaredStringExtension(src source.Snapshot, raw *syntax.Expression, lo, hi int) source.Span {
-	if raw == nil || !longLocalToken(src, raw.Site, lo, hi) {
-		return source.Span{}
+// Use original tokens and walk in source order, independently of checked IDs.
+// The outer intrinsic can establish the first extension before its actuals.
+func (sites *stringExtensionSites) visit(src source.Snapshot, raw *syntax.Expression, lo, hi int) {
+	if sites.lowercase.HasLocation() || raw == nil || !longLocalToken(src, raw.Site, lo, hi) {
+		return
 	}
 	start, end := raw.Site.Span.Bounds()
 	switch raw.Kind {
 	case syntax.GroupExpression:
-		return declaredStringExtension(src, raw.Left, start+1, end-1)
+		sites.visit(src, raw.Left, start+1, end-1)
 	case syntax.BinaryExpression:
 		opStart, opEnd := raw.Operator.Span.Bounds()
 		if longLocalToken(src, raw.Operator, start, end) {
-			if site := declaredStringExtension(src, raw.Left, start, opStart); site.HasLocation() {
-				return site
-			}
-			return declaredStringExtension(src, raw.Right, opEnd, end)
+			sites.visit(src, raw.Left, start, opStart)
+			sites.visit(src, raw.Right, opEnd, end)
 		}
 	case syntax.FunctionCallExpression:
 		call := raw.Call
 		if call == nil || call.Kind != syntax.SimpleValueCall || call.Span != raw.Site.Span ||
 			!longLocalToken(src, call.Name, start, end) {
-			break
+			return
 		}
-		def, ok := intrinsic.Lookup(call.Name.Text)
+		def, ok := lookupDeclaredStringIntrinsic(call.Name.Text, true)
 		if !ok {
-			break
+			return
 		}
-		if def.ID == intrinsic.UCaseString {
-			return call.Span
+		if isASCIICaseIntrinsic(def.ID) {
+			sites.note(call.Span, def.ID)
 		}
 		_, nameEnd := call.Name.Span.Bounds()
 		for _, arg := range call.Arguments {
@@ -284,14 +302,11 @@ func declaredStringExtension(src source.Snapshot, raw *syntax.Expression, lo, hi
 			}
 			lo, hi := arg.Value.Span.Bounds()
 			if def.ID == intrinsic.TrimString && groupedStringLiteral(child) {
-				return arg.Value.Span
+				sites.note(arg.Value.Span, intrinsic.Invalid)
 			}
-			if site := declaredStringExtension(src, child, lo, hi); site.HasLocation() {
-				return site
-			}
+			sites.visit(src, child, lo, hi)
 		}
 	}
-	return source.Span{}
 }
 
 func (p *declaredStringScope) matchesScope(checked *declaredStringScope) bool {
@@ -299,7 +314,7 @@ func (p *declaredStringScope) matchesScope(checked *declaredStringScope) bool {
 		return p == checked
 	}
 	return p.owner == checked.owner && p.procedure == checked.procedure && p.firstStatement == checked.firstStatement &&
-		p.extensionSite == checked.extensionSite && p.runtime == checked.runtime && maps.Equal(p.names, checked.names)
+		p.extensionSite == checked.extensionSite && p.lowercaseSite == checked.lowercaseSite && p.runtime == checked.runtime && maps.Equal(p.names, checked.names)
 }
 
 func (r *Result) noteDeclaredStringExpression(proc syntax.Item, span source.Span) bool {
@@ -322,9 +337,32 @@ func (r *Result) finishDeclaredStringScope(explicit bool) bool {
 		return false
 	}
 	proc := &r.sourceModule.Items[len(r.sourceModule.Items)-1]
+	if p.runtime {
+		key := strings.ToLower(proc.Name.Text)
+		originals := r.moduleNames.procedures[key]
+		if len(originals) == 1 {
+			sites := declaredStringExtensions(r.sourceModule.Source, &originals[0])
+			p.lowercaseSite = sites.lowercase
+			if sites.lowercase.HasLocation() && p.extensionSite != sites.first {
+				r.gap("compile.string-scope-unverified", sites.first, "The checked String extension does not match its first source occurrence")
+				return false
+			}
+		}
+	}
 	if !p.matchesCheckedBody(proc, r) {
 		if p.extensionSite.HasLocation() {
-			r.gap("compile.string-scope-unverified", p.extensionSite, "The expression requires fully declared String assignments and supported String operands")
+			site := p.extensionSite
+			if p.lowercaseSite.HasLocation() {
+				for _, stmt := range proc.Body[p.firstStatement:] {
+					lo, hi := stmt.Span.Bounds()
+					start, end := site.Bounds()
+					if lo <= start && end <= hi {
+						site = stmt.Span
+						break
+					}
+				}
+			}
+			r.gap("compile.string-scope-unverified", site, "The expression requires fully declared String assignments and supported String operands")
 		}
 		return false
 	}
@@ -370,6 +408,17 @@ func (p *declaredStringScope) matchesAssignment(stmt syntax.Item, a *ValueAssign
 		v = &bound.value
 	}
 	valueStart, valueEnd := stmt.Value.Span.Bounds()
+	if p.lowercaseSite.HasLocation() {
+		text := p.procedure.Source().Text()
+		targetStart, _ := stmt.Name.Span.Bounds()
+		prefix := strings.Trim(text[lo:targetStart], " \t")
+		if strings.Trim(text[afterTarget:valueStart], " \t") != "=" || valueEnd != hi ||
+			stmt.Grammar == "let_statement" && !strings.EqualFold(prefix, "Let") ||
+			stmt.Grammar == "assignment_statement" && prefix != "" ||
+			!matchesLowercaseAssignmentPayload(stmt) {
+			return false
+		}
+	}
 	switch stmt.Kind {
 	case syntax.Assignment:
 		if a.expression != nil || stmt.Arithmetic != nil || stmt.Expression != nil {
@@ -395,6 +444,21 @@ func (p *declaredStringScope) matchesAssignment(stmt syntax.Item, a *ValueAssign
 		return a.SourceDeclaration == (syntax.Atom{}) && p.matchesExpression(&rhs, a.expression, v, valueStart, valueEnd, false, false)
 	}
 	return false
+}
+
+func matchesLowercaseAssignmentPayload(stmt syntax.Item) bool {
+	payload := syntax.Item{
+		Kind: stmt.Kind, Span: stmt.Span, Name: stmt.Name, Value: stmt.Value, Grammar: stmt.Grammar,
+	}
+	switch stmt.Kind {
+	case syntax.Assignment:
+		payload.LiteralKind = stmt.LiteralKind
+	case syntax.ArithmeticAssignment:
+		payload.Arithmetic = stmt.Arithmetic
+	case syntax.ValueAssignment:
+		payload.Expression = stmt.Expression
+	}
+	return reflect.DeepEqual(stmt, payload)
 }
 
 func ordinaryStringRead(d longLocalDeclaration) bool {
@@ -429,20 +493,21 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 		bound = *value
 	}
 	start, end := raw.Site.Span.Bounds()
-	if withinSubstring && (raw.Qualifier != (syntax.Atom{}) || raw.Member != (syntax.Atom{}) ||
+	strictSource := withinSubstring || p.lowercaseSite.HasLocation()
+	if strictSource && (raw.Qualifier != (syntax.Atom{}) || raw.Member != (syntax.Atom{}) ||
 		raw.Kind != syntax.FunctionCallExpression && (raw.Call != nil || raw.ArrayIndices != nil)) {
 		return false
 	}
 	switch raw.Kind {
 	case syntax.StringExpression:
-		if withinSubstring && (raw.Left != nil || raw.Right != nil || raw.Operator != (syntax.Atom{})) {
+		if strictSource && (raw.Left != nil || raw.Right != nil || raw.Operator != (syntax.Atom{})) {
 			return false
 		}
 		if _, ok := decodeStringLiteral(raw.Site.Text); !ok {
 			return false
 		}
 	case syntax.NameExpression:
-		if withinSubstring && (raw.Left != nil || raw.Right != nil || raw.Operator != (syntax.Atom{})) {
+		if strictSource && (raw.Left != nil || raw.Right != nil || raw.Operator != (syntax.Atom{})) {
 			return false
 		}
 		leaf.declaration = p.names[strings.ToLower(raw.Site.Text)]
@@ -453,7 +518,7 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 	case syntax.GroupExpression:
 		if !strings.HasPrefix(raw.Site.Text, "(") || !strings.HasSuffix(raw.Site.Text, ")") ||
 			!declaredStringOperandFills(p.procedure.Source(), raw.Left, start+1, end-1) ||
-			withinSubstring && (raw.Right != nil || raw.Operator != (syntax.Atom{})) {
+			strictSource && (raw.Right != nil || raw.Operator != (syntax.Atom{})) {
 			return false
 		}
 		if value != nil && bound.group == nil ||
@@ -490,7 +555,7 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 			!longLocalToken(p.procedure.Source(), call.Name, start, end) {
 			return false
 		}
-		def, ok := intrinsic.Lookup(call.Name.Text)
+		def, ok := lookupDeclaredStringIntrinsic(call.Name.Text, p.runtime)
 		if !ok || head.intrinsic != def.ID {
 			return false
 		}
@@ -498,7 +563,7 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 		arity := 1
 		if substringCall {
 			arity = 2
-		} else if def.ID != intrinsic.TrimString && def.ID != intrinsic.UCaseString {
+		} else if def.ID != intrinsic.TrimString && !isASCIICaseIntrinsic(def.ID) {
 			return false
 		}
 		if len(call.Arguments) != arity || len(head.arguments) != arity {
@@ -519,16 +584,17 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 		_, nameEnd := call.Name.Span.Bounds()
 		// Only a source-verified UCase$ actual can open the runtime extension.
 		// The context is passed to its child, never to a sibling or another assignment.
-		verifiedArguments := p.runtime && (withinUppercase || def.ID == intrinsic.UCaseString) &&
+		verifiedArguments := p.runtime && (withinUppercase || isASCIICaseIntrinsic(def.ID) || strictSource) &&
 			p.matchesStringCallSource(raw)
-		if (substringCall || withinSubstring) && !verifiedArguments {
+		if (substringCall || strictSource || def.ID == intrinsic.LCaseString) && !verifiedArguments {
 			return false
 		}
 		if substringCall && !matchesDeclaredStringLength(call.Arguments[1], head.arguments[1], declaredStringOperand(operands, 1)) {
 			return false
 		}
 		if child.Site != arg.Value || !p.matchesExpression(child, head.arguments[0], declaredStringOperand(operands, 0),
-			nameEnd+1, end-1, verifiedArguments, substringCall || withinSubstring) {
+			nameEnd+1, end-1, verifiedArguments && def.ID != intrinsic.LCaseString &&
+				(withinUppercase || def.ID == intrinsic.UCaseString), substringCall || withinSubstring) {
 			return false
 		}
 		head.intrinsic, head.arguments = intrinsic.Invalid, nil
@@ -551,6 +617,11 @@ func (p *declaredStringScope) matchesStringCallSource(raw *syntax.Expression) bo
 		call.Qualifier != (syntax.Atom{}) || call.Member != (syntax.Atom{}) {
 		return false
 	}
+	if p.lowercaseSite.HasLocation() && !reflect.DeepEqual(*call, syntax.Item{
+		Kind: syntax.SimpleValueCall, Span: call.Span, Name: call.Name, Arguments: call.Arguments, ArgumentsKnown: true,
+	}) {
+		return false
+	}
 	src := p.procedure.Source()
 	nameStart, nameEnd := call.Name.Span.Bounds()
 	start, end := call.Span.Bounds()
@@ -570,7 +641,8 @@ func (p *declaredStringScope) matchesStringCallSource(raw *syntax.Expression) bo
 		}
 		// The parser can also retain a subscript candidate for the same
 		// occurrence. It cannot supply or replace a call argument.
-		if raw.ArrayIndices != nil && (raw.ArrayIndices[i] == nil || raw.ArrayIndices[i].Site != arg.Value) {
+		if raw.ArrayIndices != nil && (raw.ArrayIndices[i] == nil || raw.ArrayIndices[i].Site != arg.Value ||
+			p.lowercaseSite.HasLocation() && !reflect.DeepEqual(raw.ArrayIndices[i], expressionForStringCallArgument(arg))) {
 			return false
 		}
 		start, stop := arg.Value.Span.Bounds()
@@ -640,20 +712,8 @@ func (m *boundModule) validateDeclaredStringOperations(proc *boundProcedure) err
 		proc.parameters[0] != p.names[strings.ToLower(original.Parameters[0].Name.Text)].id {
 		return unsupported("declared String signature does not match its source", p.procedure)
 	}
-	d.id = p.owner
-	if !d.matchesSymbol(m.symbols, p.owner, false) {
-		return unsupported("declared String procedure symbol does not match its source", d.name.Span)
-	}
-	for id, symbol := range m.symbols {
-		if symbol.owner == p.owner && (id.role == boundLocalRole || id.role == boundParameterRole || id.role == boundResultRole) &&
-			p.names[strings.ToLower(symbol.name.Text)].id != id {
-			return unsupported("unexpected declared String storage", symbol.name.Span)
-		}
-	}
-	for _, decl := range p.names {
-		if !decl.matchesSymbol(m.symbols, p.owner, false) {
-			return unsupported("declared String storage does not match its source", decl.name.Span)
-		}
+	if err := p.validateStorage(m.symbols, d); err != nil {
+		return err
 	}
 	body := original.Body[p.firstStatement:]
 	if len(body) != len(proc.operations) {
@@ -665,6 +725,27 @@ func (m *boundModule) validateDeclaredStringOperations(proc *boundProcedure) err
 		if a == nil || op != (boundOperation{span: stmt.Span, assignment: a}) ||
 			!p.matchesAssignment(stmt, a.association, a) {
 			return unsupported("declared String assignment does not match its source", stmt.Span)
+		}
+	}
+	return nil
+}
+
+// Compare the live storage catalog to declarations proved in the original source.
+func (p *declaredStringScope) validateStorage(symbols map[boundID]boundSymbol, result longLocalDeclaration) error {
+	d := result
+	d.id = p.owner
+	if !d.matchesSymbol(symbols, p.owner, false) {
+		return unsupported("declared String procedure symbol does not match its source", d.name.Span)
+	}
+	for id, symbol := range symbols {
+		if symbol.owner == p.owner && (id.role == boundLocalRole || id.role == boundParameterRole || id.role == boundResultRole) &&
+			p.names[strings.ToLower(symbol.name.Text)].id != id {
+			return unsupported("unexpected declared String storage", symbol.name.Span)
+		}
+	}
+	for _, decl := range p.names {
+		if !decl.matchesSymbol(symbols, p.owner, false) {
+			return unsupported("declared String storage does not match its source", decl.name.Span)
 		}
 	}
 	return nil

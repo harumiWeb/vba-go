@@ -266,6 +266,32 @@ turn `"  po-7az  "` into `"7AZ"`. The
 [RouteKey example](internal/compile/testdata/route-key.bas) combines both
 selections to turn `"  jp-042-b7x  "` into `"JP-B7X"`.
 
+#### Build an ASCII account key
+
+In runtime mode, a single explicit `Public Function` with one required scalar
+`ByVal String` parameter and a `String` result can call unqualified `LCase$`
+in a direct assignment. `Option Explicit` is optional. The profile supports
+preceding `Dim ... As String` locals, positional String arguments, and the
+existing declared String expressions.
+
+```vb
+Option Explicit
+Public Function AccountKey(ByVal raw As String) As String
+    AccountKey = "acct:" & LCase$(Trim$(raw))
+End Function
+```
+
+```sh
+vba run AccountKey.bas --entry AccountKey --args '["  AbC-07  "]'
+# "acct:abc-07"
+```
+
+`LCase$` converts ASCII `A` through `Z` and leaves the other ASCII units
+unchanged. A non-ASCII UTF-16 unit in its argument is unsupported at the call.
+It returns an independent String and does not enable `Left$` or `Right$` in
+its argument. An inner `UCase$` can independently enable those selections.
+Static checks and Basic execution retain their existing behavior.
+
 The finite [named String literal example](internal/compile/testdata/named-string-literal.bas)
 passes one ordinary ungrouped String literal and one pure Long name, both named,
 to an existing unique same-module Private `ByVal String, ByVal Long` Function

@@ -505,7 +505,8 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		}
 		if scope != nil {
 			proc, _ := declaredStringProcedure(module)
-			if !scope.matchesCheckedBody(proc, r) {
+			if !scope.matchesCheckedBody(proc, r) || scope.lowercaseSite.HasLocation() &&
+				scope.validateStorage(symbols, scope.names[strings.ToLower(proc.Name.Text)]) != nil {
 				return incompleteBoundAt(module.Source, r, scope.procedure)
 			}
 		}

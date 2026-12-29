@@ -21,6 +21,15 @@ func (d *Document) Syntax() (syntax.Module, error) {
 // Module definitions/recovery can shadow these values; no machine defaults or
 // ordinary reference/member lookup participate in this preprocessing context.
 func (d *Document) SyntaxWithProjectConditionalBooleans(constants map[string]bool) (syntax.Module, error) {
+	return d.normalizedSyntax(constants, false)
+}
+
+// RuntimeSyntax enables the closed String-assignment name extension on this document.
+func (d *Document) RuntimeSyntax() (syntax.Module, error) {
+	return d.normalizedSyntax(nil, true)
+}
+
+func (d *Document) normalizedSyntax(constants map[string]bool, runtime bool) (syntax.Module, error) {
 	snapshot, err := d.Snapshot()
 	if err != nil {
 		return syntax.Module{}, err
@@ -45,7 +54,11 @@ func (d *Document) SyntaxWithProjectConditionalBooleans(constants map[string]boo
 			constants = nil
 		}
 		result.MissingLetExpressions = missingLetExpressions(root, snapshot)
-		result.Items = normalizeList(root, snapshot, constants)
+		if runtime && result.TokenInventoryComplete && len(result.Recovery) == 0 && len(result.MissingLetExpressions) == 0 {
+			result.Items = normalizeListContext(root, snapshot, true, constants, runtimeStringModule(root, snapshot))
+		} else {
+			result.Items = normalizeList(root, snapshot, constants)
+		}
 		collectNamedStringCandidates(root, &result)
 	})
 	return result, err
@@ -79,6 +92,10 @@ func normalizeList(parent *sitter.Node, s source.Snapshot, constants map[string]
 }
 
 func normalizeListIn(parent *sitter.Node, s source.Snapshot, moduleLevel bool, constants map[string]bool) []syntax.Item {
+	return normalizeListContext(parent, s, moduleLevel, constants, false)
+}
+
+func normalizeListContext(parent *sitter.Node, s source.Snapshot, moduleLevel bool, constants map[string]bool, runtimeString bool) []syntax.Item {
 	for i := range parent.ChildCount() {
 		if c := parent.Child(i); c.Kind() == ":" || c.Kind() == "line_continuation" {
 			return []syntax.Item{{Span: atom(parent, s).Span, Grammar: "unverified-statement-layout"}}
@@ -90,10 +107,14 @@ func normalizeListIn(parent *sitter.Node, s source.Snapshot, moduleLevel bool, c
 			return []syntax.Item{{Span: atom(parent, s).Span, Grammar: "unverified-statement-layout"}}
 		}
 	}
-	return normalizeNodes(children, s, moduleLevel, constants)
+	return normalizeNodesContext(children, s, moduleLevel, constants, runtimeString)
 }
 
 func normalizeNodes(children []*sitter.Node, s source.Snapshot, moduleLevel bool, constants map[string]bool) []syntax.Item {
+	return normalizeNodesContext(children, s, moduleLevel, constants, false)
+}
+
+func normalizeNodesContext(children []*sitter.Node, s source.Snapshot, moduleLevel bool, constants map[string]bool, runtimeString bool) []syntax.Item {
 	var result []syntax.Item
 	for i := 0; i < len(children); {
 		n := children[i]
@@ -110,7 +131,7 @@ func normalizeNodes(children []*sitter.Node, s source.Snapshot, moduleLevel bool
 				continue
 			}
 		}
-		result = append(result, normalize(n, s, moduleLevel, constants))
+		result = append(result, normalizeContext(n, s, moduleLevel, constants, runtimeString))
 	}
 	return result
 }
@@ -144,6 +165,10 @@ func named(n *sitter.Node) []*sitter.Node {
 }
 
 func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants map[string]bool) syntax.Item {
+	return normalizeContext(n, s, moduleLevel, constants, false)
+}
+
+func normalizeContext(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants map[string]bool, runtimeString bool) syntax.Item {
 	out := syntax.Item{Span: atom(n, s).Span, Grammar: n.Kind()}
 	if n.HasError() || n.IsMissing() {
 		return out
@@ -342,7 +367,9 @@ func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants ma
 				out.Kind = syntax.Unknown
 				return out
 			}
-			out.Body = normalizeList(body, s, constants)
+			enableString := runtimeString && moduleLevel && strings.EqualFold(words, "Public Function") &&
+				strings.EqualFold(out.Type.Text, "String") && runtimeStringBody(bodyChildren, out, s)
+			out.Body = normalizeListContext(body, s, false, constants, enableString)
 			normalizeProcedureCases(body, out.Body, s)
 		} else if !strings.Contains(s.Text()[headerEnd:end.StartByte()], "\n") {
 			out.Kind = syntax.Unknown
@@ -518,7 +545,7 @@ func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants ma
 				}
 			}
 		case "binary_expression", "parenthesized_expression":
-			out.Arithmetic = normalizeArithmeticMode(right, s, true)
+			out.Arithmetic = normalizeArithmeticContext(right, s, true, runtimeString && !moduleLevel)
 			out.Kind = syntax.ArithmeticAssignment
 			if out.Arithmetic == nil {
 				out.Kind = syntax.Unknown
@@ -545,9 +572,9 @@ func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants ma
 			}
 		case "call_expression":
 			out.Kind = syntax.ValueAssignment
-			out.Expression = normalizeValueCall(right, s)
+			out.Expression = normalizeValueCallContext(right, s, false, runtimeString && !moduleLevel)
 			if out.Expression != nil && out.Expression.Kind == syntax.SimpleValueCall && !out.Expression.ArgumentsKnown {
-				out.Expression = normalizeValueCallWithArguments(right, s, true)
+				out.Expression = normalizeValueCallContext(right, s, true, runtimeString && !moduleLevel)
 			}
 			if out.Expression == nil {
 				out.Kind = syntax.Unknown
@@ -631,11 +658,11 @@ func normalizeImplicitArrayAssignment(n *sitter.Node, s source.Snapshot) (syntax
 	return item, true
 }
 
-func normalizeValueCall(n *sitter.Node, s source.Snapshot) *syntax.Item {
-	return normalizeValueCallWithArguments(n, s, false)
+func normalizeValueCallWithArguments(n *sitter.Node, s source.Snapshot, allowExpressions bool) *syntax.Item {
+	return normalizeValueCallContext(n, s, allowExpressions, false)
 }
 
-func normalizeValueCallWithArguments(n *sitter.Node, s source.Snapshot, allowExpressions bool) *syntax.Item {
+func normalizeValueCallContext(n *sitter.Node, s source.Snapshot, allowExpressions, runtimeString bool) *syntax.Item {
 	callee, args := n.ChildByFieldName("function"), n.ChildByFieldName("arguments")
 	if callee == nil || args == nil || len(named(n)) != 2 {
 		return nil
@@ -643,11 +670,15 @@ func normalizeValueCallWithArguments(n *sitter.Node, s source.Snapshot, allowExp
 	if callee.Kind() == "identifier" {
 		name := atom(callee, s)
 		definition, registered := intrinsic.Lookup(name.Text)
+		if !registered && runtimeString {
+			definition, registered = intrinsic.LookupDeclaredStringRuntime(name.Text)
+		}
 		if !syntax.IsPlainIdentifier(name.Text) && !registered {
 			return nil
 		}
-		groupedString := allowExpressions && (definition.ID == intrinsic.TrimString || definition.ID == intrinsic.UCaseString)
-		arguments, known := normalizeArgumentsWithModes(args, s, allowExpressions, allowExpressions, groupedString)
+		groupedString := allowExpressions && (definition.ID == intrinsic.TrimString || definition.ID == intrinsic.UCaseString || definition.ID == intrinsic.LCaseString)
+		stringOperand := runtimeString && (groupedString || definition.ID == intrinsic.LeftString || definition.ID == intrinsic.RightString)
+		arguments, known := normalizeArgumentsContext(args, s, allowExpressions, allowExpressions, groupedString, stringOperand)
 		return &syntax.Item{Kind: syntax.SimpleValueCall, Span: atom(n, s).Span, Name: name, Arguments: arguments, ArgumentsKnown: known}
 	}
 	if callee.Kind() != "qualified_member_expression" {

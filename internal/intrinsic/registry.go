@@ -26,6 +26,7 @@ const (
 	LTrimString
 	UCaseString
 	RoundDoubleTwoPlaces
+	LCaseString
 )
 
 // DefinitionType names a declared type, runtime kind, or compiler-only operand.
@@ -151,8 +152,24 @@ func Lookup(name string) (Definition, bool) {
 	return Definition{}, false
 }
 
+var lowerASCIIString = Definition{
+	ID: LCaseString, Name: "LCase$", Arity: 1, MinimumArity: 1, Result: StringType,
+	Arguments: [3]Argument{argument([]DefinitionType{StringType}, []DefinitionType{StringType})},
+}
+
+// LookupDeclaredStringRuntime resolves names reserved for the closed runtime String profile.
+func LookupDeclaredStringRuntime(name string) (Definition, bool) {
+	if len(name) == len(lowerASCIIString.Name) && strings.EqualFold(name, lowerASCIIString.Name) {
+		return lowerASCIIString, true
+	}
+	return Definition{}, false
+}
+
 // ByID returns metadata for a known intrinsic identifier.
 func ByID(id ID) (Definition, bool) {
+	if id == LCaseString {
+		return lowerASCIIString, true
+	}
 	if id == RoundDoubleTwoPlaces {
 		return roundDoubleTwoPlaces, true
 	}

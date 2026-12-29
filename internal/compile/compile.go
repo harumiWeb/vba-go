@@ -192,7 +192,7 @@ func checkRuntime(input Input) (Result, error) {
 }
 
 func checkSource(input Input, snapshot source.Snapshot, runtimeVariantSlice bool) (Result, error) {
-	module, err := parseSource(snapshot)
+	module, err := parseSourceInContext(snapshot, nil, runtimeVariantSlice)
 	if err != nil {
 		return Result{}, err
 	}
@@ -206,16 +206,19 @@ func parseSource(snapshot source.Snapshot) (syntax.Module, error) {
 }
 
 func parseSourceWithConditionalBooleans(snapshot source.Snapshot, constants map[string]bool) (syntax.Module, error) {
+	return parseSourceInContext(snapshot, constants, false)
+}
+
+func parseSourceInContext(snapshot source.Snapshot, constants map[string]bool, runtime bool) (syntax.Module, error) {
 	doc, err := parser.ParseStandardModuleSnapshot(snapshot)
 	if err != nil {
 		return syntax.Module{}, err
 	}
-	module, err := doc.SyntaxWithProjectConditionalBooleans(constants)
-	doc.Close()
-	if err != nil {
-		return syntax.Module{}, err
+	defer doc.Close()
+	if runtime {
+		return doc.RuntimeSyntax()
 	}
-	return module, nil
+	return doc.SyntaxWithProjectConditionalBooleans(constants)
 }
 
 func (r *Result) gap(code diagnostic.Code, span source.Span, message string) {

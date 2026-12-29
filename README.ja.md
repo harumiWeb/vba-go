@@ -228,6 +228,31 @@ vba run RegionCode.bas --entry RegionCode --args '["  jp-042  "]'
 `"7AZ"` を得ます。[RouteKey の例](internal/compile/testdata/route-key.bas)では先頭と末尾を
 組み合わせ、`"  jp-042-b7x  "` から `"JP-B7X"` を得ます。
 
+#### ASCII のアカウントキーを作る
+
+実行モードでは、必須のスカラー `ByVal String` 引数1つと `String` 戻り値を持つ
+明示的な `Public Function` 1つの標準モジュールで、直接代入の式に非修飾の
+`LCase$` を使えます。`Option Explicit` は任意です。先行する `Dim ... As String`、
+位置指定の String 引数、および既存の宣言済み String 式を組み合わせられます。
+
+```vb
+Option Explicit
+Public Function AccountKey(ByVal raw As String) As String
+    AccountKey = "acct:" & LCase$(Trim$(raw))
+End Function
+```
+
+```sh
+vba run AccountKey.bas --entry AccountKey --args '["  AbC-07  "]'
+# "acct:abc-07"
+```
+
+`LCase$` は ASCII の `A` から `Z` を変換し、他の ASCII 単位はそのまま返します。
+引数の UTF-16 単位に非 ASCII があれば呼び出し位置で未対応になります。
+結果の String は独立した値です。`LCase$` の実引数では `Left$` や `Right$` の
+許可を継承せず、内側の `UCase$` は独立してそれらを許可できます。
+静的チェックと Basic 実行は従来どおりです。
+
 限定された[named Stringリテラルの例](internal/compile/testdata/named-string-literal.bas)では、
 通常の括弧なしStringリテラル一つとpure Long裸名一つを、両方namedで同moduleの一意な
 Private `ByVal String, ByVal Long`・Long戻りFunctionへ渡します。直接bodyのwhole RHS代入で、

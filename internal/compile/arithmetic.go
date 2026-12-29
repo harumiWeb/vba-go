@@ -318,7 +318,7 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 			e.array = &checkedArrayElement{declaration: proc.Parameters[0].Name, index: index, span: expr.Site.Span, external: true}
 			return e
 		}
-		if isStringIntrinsic(expr.Call.Name.Text) {
+		if _, ok := lookupDeclaredStringIntrinsic(expr.Call.Name.Text, r.declaredString != nil && r.declaredString.runtime); ok {
 			return checkStringIntrinsic(r, proc, item, expr, e)
 		}
 		if local, ok := precedingArrayLocal(proc, item, expr.Call.Name.Text); ok {
