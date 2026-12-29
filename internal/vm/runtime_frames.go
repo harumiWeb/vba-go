@@ -56,7 +56,7 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 	}
 	parentSlots := v.slots
 	parentCells := v.cells
-	parentDepth := v.depth
+	parentDepth, parentDoubleEntry := v.depth, v.doubleEntry
 	parentArrays := v.arrays
 	parentDynamicArrays := v.dynamicArrays
 	parentResult, parentHasResult, parentResultSpan := v.result, v.hasResult, v.resultSpan
@@ -79,6 +79,8 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 	v.dynamicArrays = makeDynamicArrays(procedure.DynamicArrays)
 	v.cells = makeCells(frame)
 	v.depth = depth + 1
+	v.doubleEntry = doubleEntry && len(frame) == 3 && len(procedure.Arrays) == 0 &&
+		len(procedure.DynamicArrays) == 0 && (len(procedure.ByRef) == 0 || len(procedure.ByRef) == 2)
 	v.result, v.hasResult, v.resultSpan = procedure.Result, true, source.Span{}
 	exit, err := v.execute(procedure.Code)
 	result, resultOK := v.readSlot(procedure.Result)
@@ -90,7 +92,7 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 	v.arrays = parentArrays
 	v.dynamicArrays = parentDynamicArrays
 	v.cells = parentCells
-	v.depth = parentDepth
+	v.depth, v.doubleEntry = parentDepth, parentDoubleEntry
 	v.result, v.hasResult, v.resultSpan = parentResult, parentHasResult, parentResultSpan
 	if err != nil {
 		return Value{}, err

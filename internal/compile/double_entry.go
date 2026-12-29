@@ -118,14 +118,22 @@ func doubleFormal(proc syntax.Item, use syntax.Atom) (syntax.Item, bool) {
 }
 
 func doubleResultRHS(proc, stmt syntax.Item) *syntax.Expression {
-	if !directScalarAssignment(stmt) || stmt.Expression != nil || !strings.EqualFold(stmt.Name.Text, proc.Name.Text) {
+	if !directScalarAssignment(stmt) || !strings.EqualFold(stmt.Name.Text, proc.Name.Text) ||
+		!reflect.DeepEqual(stmt, syntax.Item{Kind: stmt.Kind, Grammar: stmt.Grammar, Span: stmt.Span,
+			Name: stmt.Name, Value: stmt.Value, Arithmetic: stmt.Arithmetic, Expression: stmt.Expression}) {
 		return nil
 	}
 	switch stmt.Kind {
 	case syntax.ArithmeticAssignment:
-		return stmt.Arithmetic
+		if stmt.Expression == nil {
+			return stmt.Arithmetic
+		}
+	case syntax.ValueAssignment:
+		if stmt.Arithmetic == nil && stmt.Expression != nil {
+			return &syntax.Expression{Kind: syntax.FunctionCallExpression, Site: stmt.Value, Call: stmt.Expression}
+		}
 	case syntax.Assignment:
-		if stmt.LiteralKind == 0 && stmt.Arithmetic == nil && syntax.IsPlainIdentifier(stmt.Value.Text) {
+		if stmt.Expression == nil && stmt.Arithmetic == nil && syntax.IsPlainIdentifier(stmt.Value.Text) {
 			return &syntax.Expression{Kind: syntax.NameExpression, Site: stmt.Value}
 		}
 	}
@@ -144,9 +152,15 @@ func matchesDoubleAssignment(proc, stmt syntax.Item, fact *ValueAssignment, actu
 	}
 	src := proc.Span.Source()
 	lo, hi := stmt.Span.Bounds()
-	_, afterName := stmt.Name.Span.Bounds()
+	nameStart, afterName := stmt.Name.Span.Bounds()
 	if stmt.Span.Source() != src || !longLocalToken(src, stmt.Name, lo, hi) ||
 		!longLocalToken(src, stmt.Value, afterName, hi) {
+		return false
+	}
+	start, end := stmt.Value.Span.Bounds()
+	prefix := strings.TrimSpace(src.Text()[lo:nameStart])
+	if (prefix != "" && !(stmt.Grammar == "let_statement" && strings.EqualFold(prefix, "Let"))) ||
+		strings.TrimSpace(src.Text()[afterName:start]) != "=" || strings.TrimSpace(src.Text()[end:hi]) != "" {
 		return false
 	}
 	var value *boundValue
@@ -158,8 +172,7 @@ func matchesDoubleAssignment(proc, stmt syntax.Item, fact *ValueAssignment, actu
 		}
 		value = &actual.value
 	}
-	start, end := stmt.Value.Span.Bounds()
-	return sourceDoubleExpressionType(proc, raw, fact.expression, value, start, end) == "Double"
+	return sourceDoubleExpressionType(proc, raw, fact.expression, value, start, end, stmt.Expression != nil, true) == "Double"
 }
 
 // The runtime entry uses the Integer/Double portion of MS-VBAL 5.6.9.3
@@ -178,29 +191,38 @@ func doubleEntryBinaryType(operator, left, right string) string {
 // Derive each type and conversion from raw syntax in postorder. Every
 // recursive edge must fit a strictly smaller source range, so checked or
 // Bound cycles fail before conversion to Bound or lowering can follow them.
-func sourceDoubleExpressionType(proc syntax.Item, r *syntax.Expression, c *checkedExpression, v *boundValue, start, end int) string {
+func sourceDoubleExpressionType(proc syntax.Item, r *syntax.Expression, c *checkedExpression, v *boundValue, start, end int, directCall, allowRound bool) string {
 	src := proc.Span.Source()
-	if r == nil || c == nil || !longLocalToken(src, r.Site, start, end) || r.Call != nil ||
-		r.Qualifier != (syntax.Atom{}) || r.Member != (syntax.Atom{}) || r.ArrayIndices != nil ||
+	if r == nil || c == nil || !longLocalToken(src, r.Site, start, end) ||
+		r.Qualifier != (syntax.Atom{}) || r.Member != (syntax.Atom{}) ||
 		c.kind != r.Kind || c.site != r.Site || c.operator != r.Operator ||
 		c.result != (boundID{}) || c.stringComparison != "" || c.operandType != "" || c.operand != nil ||
-		c.call != nil || c.intrinsic != intrinsic.Invalid || c.arguments != nil || c.array != nil || c.arrayBound != nil {
+		c.call != nil || c.array != nil || c.arrayBound != nil {
 		return ""
 	}
 	if v != nil && (v.site != r.Site || v.call != nil || v.unary != nil ||
-		v.unarySpan.HasLocation() || v.array != nil || v.intrinsic != intrinsic.Invalid ||
-		v.arguments != nil || v.arrayBound || v.arrayBoundUpper || v.arrayBoundVariant ||
+		v.unarySpan.HasLocation() || v.array != nil || v.arrayBound || v.arrayBoundUpper || v.arrayBoundVariant ||
 		(v.group != nil) != (r.Kind == syntax.GroupExpression) || (v.binary != nil) != (r.Kind == syntax.BinaryExpression)) {
 		return ""
 	}
 
 	lo, hi := r.Site.Span.Bounds()
+	if strings.TrimSpace(src.Text()[start:lo]) != "" || strings.TrimSpace(src.Text()[hi:end]) != "" {
+		return ""
+	}
+	if r.Kind == syntax.FunctionCallExpression && allowRound {
+		return sourceDoubleRoundType(proc, r, c, v, directCall)
+	}
+	if !validDoubleRawOperand(r) || c.intrinsic != intrinsic.Invalid || c.arguments != nil ||
+		v != nil && (v.intrinsic != intrinsic.Invalid || v.arguments != nil) {
+		return ""
+	}
 	var typ string
 	var declaration syntax.Atom
 	var id boundID
 	switch r.Kind {
 	case syntax.NameExpression, syntax.NumberExpression:
-		if r.Operator != (syntax.Atom{}) || r.Left != nil || r.Right != nil || c.left != nil || c.right != nil {
+		if c.left != nil || c.right != nil {
 			return ""
 		}
 		if r.Kind == syntax.NameExpression {
@@ -215,29 +237,18 @@ func sourceDoubleExpressionType(proc syntax.Item, r *syntax.Expression, c *check
 			if _, ok := smallInteger(r.Site.Text); !ok {
 				return ""
 			}
-			// Bounds end at the surrounding operator, parenthesis or RHS.
-			// Any immediate neighbor inside those bounds must separate tokens.
-			text := src.Text()
-			if (lo > start && !strings.ContainsRune(" \t\r\n", rune(text[lo-1]))) ||
-				(hi < end && !strings.ContainsRune(" \t\r\n", rune(text[hi]))) {
-				return ""
-			}
 			typ = "Integer"
 		}
 	case syntax.GroupExpression:
-		if hi-lo < 3 || src.Text()[lo] != '(' || src.Text()[hi-1] != ')' || r.Operator != (syntax.Atom{}) ||
-			r.Right != nil || c.right != nil {
+		if c.right != nil {
 			return ""
 		}
 		var child *boundValue
 		if v != nil {
 			child = v.group
 		}
-		typ = sourceDoubleExpressionType(proc, r.Left, c.left, child, lo+1, hi-1)
+		typ = sourceDoubleExpressionType(proc, r.Left, c.left, child, lo+1, hi-1, false, allowRound)
 	case syntax.BinaryExpression:
-		if !longLocalToken(src, r.Operator, lo, hi) {
-			return ""
-		}
 		var left, right *boundValue
 		if v != nil {
 			if v.binary.operator != r.Operator || v.binary.stringComparison != "" {
@@ -246,8 +257,8 @@ func sourceDoubleExpressionType(proc syntax.Item, r *syntax.Expression, c *check
 			left, right = &v.binary.left, &v.binary.right
 		}
 		opStart, opEnd := r.Operator.Span.Bounds()
-		leftType := sourceDoubleExpressionType(proc, r.Left, c.left, left, lo, opStart)
-		rightType := sourceDoubleExpressionType(proc, r.Right, c.right, right, opEnd, hi)
+		leftType := sourceDoubleExpressionType(proc, r.Left, c.left, left, lo, opStart, false, allowRound)
+		rightType := sourceDoubleExpressionType(proc, r.Right, c.right, right, opEnd, hi, false, allowRound)
 		typ = doubleEntryBinaryType(r.Operator.Text, leftType, rightType)
 		if v != nil && (v.binary.leftConversion != (letConversion{leftType, typ}) ||
 			v.binary.rightConversion != (letConversion{rightType, typ})) {
@@ -260,6 +271,39 @@ func sourceDoubleExpressionType(proc syntax.Item, r *syntax.Expression, c *check
 		return ""
 	}
 	return typ
+}
+
+// Check the node's allowed branches and both shrinking child ranges before
+// following either edge. A group marks an explicit change in association.
+func validDoubleRawOperand(e *syntax.Expression) bool {
+	if e.Call != nil || e.ArrayIndices != nil || e.Qualifier != (syntax.Atom{}) || e.Member != (syntax.Atom{}) {
+		return false
+	}
+	src := e.Site.Span.Source()
+	lo, hi := e.Site.Span.Bounds()
+	fits := func(child *syntax.Expression, start, end int) bool {
+		return child != nil && longLocalToken(src, child.Site, start, end)
+	}
+	switch e.Kind {
+	case syntax.NameExpression, syntax.NumberExpression:
+		return e.Operator == (syntax.Atom{}) && e.Left == nil && e.Right == nil
+	case syntax.GroupExpression:
+		return e.Operator == (syntax.Atom{}) && e.Right == nil && hi-lo >= 3 &&
+			src.Text()[lo] == '(' && src.Text()[hi-1] == ')' && fits(e.Left, lo+1, hi-1)
+	case syntax.BinaryExpression:
+		operator := e.Operator.Text
+		start, end := e.Operator.Span.Bounds()
+		if (operator != "+" && operator != "*") || !longLocalToken(src, e.Operator, lo+1, hi-1) ||
+			!fits(e.Left, lo, start) || !fits(e.Right, end, hi) {
+			return false
+		}
+		// In the pinned syntax, multiplication binds tighter, with both
+		// operators left-associative when no group interrupts them.
+		return (e.Left.Kind != syntax.BinaryExpression || operator != "*" || e.Left.Operator.Text != "+") &&
+			(e.Right.Kind != syntax.BinaryExpression || operator == "+" && e.Right.Operator.Text == "*")
+	default:
+		return false
+	}
 }
 
 func (m *boundModule) validateDoubleEntry(proc *boundProcedure, isCallee bool) (bool, error) {

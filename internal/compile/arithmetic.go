@@ -45,7 +45,7 @@ type checkedArrayElement struct {
 }
 
 func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position directStatementPosition, path []resultArithmeticBranch, doubleEntry bool) {
-	if groupedStringLiteral(item.Arithmetic) && !r.noteDeclaredStringExpression(proc, item.Value.Span) {
+	if !doubleEntry && groupedStringLiteral(item.Arithmetic) && !r.noteDeclaredStringExpression(proc, item.Value.Span) {
 		r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", item.Span, "A grouped String literal requires a closed declared String function")
 		return
 	}
@@ -148,6 +148,7 @@ const (
 	stringResultLeaf
 	stringChainRoot
 	doubleEntryOperand
+	doubleRoundOperand
 )
 
 // Only an independently proved chain permits a second binary node, on the left.
@@ -167,8 +168,12 @@ func (mode resultReadMode) children(operator string) resultReadMode {
 	return mode.binary(operator)
 }
 
+func (mode resultReadMode) isDouble() bool {
+	return mode == doubleEntryOperand || mode == doubleRoundOperand
+}
+
 func (mode resultReadMode) binary(operator string) resultReadMode {
-	if mode == doubleEntryOperand {
+	if mode.isDouble() {
 		return mode
 	}
 	if mode != noResultRead && (operator == "+" || operator == "-" || operator == "*") {
@@ -195,10 +200,11 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 		r.gapWithReason(diagnostic.Unverified, "compile.arithmetic-unverified", item.Value.Span, "Arithmetic syntax is incomplete")
 		return nil
 	}
-	if mode == doubleEntryOperand {
-		switch expr.Kind {
-		case syntax.NameExpression, syntax.GroupExpression, syntax.BinaryExpression, syntax.NumberExpression:
-		default:
+	if mode.isDouble() {
+		if expr.Kind == syntax.FunctionCallExpression && mode == doubleEntryOperand {
+			return checkDoubleRound(r, proc, item, expr)
+		}
+		if !validDoubleRawOperand(expr) {
 			r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", expr.Site.Span, "Unsupported Double entry operand")
 			return nil
 		}
@@ -220,7 +226,7 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 	case syntax.BooleanExpression:
 		e.typ = "Boolean"
 	case syntax.NameExpression:
-		if mode == doubleEntryOperand {
+		if mode.isDouble() {
 			formal, ok := doubleFormal(proc, expr.Site)
 			if !ok {
 				r.gapWithReason(diagnostic.Unverified, "compile.name-lookup-unverified", expr.Site.Span, "Operand has no unique Double formal binding")
@@ -370,7 +376,7 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 		if e.left == nil || e.right == nil {
 			return nil
 		}
-		if mode == doubleEntryOperand {
+		if mode.isDouble() {
 			e.typ = doubleEntryBinaryType(expr.Operator.Text, e.left.typ, e.right.typ)
 			if e.typ == "" {
 				r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", expr.Site.Span, "Double entry arithmetic is limited to Integer and Double addition and multiplication")

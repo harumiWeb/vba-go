@@ -72,3 +72,22 @@ func TestMidOmittedLengthHasAppendedPrivateID(t *testing.T) {
 		t.Fatalf("Integer start conversion = %+v, %t", conversion, ok)
 	}
 }
+
+func TestRoundDoubleTwoPlacesSignature(t *testing.T) {
+	if _, ok := Lookup("rOuNd"); ok {
+		t.Fatal("Round visible in the general intrinsic catalog")
+	}
+	definition, ok := ByID(RoundDoubleTwoPlaces)
+	if !ok || definition.ID != 17 || definition.Name != "Round" || definition.Arity != 2 ||
+		definition.MinimumArity != 0 || definition.Result != DoubleType || !definition.RuntimeOnly {
+		t.Fatalf("Round definition: %+v, %t", definition, ok)
+	}
+	if !Accepts(definition, 0, "Double") || !AcceptsKind(definition, 0, "Double") ||
+		!Accepts(definition, 1, "Integer") || !AcceptsKind(definition, 1, "Long") ||
+		Accepts(definition, 1, "Long") || AcceptsKind(definition, 1, "Integer") {
+		t.Fatalf("Round argument signature: %+v", definition.Arguments)
+	}
+	if conversion, ok := ConversionFor(definition, 1, "Integer"); !ok || conversion != (Conversion{From: IntegerType, To: LongType}) {
+		t.Fatalf("Round argument conversion: %+v, %t", conversion, ok)
+	}
+}

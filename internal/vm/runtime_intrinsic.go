@@ -28,6 +28,13 @@ func (v *interpreter) evaluateIntrinsic(instruction Instruction, stack []Value) 
 	}
 	var result Value
 	switch definition.ID {
+	case intrinsic.RoundDoubleTwoPlaces:
+		number, places := arguments[0], arguments[1]
+		if !v.doubleEntry || v.depth != 1 || number.Kind != ValueKindDouble ||
+			math.IsNaN(number.Double) || math.IsInf(number.Double, 0) || places.Kind != ValueKindLong || places.Number != 2 {
+			return nil, unsupported("Round requires a Double entry frame and finite Double and Long 2 arguments", instruction.Span)
+		}
+		result = Value{Kind: ValueKindDouble, Double: roundDoubleTwoPlaces(number.Double)}
 	case intrinsic.Len:
 		if arguments[0].Kind != ValueKindString {
 			return nil, unsupported("bytecode Len operand is not String", instruction.Span)
@@ -330,4 +337,34 @@ func (v *interpreter) evaluateIntrinsic(instruction Instruction, stack []Value) 
 		return nil, unsupported("intrinsic result kind does not match its metadata", instruction.Span)
 	}
 	return append(stack, result), nil
+}
+
+// Round the exact binary64 operand to cents, then round back to binary64.
+func roundDoubleTwoPlaces(number float64) float64 {
+	magnitude := math.Abs(number)
+	if magnitude < 0x1p-8 {
+		return math.Copysign(0, number)
+	}
+	// Above this power of two, changing the exact value by at most half
+	// a cent cannot move it to a neighboring Double. The boundary is exact.
+	if magnitude >= 0x1p46 {
+		return number
+	}
+
+	const significandBits = 52
+	bits := math.Float64bits(magnitude)
+	exponent := int(bits>>significandBits) - 1023
+	significand := (bits & (1<<significandBits - 1)) | 1<<significandBits
+	// The scaled significand fits in 60 bits and the shift is in [7,60].
+	scaled := 100 * significand
+	shift := significandBits - exponent
+	cents := scaled >> shift
+	remainder := scaled - (cents << shift)
+	half := uint64(1) << (shift - 1)
+	if remainder > half || remainder == half && cents&1 != 0 {
+		cents++
+	}
+	// The cents count fits within 53 bits, so the division is the only
+	// floating-point rounding in this calculation.
+	return math.Copysign(float64(cents)/100, number)
 }

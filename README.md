@@ -51,6 +51,14 @@ a Double expression. Integer-only operations use Integer arithmetic and can
 overflow. A mixed operation widens the completed Integer operand to Double.
 The CLI writes the Double result as a number.
 
+In this runtime profile, an unqualified and unshadowed `Round(D, 2)` can
+appear anywhere a Double operand is allowed. The first argument is a Double
+expression without another `Round` inside it. The second argument is the
+literal token `2`. The runtime rounds the exact finite binary64 value to the
+nearest cent, uses ties to even, converts the result to Double, and preserves
+the sign of zero. This is a vba-go contract. Microsoft runtime confirmation
+and strict compatibility comparisons for this behavior are both at zero.
+
 ## Scope and evidence
 
 Ordinary compile output retains a project verdict of `indeterminate` whenever

@@ -46,6 +46,13 @@ Integer 同士の演算は Integer で行い、範囲を超えるとオーバー
 混在演算では、Integer 側の計算を終えてから Double に拡張します。
 CLI は Double の結果を数値として出力します。
 
+この実行範囲では、修飾されず同名宣言に隠されていない `Round(D, 2)` を
+Double のオペランドとして使えます。第1引数は別の `Round` を含まない
+Double の式で、第2引数はリテラルトークン `2` です。有限の binary64 値を
+厳密に最寄りの百分の一へ中点偶数丸めし、Double に戻します。ゼロの符号も
+保持します。これは vba-go の実行契約です。この挙動の Microsoft 実行確認と
+strict 比較はともに0件です。
+
 ## 対応範囲と証拠
 
 通常compileはproject/referenceの証拠不足があれば`indeterminate`を残します。
