@@ -9,14 +9,18 @@ import (
 	"github.com/harumiWeb/vba-go/internal/syntax"
 )
 
-func checkDoubleRound(r *Result, proc, item syntax.Item, expr *syntax.Expression) *checkedExpression {
-	direct := item.Expression == expr.Call && item.Value == expr.Site
-	actuals, ok := roundActuals(proc, expr, direct)
+func checkDoubleRound(r *Result, proc, item syntax.Item, expr *syntax.Expression, subtotalTerm bool) *checkedExpression {
+	direct := !subtotalTerm && item.Expression == expr.Call && item.Value == expr.Site
+	actuals, ok := roundActuals(proc, expr, direct, subtotalTerm)
 	if !ok {
 		r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", expr.Site.Span, "Expected unshadowed Round with a Double expression and literal 2")
 		return nil
 	}
-	first := checkArithmeticIn(r, proc, item, actuals[0], doubleRoundOperand)
+	mode := doubleRoundOperand
+	if subtotalTerm {
+		mode = subtotalRoundFactor
+	}
+	first := checkArithmeticIn(r, proc, item, actuals[0], mode)
 	if first == nil {
 		return nil
 	}
@@ -30,7 +34,7 @@ func checkDoubleRound(r *Result, proc, item syntax.Item, expr *syntax.Expression
 	}
 }
 
-func roundActuals(proc syntax.Item, expr *syntax.Expression, direct bool) ([2]*syntax.Expression, bool) {
+func roundActuals(proc syntax.Item, expr *syntax.Expression, direct, subtotalTerm bool) ([2]*syntax.Expression, bool) {
 	var actuals [2]*syntax.Expression
 	call := expr.Call
 	if call == nil || !call.ArgumentsKnown || len(call.Arguments) != len(actuals) ||
@@ -95,7 +99,8 @@ func roundActuals(proc syntax.Item, expr *syntax.Expression, direct bool) ([2]*s
 		}
 		operand = first.Group
 	case operand != nil:
-		if operand.Kind != syntax.BinaryExpression || operand.Site != first.Value {
+		if operand.Site != first.Value ||
+			(operand.Kind != syntax.BinaryExpression && !(subtotalTerm && operand.Kind == syntax.FunctionCallExpression)) {
 			return actuals, false
 		}
 	default:
@@ -130,7 +135,7 @@ func (s doubleSourceScope) roundType(r *syntax.Expression, c *checkedExpression,
 		v != nil && (v.declaration != (boundID{}) || v.typ != "Double" || v.intrinsic != intrinsic.RoundDoubleTwoPlaces || len(v.arguments) != 2) {
 		return ""
 	}
-	actuals, ok := roundActuals(s.procedure, r, direct)
+	actuals, ok := roundActuals(s.procedure, r, direct, false)
 	if !ok {
 		return ""
 	}

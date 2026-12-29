@@ -2,6 +2,7 @@ package compile
 
 import (
 	"reflect"
+	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/intrinsic"
 	"github.com/harumiWeb/vba-go/internal/syntax"
@@ -23,13 +24,22 @@ func subtotalBoundNode(actual, expected boundValue) bool {
 // Each comparison consumes one raw occurrence. Clear only its permitted
 // children before comparing the node's remaining fields, then follow those
 // children in source order. A live subtree never drives the traversal.
-func (v *subtotalVerification) double(raw *syntax.Expression, checked *checkedExpression, bound *boundValue, counter longLocalDeclaration) bool {
-	if checked == nil || v.bound && bound == nil {
+func (v *subtotalVerification) double(raw *syntax.Expression, checked *checkedExpression, bound *boundValue, counter longLocalDeclaration, mode resultReadMode) bool {
+	if raw == nil || checked == nil || v.bound && bound == nil {
+		return false
+	}
+	if mode.allowsSubtotalRound() && raw.Kind == syntax.FunctionCallExpression && raw.Call != nil &&
+		strings.EqualFold(raw.Call.Name.Text, "Round") {
+		return v.roundTerm(raw, checked, bound, counter)
+	}
+	if !mode.validSubtotalOperand(raw) {
 		return false
 	}
 	switch raw.Kind {
 	case syntax.NameExpression:
-		return v.read(raw.Site, v.local(raw.Site), "Double", checked, bound)
+		decl := v.local(raw.Site)
+		return (decl.id.role == boundLocalRole || mode == subtotalRoundFactor && decl.id.role == boundParameterRole) &&
+			v.read(raw.Site, decl, "Double", checked, bound)
 	case syntax.FunctionCallExpression:
 		return v.elementCall(raw, checked, bound, counter, intrinsic.CDbl, "Double")
 	case syntax.GroupExpression:
@@ -46,7 +56,7 @@ func (v *subtotalVerification) double(raw *syntax.Expression, checked *checkedEx
 				return false
 			}
 		}
-		return v.double(raw.Left, checked.left, child, counter)
+		return v.double(raw.Left, checked.left, child, counter, mode)
 	case syntax.BinaryExpression:
 		head := *checked
 		head.left, head.right = nil, nil
@@ -65,10 +75,42 @@ func (v *subtotalVerification) double(raw *syntax.Expression, checked *checkedEx
 			}
 			left, right = &binary.left, &binary.right
 		}
-		return v.double(raw.Left, checked.left, left, counter) && v.double(raw.Right, checked.right, right, counter)
+		childMode := mode.binary(raw.Operator.Text)
+		return v.double(raw.Left, checked.left, left, counter, childMode) &&
+			v.double(raw.Right, checked.right, right, counter, childMode)
 	default:
 		return false
 	}
+}
+
+func (v *subtotalVerification) roundTerm(raw *syntax.Expression, checked *checkedExpression, bound *boundValue, counter longLocalDeclaration) bool {
+	if !mixedVariantFormals(v.procedure) || counter.id.role != boundLocalRole || len(checked.arguments) != 2 {
+		return false
+	}
+	head := *checked
+	head.arguments = nil
+	id := intrinsic.RoundDoubleTwoPlaces
+	if !subtotalCheckedNode(head, checkedExpression{kind: raw.Kind, site: raw.Site, typ: "Double", intrinsic: id}) {
+		return false
+	}
+	var factor, places *boundValue
+	if bound != nil {
+		node := *bound
+		node.arguments = nil
+		if len(bound.arguments) != 2 || !subtotalBoundNode(node, boundValue{site: raw.Site, typ: "Double", intrinsic: id}) {
+			return false
+		}
+		factor, places = &bound.arguments[0], &bound.arguments[1]
+	}
+	actuals, ok := roundActuals(v.procedure, raw, false, true)
+	digits := checked.arguments[1]
+	if !ok || digits == nil || !subtotalCheckedNode(*digits, checkedExpression{kind: syntax.NumberExpression, site: actuals[1].Site, typ: "Integer"}) ||
+		places != nil && !subtotalBoundNode(*places, boundValue{site: actuals[1].Site, typ: "Integer"}) {
+		return false
+	}
+	// Both raw argument views were compared to the same source occurrence by
+	// validSubtotalBody, before either the checked or Bound tree is consulted.
+	return v.double(actuals[0], checked.arguments[0], factor, counter, subtotalRoundFactor)
 }
 
 func (v *subtotalVerification) arrayBound(raw *syntax.Expression, checked *checkedExpression, bound *boundValue, id intrinsic.ID) bool {

@@ -74,6 +74,8 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position direc
 	mode := noResultRead
 	if doubleEntry {
 		mode = doubleEntryOperand
+	} else if r.runtimeVariantSubtotal && !a.FunctionResult {
+		mode = subtotalSumRoot
 	} else if a.FunctionResult && strings.EqualFold(proc.Type.Text, "Long") && !item.Qualifier.Span.HasLocation() && len(item.Indices) == 0 {
 		// resultLocationKnown covers the procedure namespace. A known
 		// module collision independently blocks this new fact (5.3.1).
@@ -150,7 +152,27 @@ const (
 	stringChainRoot
 	doubleEntryOperand
 	doubleRoundOperand
+	subtotalSumRoot
+	subtotalSumTerm
+	subtotalRoundFactor
 )
+
+// The mixed loop and its source verifier share these expression positions.
+// The result expression has its own rules.
+func (mode resultReadMode) isSubtotalUpdate() bool {
+	return mode == subtotalSumRoot || mode == subtotalSumTerm || mode == subtotalRoundFactor
+}
+
+func (mode resultReadMode) subtotalOperator() string {
+	if mode == subtotalRoundFactor {
+		return "*"
+	}
+	return "+"
+}
+
+func (mode resultReadMode) allowsSubtotalRound() bool {
+	return mode == subtotalSumTerm
+}
 
 // Only an independently proved chain permits a second binary node, on the left.
 func (mode resultReadMode) childModes(operator string) (resultReadMode, resultReadMode) {
@@ -174,6 +196,12 @@ func (mode resultReadMode) isDouble() bool {
 }
 
 func (mode resultReadMode) binary(operator string) resultReadMode {
+	if mode.isSubtotalUpdate() && operator == mode.subtotalOperator() {
+		if mode == subtotalRoundFactor {
+			return mode
+		}
+		return subtotalSumTerm
+	}
 	if mode.isDouble() {
 		return mode
 	}
@@ -201,9 +229,19 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 		r.gapWithReason(diagnostic.Unverified, "compile.arithmetic-unverified", item.Value.Span, "Arithmetic syntax is incomplete")
 		return nil
 	}
+	if mode.isSubtotalUpdate() {
+		switch {
+		case expr.Kind == syntax.FunctionCallExpression && mode.allowsSubtotalRound() &&
+			expr.Call != nil && strings.EqualFold(expr.Call.Name.Text, "Round") && mixedVariantFormals(proc):
+			return checkDoubleRound(r, proc, item, expr, true)
+		case !mode.validSubtotalOperand(expr):
+			r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", expr.Site.Span, "Unsupported Double subtotal operand")
+			return nil
+		}
+	}
 	if mode.isDouble() {
 		if expr.Kind == syntax.FunctionCallExpression && mode == doubleEntryOperand {
-			return checkDoubleRound(r, proc, item, expr)
+			return checkDoubleRound(r, proc, item, expr, false)
 		}
 		if !validDoubleRawOperand(expr) {
 			r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", expr.Site.Span, "Unsupported Double entry operand")
@@ -227,10 +265,12 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 	case syntax.BooleanExpression:
 		e.typ = "Boolean"
 	case syntax.NameExpression:
-		if mode.isDouble() {
-			if formal, ok := doubleFormal(proc, expr.Site); ok {
-				e.typ, e.declaration = "Double", formal.Name
-				return e
+		if mode.isDouble() || mode.isSubtotalUpdate() {
+			if mode.isDouble() || mode == subtotalRoundFactor {
+				if formal, ok := doubleFormal(proc, expr.Site); ok {
+					e.typ, e.declaration = "Double", formal.Name
+					return e
+				}
 			}
 			if r.runtimeVariantSubtotal {
 				if local, ok := precedingDoubleLocal(proc, item, expr.Site.Text); ok {

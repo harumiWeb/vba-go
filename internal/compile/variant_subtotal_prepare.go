@@ -218,7 +218,7 @@ func (v *subtotalVerification) assignmentAt(item syntax.Item, bound *boundAssign
 	if item.Kind == syntax.Assignment {
 		return v.read(item.Value, v.local(item.Value), "Double", fact.expression, value)
 	}
-	return v.double(item.Arithmetic, fact.expression, value, counter)
+	return v.double(item.Arithmetic, fact.expression, value, counter, subtotalSumRoot)
 }
 
 func (v *subtotalVerification) loopAt(item syntax.Item, bound *boundFor) bool {

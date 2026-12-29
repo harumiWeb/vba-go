@@ -108,23 +108,49 @@ func (f externalSubtotalFrame) doubleLoad(in Instruction) bool {
 type subtotalStackKind uint8
 
 const (
-	subtotalVariant subtotalStackKind = iota + 1
-	subtotalDouble
+	subtotalVariant     subtotalStackKind = iota + 1
+	subtotalPlainDouble                   // A local or indexed CDbl: both a sum term and a factor.
+	subtotalFactor                        // A rate or product: usable only inside Round.
+	subtotalRoundTerm                     // Usable in a sum, never as an unrounded factor.
 	subtotalBoolean
-	subtotalSum // Double produced by Add, as required at the root of an update.
+	subtotalSum
+	subtotalIntegerTwo
+	subtotalLongTwo
 )
 
+func (kind subtotalStackKind) sumTerm() bool {
+	return kind == subtotalPlainDouble || kind == subtotalRoundTerm || kind == subtotalSum
+}
+
+func (kind subtotalStackKind) roundFactor() bool {
+	return kind == subtotalPlainDouble || kind == subtotalFactor
+}
+
+type subtotalOperand struct {
+	kind      subtotalStackKind
+	converted bool
+}
+
 func (f externalSubtotalFrame) expression(code []Instruction, counter *Location, result subtotalStackKind) bool {
-	stack := make([]subtotalStackKind, 0, 4)
+	allowRound := f.rate != nil && counter != nil && result == subtotalSum
+	stack := make([]subtotalOperand, 0, 4)
+	rounded, exactDoubleEdges := false, true
 	for _, in := range code {
 		in.Span = source.Span{}
 		top := len(stack) - 1
 		switch in.Op {
 		case LoadDouble:
-			if (f.rate != nil && in.Location == *f.rate) || !f.doubleLoad(in) {
+			if !f.doubleLoad(in) {
 				return false
 			}
-			stack = append(stack, subtotalDouble)
+			kind := subtotalPlainDouble
+			if f.rate != nil && in.Location == *f.rate {
+				if !allowRound {
+					return false
+				}
+				kind = subtotalFactor
+			}
+			stack = append(stack, subtotalOperand{kind: kind})
 		case LoadArrayValueVariant:
 			index := in.Value
 			in.Value = nil
@@ -132,37 +158,75 @@ func (f externalSubtotalFrame) expression(code []Instruction, counter *Location,
 				!subtotalLeafCode(index, Instruction{Op: LoadLong, Location: *counter, Type: "Long"}) {
 				return false
 			}
-			stack = append(stack, subtotalVariant)
+			stack = append(stack, subtotalOperand{kind: subtotalVariant})
+		case PushInteger:
+			if !allowRound || !reflect.DeepEqual(in, Instruction{Op: PushInteger, Integer: 2, Type: "Integer"}) {
+				return false
+			}
+			stack = append(stack, subtotalOperand{kind: subtotalIntegerTwo})
 		case CallIntrinsic:
-			if top < 0 || stack[top] != subtotalVariant || !reflect.DeepEqual(in, Instruction{Op: CallIntrinsic, Intrinsic: in.Intrinsic}) {
+			if top < 0 || !reflect.DeepEqual(in, Instruction{Op: CallIntrinsic, Intrinsic: in.Intrinsic}) {
+				return false
+			}
+			if in.Intrinsic == intrinsic.RoundDoubleTwoPlaces {
+				if !allowRound || top < 1 || stack[top].kind != subtotalLongTwo ||
+					!stack[top-1].kind.roundFactor() || stack[top-1].converted {
+					return false
+				}
+				rounded = true
+				stack = stack[:top]
+				stack[top-1] = subtotalOperand{kind: subtotalRoundTerm}
+				continue
+			}
+			if stack[top].kind != subtotalVariant {
 				return false
 			}
 			switch in.Intrinsic {
 			case intrinsic.IsNumeric:
-				stack[top] = subtotalBoolean
+				stack[top].kind = subtotalBoolean
 			case intrinsic.CDbl:
-				stack[top] = subtotalDouble
+				stack[top].kind = subtotalPlainDouble
 			default:
 				return false
 			}
 		case Convert:
-			if top < 0 || !subtotalDoubleType(stack[top]) || !reflect.DeepEqual(in, Instruction{Op: Convert, From: "Double", To: "Double"}) {
+			if top < 0 || !reflect.DeepEqual(in, Instruction{Op: Convert, From: in.From, To: in.To}) {
 				return false
 			}
-		case Add:
-			if top < 1 || !subtotalDoubleType(stack[top]) || !subtotalDoubleType(stack[top-1]) ||
-				!reflect.DeepEqual(in, Instruction{Op: Add, Type: "Double"}) {
+			operand := &stack[top]
+			switch {
+			case in.From == "Integer" && in.To == "Long" && operand.kind == subtotalIntegerTwo:
+				operand.kind = subtotalLongTwo
+			case in.From == "Double" && in.To == "Double" && (operand.kind.sumTerm() || operand.kind.roundFactor()):
+				exactDoubleEdges = exactDoubleEdges && !operand.converted
+				operand.converted = true
+			default:
 				return false
+			}
+		case Add, Multiply:
+			if top < 1 || !reflect.DeepEqual(in, Instruction{Op: in.Op, Type: "Double"}) {
+				return false
+			}
+			left, right := stack[top-1], stack[top]
+			exactDoubleEdges = exactDoubleEdges && left.converted && right.converted
+			kind := subtotalSum
+			if in.Op == Add {
+				if !left.kind.sumTerm() || !right.kind.sumTerm() {
+					return false
+				}
+			} else {
+				if !allowRound || !left.kind.roundFactor() || !right.kind.roundFactor() {
+					return false
+				}
+				kind = subtotalFactor
 			}
 			stack = stack[:top]
-			stack[top-1] = subtotalSum
+			stack[top-1] = subtotalOperand{kind: kind}
 		default:
 			return false
 		}
 	}
-	return len(stack) == 1 && stack[0] == result
-}
-
-func subtotalDoubleType(kind subtotalStackKind) bool {
-	return kind == subtotalDouble || kind == subtotalSum
+	// Existing unrounded programs keep their identity-conversion contract.
+	return len(stack) == 1 && stack[0].kind == result &&
+		(!rounded || exactDoubleEdges && !stack[0].converted)
 }

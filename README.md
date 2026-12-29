@@ -106,6 +106,39 @@ This prints `33`.
 To apply a discount, assign `Round(total * (1 - rate), 2)` in the same
 top-level result position. The subtotal loop still adds selected row values.
 
+Inside the mixed entry's array For loop, a Double local update can add
+`Round(P, 2)` on either side of the sum, including in either arm of its
+existing `If`. The first argument can be a single Double local, the rate,
+or `CDbl` of the current element, or a grouped product of those factors.
+Independent rounded terms can appear in the same sum. The update must have
+addition at its root after removing outer parentheses. Direct local stores
+of `Round`, nested `Round`, and rate reads or products outside a rounded term
+are rejected in local updates. This rule requires the mixed signature.
+
+Save the following as `LineFees.bas` to round each numeric line fee before
+adding it.
+
+~~~vb
+Option Explicit
+Public Function LineFees(ByVal amounts As Variant, ByVal rate As Double) As Double
+    Dim i As Long
+    Dim fees As Double
+    For i = LBound(amounts) To UBound(amounts)
+        If IsNumeric(amounts(i)) Then
+            fees = fees + Round(CDbl(amounts(i)) * rate, 2)
+        End If
+    Next i
+    LineFees = fees
+End Function
+~~~
+
+~~~sh
+vba run LineFees.bas --entry LineFees --args '[{"type":"Variant","subtype":"Variant()","lower":1,"values":[{"type":"Long","value":1},{"type":"String","value":"n/a"},{"type":"Double","value":1}]},{"type":"Double","value":0.125}]'
+~~~
+
+This prints `0.24`. Each of the two numeric rows produces 0.125 and rounds
+to 0.12 before addition. Rounding the subtotal once produces 0.25.
+
 In a two-Double entry or the Variant/Double result expression above, an
 unqualified and unshadowed `Round(D, 2)` can appear anywhere a Double operand
 is allowed. The first argument is a Double

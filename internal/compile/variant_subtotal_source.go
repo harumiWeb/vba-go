@@ -9,18 +9,21 @@ import (
 )
 
 type subtotalScope struct {
-	src    source.Snapshot
-	array  string
-	result string
-	names  map[string]string
-	mixed  bool
+	src         source.Snapshot
+	procedure   syntax.Item
+	array, rate string
+	names       map[string]string
 }
 
 func validSubtotalBody(proc syntax.Item) bool {
-	scope := subtotalScope{proc.Span.Source(), proc.Parameters[0].Name.Text, proc.Name.Text, map[string]string{}, mixedVariantFormals(proc)}
-	reserved := []string{scope.array, scope.result}
-	if scope.mixed {
-		reserved = append(reserved, proc.Parameters[1].Name.Text)
+	scope := subtotalScope{
+		src: proc.Span.Source(), procedure: proc, array: proc.Parameters[0].Name.Text,
+		names: map[string]string{},
+	}
+	reserved := []string{scope.array, proc.Name.Text}
+	if mixedVariantFormals(proc) {
+		scope.rate = proc.Parameters[1].Name.Text
+		reserved = append(reserved, scope.rate)
 	}
 	for _, name := range reserved {
 		key := strings.ToLower(name)
@@ -56,7 +59,7 @@ func validSubtotalBody(proc syntax.Item) bool {
 	resultAssigned := false
 	for _, item := range body {
 		resultAssigned = resultAssigned || strings.EqualFold(item.Name.Text, proc.Name.Text) &&
-			(scope.mixed && doubleResultRHS(proc, item) != nil || !scope.mixed && item.Kind == syntax.Assignment)
+			(scope.rate != "" && doubleResultRHS(proc, item) != nil || scope.rate == "" && item.Kind == syntax.Assignment)
 	}
 	return resultAssigned && scope.statements(body, header, tail, "", false)
 }
@@ -157,21 +160,36 @@ func (s subtotalScope) assignment(item syntax.Item, lo, hi int, counter string) 
 		!subtotalWords(text[lo:ns], variantLetPrefix(item.Grammar)) || strings.TrimSpace(text[ne:vs]) != "=" {
 		return false
 	}
-	if strings.EqualFold(item.Name.Text, s.result) {
+	if strings.EqualFold(item.Name.Text, s.procedure.Name.Text) {
 		if counter != "" {
 			return false
 		}
-		if s.mixed {
+		if s.rate != "" {
 			// The common Double checker and source verifier own result operands.
 			return item.Kind == syntax.Assignment || item.Kind == syntax.ArithmeticAssignment || item.Kind == syntax.ValueAssignment
 		}
 		return item.Kind == syntax.Assignment && s.names[strings.ToLower(item.Value.Text)] == "Double"
 	}
 	return item.Kind == syntax.ArithmeticAssignment && s.names[strings.ToLower(item.Name.Text)] == "Double" && item.Arithmetic != nil &&
-		item.Arithmetic.Site == item.Value && s.doubleExpression(item.Arithmetic, vs-1, ve+1, counter, true)
+		item.Arithmetic.Site == item.Value && s.doubleExpression(item.Arithmetic, vs-1, ve+1, counter, subtotalSumRoot)
 }
 
-func (s subtotalScope) doubleExpression(e *syntax.Expression, parentStart, parentEnd int, counter string, requireSum bool) bool {
+func (mode resultReadMode) validSubtotalOperand(e *syntax.Expression) bool {
+	switch e.Kind {
+	case syntax.NameExpression:
+		return mode != subtotalSumRoot && validDoubleRawOperand(e)
+	case syntax.FunctionCallExpression:
+		return mode != subtotalSumRoot && e.Call != nil && strings.EqualFold(e.Call.Name.Text, "CDbl")
+	case syntax.GroupExpression:
+		return validDoubleRawOperand(e)
+	case syntax.BinaryExpression:
+		return e.Operator.Text == mode.subtotalOperator() && validDoubleRawOperand(e)
+	default:
+		return false
+	}
+}
+
+func (s subtotalScope) doubleExpression(e *syntax.Expression, parentStart, parentEnd int, counter string, mode resultReadMode) bool {
 	if e == nil {
 		return false
 	}
@@ -180,32 +198,33 @@ func (s subtotalScope) doubleExpression(e *syntax.Expression, parentStart, paren
 		!longLocalToken(s.src, e.Site, lo, hi) {
 		return false
 	}
-	switch e.Kind {
-	case syntax.NameExpression:
-		return !requireSum && s.names[strings.ToLower(e.Site.Text)] == "Double"
-	case syntax.FunctionCallExpression:
-		return !requireSum && counter != "" && s.elementCall(e, "CDbl", counter)
-	case syntax.GroupExpression:
-		if e.Left == nil || !s.doubleExpression(e.Left, lo, hi, counter, requireSum) {
-			return false
-		}
-		start, end := e.Left.Site.Span.Bounds()
-		text := s.src.Text()
-		return strings.TrimSpace(text[lo:start]) == "(" && strings.TrimSpace(text[end:hi]) == ")"
-	case syntax.BinaryExpression:
-		if e.Operator.Text != "+" || e.Left == nil || e.Right == nil ||
-			!longLocalToken(s.src, e.Operator, lo, hi) {
-			return false
-		}
-		os, oe := e.Operator.Span.Bounds()
-		_, leftEnd := e.Left.Site.Span.Bounds()
-		rightStart, _ := e.Right.Site.Span.Bounds()
-		return leftEnd <= os && oe <= rightStart &&
-			s.doubleExpression(e.Left, lo, hi, counter, false) &&
-			s.doubleExpression(e.Right, lo, hi, counter, false)
-	default:
+	if mode.allowsSubtotalRound() && s.rate != "" && counter != "" && e.Kind == syntax.FunctionCallExpression &&
+		e.Call != nil && strings.EqualFold(e.Call.Name.Text, "Round") {
+		actuals, ok := roundActuals(s.procedure, e, false, true)
+		return ok && s.doubleExpression(actuals[0], lo, hi, counter, subtotalRoundFactor) &&
+			sameSubtotalSyntax(e.ArrayIndices[0], actuals[0]) &&
+			subtotalLeaf(e.ArrayIndices[1], syntax.NumberExpression, actuals[1].Site, false)
+	}
+	if !mode.validSubtotalOperand(e) {
 		return false
 	}
+	switch e.Kind {
+	case syntax.NameExpression:
+		return s.names[strings.ToLower(e.Site.Text)] == "Double" ||
+			mode == subtotalRoundFactor && strings.EqualFold(e.Site.Text, s.rate)
+	case syntax.FunctionCallExpression:
+		return counter != "" && s.elementCall(e, "CDbl", counter) &&
+			(mode != subtotalRoundFactor || len(e.ArrayIndices) == 1 &&
+				sameSubtotalSyntax(e.ArrayIndices[0], e.Call.Arguments[0].Expression))
+	case syntax.GroupExpression:
+		return s.doubleExpression(e.Left, lo, hi, counter, mode)
+	case syntax.BinaryExpression:
+		os, oe := e.Operator.Span.Bounds()
+		childMode := mode.binary(e.Operator.Text)
+		return s.doubleExpression(e.Left, lo, os, counter, childMode) &&
+			s.doubleExpression(e.Right, oe, hi, counter, childMode)
+	}
+	return false
 }
 
 func (s subtotalScope) call(e *syntax.Expression, name string) *syntax.Item {

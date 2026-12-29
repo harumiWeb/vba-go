@@ -91,6 +91,36 @@ Public Function では、上記の小計処理を最上位の結果式と組み�
 vba run CalculateTotal.bas --entry CalculateTotal --args '[{"type":"Variant","subtype":"Variant()","lower":0,"values":[{"type":"Long","value":10},{"type":"String","value":"20"},{"type":"String","value":"x"}]},{"type":"Double","value":0.1}]'
 ```
 
+混在署名の配列 For ループでは、既存の `If` の各腕も含めて、Double 局所変数を
+更新する和の左右に `Round(P, 2)` を置けます。第1引数には Double 局所変数、
+率、現カウンターが指す同じ配列要素の `CDbl` を一つだけ指定するか、これらを
+括弧と乗算で組み合わせます。同じ和に独立した丸め項を複数置けます。外側の括弧を
+除いた更新式の根は加算です。局所変数への Round の直接代入、Round の入れ子、
+丸め項の外の率参照や積は局所更新では受け付けません。この規則には混在署名が必要です。
+
+数値の明細ごとに手数料を丸めてから加算する例を `LineFees.bas` に保存します。
+
+~~~vb
+Option Explicit
+Public Function LineFees(ByVal amounts As Variant, ByVal rate As Double) As Double
+    Dim i As Long
+    Dim fees As Double
+    For i = LBound(amounts) To UBound(amounts)
+        If IsNumeric(amounts(i)) Then
+            fees = fees + Round(CDbl(amounts(i)) * rate, 2)
+        End If
+    Next i
+    LineFees = fees
+End Function
+~~~
+
+~~~sh
+vba run LineFees.bas --entry LineFees --args '[{"type":"Variant","subtype":"Variant()","lower":1,"values":[{"type":"Long","value":1},{"type":"String","value":"n/a"},{"type":"Double","value":1}]},{"type":"Double","value":0.125}]'
+~~~
+
+出力は `0.24` です。2件の数値行がそれぞれ 0.125 になり、0.12 に丸められてから
+加算されます。集計後に一度だけ丸めると 0.25 になります。
+
 Double 引数が二つの実行入口と上記の Variant/Double の結果式では、
 修飾されず同名宣言に隠されていない `Round(D, 2)` を Double のオペランドとして使えます。第1引数は別の `Round` を含まない
 Double の式で、第2引数はリテラルトークン `2` です。有限の binary64 値を
