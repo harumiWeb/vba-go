@@ -242,10 +242,11 @@ Direct assignments can compose literals, declared reads, parentheses, `&`,
 values at the call site. Project-wide checks and locale-specific casing remain
 outside this execution profile.
 
-In the runtime entry, the same declared String function can use `Left$` within
-an argument of `UCase$`. `Left$` takes a supported String expression followed
-by one positional unsigned decimal Integer token from 0 through 32767.
-`UCase$` processes only the selected prefix, measured in UTF-16 units.
+In the runtime entry, the same declared String function can use `Left$` and
+`Right$` within an argument of `UCase$`. Each takes a supported String expression
+and one positional unsigned ASCII decimal Integer token from 0 through 32767.
+`Left$` selects a prefix and `Right$` selects a suffix in UTF-16 units.
+`UCase$` processes the resulting argument, including any concatenated pieces.
 This composition is available with or without `Option Explicit` and applies
 only to runtime checking of this declared String profile.
 
@@ -259,7 +260,11 @@ End Function
 vba run RegionCode.bas --entry RegionCode --args '["  jp-042  "]'
 ```
 
-The command prints `"JP"`.
+The command prints `"JP"`. The
+[OrderTail example](internal/compile/testdata/order-tail.bas) uses `Right$` to
+turn `"  po-7az  "` into `"7AZ"`. The
+[RouteKey example](internal/compile/testdata/route-key.bas) combines both
+selections to turn `"  jp-042-b7x  "` into `"JP-B7X"`.
 
 The finite [named String literal example](internal/compile/testdata/named-string-literal.bas)
 passes one ordinary ungrouped String literal and one pure Long name, both named,

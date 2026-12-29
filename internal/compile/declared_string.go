@@ -412,7 +412,7 @@ func declaredStringOperandFills(src source.Snapshot, raw *syntax.Expression, lo,
 	return strings.Trim(text[lo:start], " \t") == "" && strings.Trim(text[end:hi], " \t") == ""
 }
 
-func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked *checkedExpression, value *boundValue, lo, hi int, withinUppercase, withinPrefix bool) bool {
+func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked *checkedExpression, value *boundValue, lo, hi int, withinUppercase, withinSubstring bool) bool {
 	if raw == nil || checked == nil || checked.kind != raw.Kind || checked.site != raw.Site || checked.operator != raw.Operator ||
 		checked.typ != "String" || checked.result != (boundID{}) || checked.stringComparison != "" || checked.operandType != "" ||
 		checked.call != nil || checked.array != nil || checked.arrayBound != nil || checked.operand != nil ||
@@ -429,20 +429,20 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 		bound = *value
 	}
 	start, end := raw.Site.Span.Bounds()
-	if withinPrefix && (raw.Qualifier != (syntax.Atom{}) || raw.Member != (syntax.Atom{}) ||
+	if withinSubstring && (raw.Qualifier != (syntax.Atom{}) || raw.Member != (syntax.Atom{}) ||
 		raw.Kind != syntax.FunctionCallExpression && (raw.Call != nil || raw.ArrayIndices != nil)) {
 		return false
 	}
 	switch raw.Kind {
 	case syntax.StringExpression:
-		if withinPrefix && (raw.Left != nil || raw.Right != nil || raw.Operator != (syntax.Atom{})) {
+		if withinSubstring && (raw.Left != nil || raw.Right != nil || raw.Operator != (syntax.Atom{})) {
 			return false
 		}
 		if _, ok := decodeStringLiteral(raw.Site.Text); !ok {
 			return false
 		}
 	case syntax.NameExpression:
-		if withinPrefix && (raw.Left != nil || raw.Right != nil || raw.Operator != (syntax.Atom{})) {
+		if withinSubstring && (raw.Left != nil || raw.Right != nil || raw.Operator != (syntax.Atom{})) {
 			return false
 		}
 		leaf.declaration = p.names[strings.ToLower(raw.Site.Text)]
@@ -453,11 +453,11 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 	case syntax.GroupExpression:
 		if !strings.HasPrefix(raw.Site.Text, "(") || !strings.HasSuffix(raw.Site.Text, ")") ||
 			!declaredStringOperandFills(p.procedure.Source(), raw.Left, start+1, end-1) ||
-			withinPrefix && (raw.Right != nil || raw.Operator != (syntax.Atom{})) {
+			withinSubstring && (raw.Right != nil || raw.Operator != (syntax.Atom{})) {
 			return false
 		}
 		if value != nil && bound.group == nil ||
-			!p.matchesExpression(raw.Left, head.left, bound.group, start+1, end-1, withinUppercase, withinPrefix) {
+			!p.matchesExpression(raw.Left, head.left, bound.group, start+1, end-1, withinUppercase, withinSubstring) {
 			return false
 		}
 		head.left, bound.group = nil, nil
@@ -479,7 +479,7 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 			}
 			left, right = &b.left, &b.right
 		}
-		if !p.matchesExpression(raw.Left, head.left, left, start, opStart, withinUppercase, withinPrefix) || !p.matchesExpression(raw.Right, head.right, right, opEnd, end, withinUppercase, withinPrefix) {
+		if !p.matchesExpression(raw.Left, head.left, left, start, opStart, withinUppercase, withinSubstring) || !p.matchesExpression(raw.Right, head.right, right, opEnd, end, withinUppercase, withinSubstring) {
 			return false
 		}
 		head.left, head.right, bound.binary = nil, nil, nil
@@ -494,9 +494,9 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 		if !ok || head.intrinsic != def.ID {
 			return false
 		}
-		prefix := p.runtime && withinUppercase && def.ID == intrinsic.LeftString
+		substringCall := p.runtime && withinUppercase && (def.ID == intrinsic.LeftString || def.ID == intrinsic.RightString)
 		arity := 1
-		if prefix {
+		if substringCall {
 			arity = 2
 		} else if def.ID != intrinsic.TrimString && def.ID != intrinsic.UCaseString {
 			return false
@@ -521,14 +521,14 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 		// The context is passed to its child, never to a sibling or another assignment.
 		verifiedArguments := p.runtime && (withinUppercase || def.ID == intrinsic.UCaseString) &&
 			p.matchesStringCallSource(raw)
-		if (prefix || withinPrefix) && !verifiedArguments {
+		if (substringCall || withinSubstring) && !verifiedArguments {
 			return false
 		}
-		if prefix && !matchesDeclaredStringLength(call.Arguments[1], head.arguments[1], declaredStringOperand(operands, 1)) {
+		if substringCall && !matchesDeclaredStringLength(call.Arguments[1], head.arguments[1], declaredStringOperand(operands, 1)) {
 			return false
 		}
 		if child.Site != arg.Value || !p.matchesExpression(child, head.arguments[0], declaredStringOperand(operands, 0),
-			nameEnd+1, end-1, verifiedArguments, prefix || withinPrefix) {
+			nameEnd+1, end-1, verifiedArguments, substringCall || withinSubstring) {
 			return false
 		}
 		head.intrinsic, head.arguments = intrinsic.Invalid, nil

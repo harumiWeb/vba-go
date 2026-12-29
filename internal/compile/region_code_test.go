@@ -92,7 +92,6 @@ func TestRegionCodeRuntimeClosure(t *testing.T) {
 		{"result read", "Trim$(raw)", "Trim$(RegionCode)"},
 		{"parameter write", "    RegionCode = ", "    raw = "},
 		{"private helper", "End Function", "End Function\nPrivate Function helper(ByVal x As String) As String\nhelper = x\nEnd Function"},
-		{"right", "Left$", "Right$"},
 		{"mid", "Left$", "Mid$"},
 		{"side trim", "Trim$", "LTrim$"},
 		{"sibling uppercase", "UCase$(Left$(Trim$(raw), 2))", "UCase$(raw) & Left$(Trim$(raw), 2)"},
