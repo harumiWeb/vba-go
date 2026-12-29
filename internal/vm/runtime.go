@@ -565,6 +565,13 @@ func (v *interpreter) evaluate(program []Instruction) (Value, error) {
 			if instruction.From == "Double" && instruction.To == "Double" {
 				continue
 			}
+			if instruction.From == "Integer" && instruction.To == "Double" {
+				if value.Number < math.MinInt16 || value.Number > math.MaxInt16 {
+					return Value{}, overflow("Integer overflow", instruction.Span)
+				}
+				stack[len(stack)-1] = Value{Kind: ValueKindDouble, Double: float64(value.Number)}
+				continue
+			}
 			if instruction.From == "Long" && instruction.To == "Double" {
 				stack[len(stack)-1] = Value{Kind: ValueKindDouble, Double: float64(value.Number)}
 				continue

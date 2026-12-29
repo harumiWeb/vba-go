@@ -16,6 +16,22 @@ Public Function Gross(ByVal amount As Double, ByVal rate As Double) As Double
 End Function
 `
 
+const taxedDoubleSource = `Option Explicit
+Public Function Taxed(ByVal amount As Double, ByVal rate As Double) As Double
+    Taxed = amount * (1 + rate)
+End Function
+`
+
+const annualCostDoubleSource = `Option Explicit
+Public Function AnnualCost(ByVal monthly As Double, ByVal setup As Double) As Double
+    AnnualCost = monthly * 12 + setup
+End Function
+`
+
+func annualCostRHS(rhs string) string {
+	return strings.Replace(annualCostDoubleSource, "monthly * 12 + setup", rhs, 1)
+}
+
 const chargeDoubleSource = `Option Explicit
 Public Function Charge(ByVal x As Double, ByVal y As Double) As Double
     Charge = (y + x) * y
@@ -40,6 +56,13 @@ func TestDoubleEntryExactResults(t *testing.T) {
 		{"G2", grossDoubleSource, "Gross", 12.5, 0.25, 0x402f400000000000},
 		{"G3", grossDoubleSource, "Gross", -8, 0.125, 0xc022000000000000},
 		{"C1", chargeDoubleSource, "Charge", 2, 0.5, 0x3ff4000000000000},
+		{"taxed", taxedDoubleSource, "Taxed", 80, 0.125, 0x4056800000000000},
+		{"taxed-round-before-multiply", taxedDoubleSource, "Taxed", 3, 0x1p-53, 0x4008000000000000},
+		{"annual-cost", annualCostDoubleSource, "AnnualCost", 12.5, 3, 0x4063200000000000},
+		{"max-integer", annualCostRHS("monthly + 32767"), "AnnualCost", 1, 0, 0x40e0000000000000},
+		{"integer-group", annualCostRHS("(2 + 3) * monthly"), "AnnualCost", 1.5, 0, 0x401e000000000000},
+		{"mixed-integer-double", strings.Replace(grossDoubleSource, "(amount * rate)", "(amount * 2)", 1), "Gross", 2, 0.5, 0x4018000000000000},
+		{"left-heavy", annualCostRHS("monthly" + strings.Repeat(" + 1", 12) + " + setup"), "AnnualCost", 1, 2, 0x402e000000000000},
 		{"renamed-composed", strings.NewReplacer("amount + (amount * rate)", "((factor + principal) * ((principal + factor) * factor))",
 			"Gross", "Compute", "amount", "principal", "rate", "factor").Replace(grossDoubleSource),
 			"Compute", 3, 1, 0x4030000000000000},
@@ -65,7 +88,9 @@ func TestDoubleEntryKeepsStaticAndRuntimeBoundaries(t *testing.T) {
 	for _, tc := range []struct{ name, source string }{
 		{"byref", strings.Replace(grossDoubleSource, "ByVal amount", "ByRef amount", 1)},
 		{"undeclared", strings.Replace(grossDoubleSource, "(amount * rate)", "(missing * rate)", 1)},
-		{"mixed-integer-double", strings.Replace(grossDoubleSource, "(amount * rate)", "(amount * 2)", 1)},
+		{"out-of-range-integer", strings.Replace(grossDoubleSource, "(amount * rate)", "(amount * 32768)", 1)},
+		{"integer-result", strings.Replace(grossDoubleSource, "amount + (amount * rate)", "(2 + 3)", 1)},
+		{"unary-minus", strings.Replace(grossDoubleSource, "(amount * rate)", "(amount * -2)", 1)},
 		{"mixed-long-double", strings.Replace(grossDoubleSource, "    Gross = amount + (amount * rate)", "    Dim count As Long\n    Gross = amount + count", 1)},
 		{"double-literal", strings.Replace(grossDoubleSource, "(amount * rate)", "(amount * 0.125)", 1)},
 		{"subtract", strings.Replace(grossDoubleSource, "amount +", "amount -", 1)},
@@ -120,6 +145,7 @@ func TestDoubleEntryInputAndExecutionErrors(t *testing.T) {
 	}{
 		{"overflow", t.Context(), doubleArguments(math.MaxFloat64, 2), 1000, ExecutionOverflow},
 		{"budget", t.Context(), doubleArguments(80, 0.125), 1, ExecutionBudget},
+		{"zero-budget", t.Context(), doubleArguments(80, 0.125), 0, ExecutionInvalidInput},
 		{"cancel", ctx, doubleArguments(80, 0.125), 1000, ExecutionCancelled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -189,17 +215,103 @@ func TestDoubleEntryRejectsChangedBoundFacts(t *testing.T) {
 			m := checked.ir
 			p := &m.procedures[0]
 			tc.mutate(m, p, p.operations[0].assignment)
-			_, _, err = prepareCallableModule(m, "Gross")
+			requireDoublePreparationRejection(t, m, "Gross")
+		})
+	}
+}
+
+func TestDoubleEntryMixedOverflowSites(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, operator string
+		x                    float64
+	}{
+		{"integer-add", annualCostRHS("monthly + (32767 + 1)"), "+ 1", 1},
+		{"integer-multiply", annualCostRHS("monthly + (32767 * 2)"), "* 2", 1},
+		{"double-multiply", annualCostDoubleSource, "* 12", math.MaxFloat64},
+		{"left-before-right", annualCostRHS("(32767 + 1) * (monthly * 12)"), "+ 1", math.MaxFloat64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ExecuteFunction(t.Context(), doubleInput(tc.text), "AnnualCost", doubleArguments(tc.x, 0), 1000, ExecutionCheckRuntime)
 			failure, ok := errors.AsType[*ExecutionError](err)
-			if !ok || failure.Code != ExecutionUnsupported {
-				t.Fatalf("callable preparation accepted damaged Bound: %v", err)
+			if !ok || failure.Code != ExecutionOverflow || got.Value.Type != "" {
+				t.Fatalf("expected overflow with no result: %+v, %v", got, err)
 			}
-			_, _, _, err = prepareFunctionWithTargets(m, "Gross", nil, false)
-			failure, ok = errors.AsType[*ExecutionError](err)
-			if !ok || failure.Code != ExecutionUnsupported {
-				t.Fatalf("direct preparation accepted damaged Bound: %v", err)
+			number, hasNumber := failure.Number()
+			lo, hi := failure.Span.Bounds()
+			want := strings.Index(tc.text, tc.operator)
+			if !hasNumber || number != 6 || lo != want || hi != want+1 {
+				t.Fatalf("error number=%d bytes=[%d,%d), want 6 at [%d,%d)", number, lo, hi, want, want+1)
+			}
+			t.Logf("guest=%d bytes=[%d,%d)", number, lo, hi)
+		})
+	}
+}
+
+func TestDoubleEntryRejectsChangedMixedFacts(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		mutate        func(*checkedExpression, *boundBinary, boundID)
+		checkAssembly bool
+	}{
+		{"literal-site", func(c *checkedExpression, b *boundBinary, _ boundID) {
+			c.right.site.Span = c.left.site.Span
+			b.right.site.Span = b.left.site.Span
+		}, true},
+		{"literal-token", func(c *checkedExpression, b *boundBinary, _ boundID) {
+			c.right.site.Text, b.right.site.Text = "13", "13"
+		}, true},
+		{"checked-integer-type", func(c *checkedExpression, _ *boundBinary, _ boundID) {
+			c.right.typ = "Double"
+		}, true},
+		{"conversion-missing", func(_ *checkedExpression, b *boundBinary, _ boundID) {
+			b.rightConversion = letConversion{}
+		}, false},
+		{"conversion-swapped", func(_ *checkedExpression, b *boundBinary, _ boundID) {
+			b.leftConversion, b.rightConversion = b.rightConversion, b.leftConversion
+		}, false},
+		{"claimed-double", func(c *checkedExpression, b *boundBinary, _ boundID) {
+			c.right.typ, b.right.typ = "Double", "Double"
+			b.rightConversion = letConversion{"Double", "Double"}
+		}, true},
+		{"literal-declaration", func(c *checkedExpression, b *boundBinary, formal boundID) {
+			c.right.declaration, b.right.declaration = c.left.declaration, formal
+		}, true},
+		{"checked-cycle-before-assembly", func(c *checkedExpression, _ *boundBinary, _ boundID) {
+			c.right = c
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checked, err := checkRuntime(doubleInput(annualCostDoubleSource))
+			if err != nil || checked.ir == nil || !checked.ir.coverage.complete() {
+				t.Fatalf("checked source: gaps=%v err=%v", checked.Gaps, err)
+			}
+			m := checked.ir
+			p := &m.procedures[0]
+			c := m.original.checks.ValueAssignments[0].expression.left
+			b := p.operations[0].assignment.value.binary.left.binary
+			tc.mutate(c, b, p.parameters[0])
+			requireDoublePreparationRejection(t, m, "AnnualCost")
+			if tc.checkAssembly {
+				rebuilt := buildBoundModule(m.original.module, &m.original.checks, m.symbols)
+				if rebuilt.coverage.complete() {
+					t.Fatal("checked-to-Bound assembly accepted damaged facts")
+				}
 			}
 		})
+	}
+}
+
+func requireDoublePreparationRejection(t *testing.T, m *boundModule, entry string) {
+	t.Helper()
+	_, _, err := prepareCallableModule(m, entry)
+	failure, ok := errors.AsType[*ExecutionError](err)
+	if !ok || failure.Code != ExecutionUnsupported {
+		t.Fatalf("callable preparation accepted damaged Bound: %v", err)
+	}
+	_, _, _, err = prepareFunctionWithTargets(m, entry, nil, false)
+	failure, ok = errors.AsType[*ExecutionError](err)
+	if !ok || failure.Code != ExecutionUnsupported {
+		t.Fatalf("direct preparation accepted damaged Bound: %v", err)
 	}
 }
 
@@ -269,6 +381,9 @@ func TestDoubleRepeatedStoresAndFormalCollisions(t *testing.T) {
 	if err != nil || got.Value.Type != "Double" || got.Value.Double != 0.125 {
 		t.Fatalf("last store: %+v, %v", got, err)
 	}
+	p := &checked.ir.procedures[0]
+	p.operations[0], p.operations[1] = p.operations[1], p.operations[0]
+	requireDoublePreparationRejection(t, checked.ir, "Gross")
 	for _, tc := range []struct {
 		name string
 		code string

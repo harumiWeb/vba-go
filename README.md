@@ -45,8 +45,11 @@ result, pass both inputs as `--args '[{"type":"Double","value":80},{"type":"Doub
 Each object requires exactly one `type` key with the case-sensitive value
 `Double` and one `value` key with a finite JSON number. Bare integer arguments
 are Long values. Bare fractional arguments are rejected. The function can
-read the formals and combine them with parentheses, addition and multiplication
-in assignments to its result. The CLI writes the Double result as a number.
+read the formals and use unsigned decimal Integer literals (0 through 32767)
+with parentheses, addition and multiplication. A result assignment requires
+a Double expression. Integer-only operations use Integer arithmetic and can
+overflow. A mixed operation widens the completed Integer operand to Double.
+The CLI writes the Double result as a number.
 
 ## Scope and evidence
 

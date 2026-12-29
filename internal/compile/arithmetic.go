@@ -370,6 +370,14 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 		if e.left == nil || e.right == nil {
 			return nil
 		}
+		if mode == doubleEntryOperand {
+			e.typ = doubleEntryBinaryType(expr.Operator.Text, e.left.typ, e.right.typ)
+			if e.typ == "" {
+				r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", expr.Site.Span, "Double entry arithmetic is limited to Integer and Double addition and multiplication")
+				return nil
+			}
+			return e
+		}
 		if expr.Operator.Text == "&" {
 			if e.left.typ != "String" || e.right.typ != "String" {
 				r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", expr.Site.Span, "String concatenation is limited to two statically String operands")

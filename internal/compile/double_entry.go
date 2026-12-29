@@ -159,86 +159,107 @@ func matchesDoubleAssignment(proc, stmt syntax.Item, fact *ValueAssignment, actu
 		value = &actual.value
 	}
 	start, end := stmt.Value.Span.Bounds()
-	return matchesDoubleExpression(proc, raw, fact.expression, value, start, end)
+	return sourceDoubleExpressionType(proc, raw, fact.expression, value, start, end) == "Double"
 }
 
-// Walk only edges justified by source, within disjoint operand ranges or
-// strictly inside a pair of parentheses. Cycles and extra children fail here
-// before operand conversion or the recursive lowering and call graph walks.
-func matchesDoubleExpression(proc syntax.Item, raw *syntax.Expression, checked *checkedExpression, value *boundValue, start, end int) bool {
-	type node struct {
-		raw        *syntax.Expression
-		checked    *checkedExpression
-		actual     *boundValue
-		start, end int
+// The runtime entry uses the Integer/Double portion of MS-VBAL 5.6.9.3
+// for + and *. Each operation has its own type, even inside a Double result.
+func doubleEntryBinaryType(operator, left, right string) string {
+	if (operator != "+" && operator != "*") ||
+		(left != "Integer" && left != "Double") || (right != "Integer" && right != "Double") {
+		return ""
 	}
-	pending := []node{{raw, checked, value, start, end}}
+	if left == "Double" || right == "Double" {
+		return "Double"
+	}
+	return "Integer"
+}
+
+// Derive each type and conversion from raw syntax in postorder. Every
+// recursive edge must fit a strictly smaller source range, so checked or
+// Bound cycles fail before conversion to Bound or lowering can follow them.
+func sourceDoubleExpressionType(proc syntax.Item, r *syntax.Expression, c *checkedExpression, v *boundValue, start, end int) string {
 	src := proc.Span.Source()
-	for len(pending) != 0 {
-		n := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		r, c, v := n.raw, n.checked, n.actual
-		if r == nil || c == nil || !longLocalToken(src, r.Site, n.start, n.end) || r.Call != nil ||
-			r.Qualifier != (syntax.Atom{}) || r.Member != (syntax.Atom{}) || r.ArrayIndices != nil ||
-			c.kind != r.Kind || c.site != r.Site || c.operator != r.Operator || c.typ != "Double" ||
-			c.result != (boundID{}) || c.stringComparison != "" || c.operandType != "" || c.operand != nil ||
-			c.call != nil || c.intrinsic != intrinsic.Invalid || c.arguments != nil || c.array != nil || c.arrayBound != nil {
-			return false
+	if r == nil || c == nil || !longLocalToken(src, r.Site, start, end) || r.Call != nil ||
+		r.Qualifier != (syntax.Atom{}) || r.Member != (syntax.Atom{}) || r.ArrayIndices != nil ||
+		c.kind != r.Kind || c.site != r.Site || c.operator != r.Operator ||
+		c.result != (boundID{}) || c.stringComparison != "" || c.operandType != "" || c.operand != nil ||
+		c.call != nil || c.intrinsic != intrinsic.Invalid || c.arguments != nil || c.array != nil || c.arrayBound != nil {
+		return ""
+	}
+	if v != nil && (v.site != r.Site || v.call != nil || v.unary != nil ||
+		v.unarySpan.HasLocation() || v.array != nil || v.intrinsic != intrinsic.Invalid ||
+		v.arguments != nil || v.arrayBound || v.arrayBoundUpper || v.arrayBoundVariant ||
+		(v.group != nil) != (r.Kind == syntax.GroupExpression) || (v.binary != nil) != (r.Kind == syntax.BinaryExpression)) {
+		return ""
+	}
+
+	lo, hi := r.Site.Span.Bounds()
+	var typ string
+	var declaration syntax.Atom
+	var id boundID
+	switch r.Kind {
+	case syntax.NameExpression, syntax.NumberExpression:
+		if r.Operator != (syntax.Atom{}) || r.Left != nil || r.Right != nil || c.left != nil || c.right != nil {
+			return ""
 		}
-		if v != nil && (v.site != r.Site || v.typ != "Double" || v.call != nil || v.unary != nil ||
-			v.unarySpan.HasLocation() || v.array != nil || v.intrinsic != intrinsic.Invalid ||
-			v.arguments != nil || v.arrayBound || v.arrayBoundUpper || v.arrayBoundVariant) {
-			return false
-		}
-		lo, hi := r.Site.Span.Bounds()
-		var declaration syntax.Atom
-		var id boundID
-		switch r.Kind {
-		case syntax.NameExpression:
+		if r.Kind == syntax.NameExpression {
 			formal, ok := doubleFormal(proc, r.Site)
-			if !ok || r.Operator != (syntax.Atom{}) || r.Left != nil || r.Right != nil || c.left != nil || c.right != nil {
-				return false
+			if !ok {
+				return ""
 			}
 			declaration = formal.Name
 			id = boundID{formal.Name.Span, boundParameterRole}
-		case syntax.GroupExpression:
-			if hi-lo < 3 || src.Text()[lo] != '(' || src.Text()[hi-1] != ')' || r.Operator != (syntax.Atom{}) ||
-				r.Right != nil || c.right != nil {
-				return false
+			typ = "Double"
+		} else {
+			if _, ok := smallInteger(r.Site.Text); !ok {
+				return ""
 			}
-			var child *boundValue
-			if v != nil {
-				if v.group == nil {
-					return false
-				}
-				child = v.group
+			// Bounds end at the surrounding operator, parenthesis or RHS.
+			// Any immediate neighbor inside those bounds must separate tokens.
+			text := src.Text()
+			if (lo > start && !strings.ContainsRune(" \t\r\n", rune(text[lo-1]))) ||
+				(hi < end && !strings.ContainsRune(" \t\r\n", rune(text[hi]))) {
+				return ""
 			}
-			pending = append(pending, node{r.Left, c.left, child, lo + 1, hi - 1})
-		case syntax.BinaryExpression:
-			if (r.Operator.Text != "+" && r.Operator.Text != "*") || !longLocalToken(src, r.Operator, lo, hi) {
-				return false
-			}
-			var left, right *boundValue
-			if v != nil {
-				b := v.binary
-				identity := letConversion{"Double", "Double"}
-				if b == nil || b.operator != r.Operator || b.stringComparison != "" ||
-					b.leftConversion != identity || b.rightConversion != identity {
-					return false
-				}
-				left, right = &b.left, &b.right
-			}
-			opStart, opEnd := r.Operator.Span.Bounds()
-			pending = append(pending, node{r.Right, c.right, right, opEnd, hi}, node{r.Left, c.left, left, lo, opStart})
-		default:
-			return false
+			typ = "Integer"
 		}
-		if c.declaration != declaration || v != nil && (v.declaration != id ||
-			(v.group != nil) != (r.Kind == syntax.GroupExpression) || (v.binary != nil) != (r.Kind == syntax.BinaryExpression)) {
-			return false
+	case syntax.GroupExpression:
+		if hi-lo < 3 || src.Text()[lo] != '(' || src.Text()[hi-1] != ')' || r.Operator != (syntax.Atom{}) ||
+			r.Right != nil || c.right != nil {
+			return ""
 		}
+		var child *boundValue
+		if v != nil {
+			child = v.group
+		}
+		typ = sourceDoubleExpressionType(proc, r.Left, c.left, child, lo+1, hi-1)
+	case syntax.BinaryExpression:
+		if !longLocalToken(src, r.Operator, lo, hi) {
+			return ""
+		}
+		var left, right *boundValue
+		if v != nil {
+			if v.binary.operator != r.Operator || v.binary.stringComparison != "" {
+				return ""
+			}
+			left, right = &v.binary.left, &v.binary.right
+		}
+		opStart, opEnd := r.Operator.Span.Bounds()
+		leftType := sourceDoubleExpressionType(proc, r.Left, c.left, left, lo, opStart)
+		rightType := sourceDoubleExpressionType(proc, r.Right, c.right, right, opEnd, hi)
+		typ = doubleEntryBinaryType(r.Operator.Text, leftType, rightType)
+		if v != nil && (v.binary.leftConversion != (letConversion{leftType, typ}) ||
+			v.binary.rightConversion != (letConversion{rightType, typ})) {
+			return ""
+		}
+	default:
+		return ""
 	}
-	return true
+	if c.typ != typ || c.declaration != declaration || v != nil && (v.typ != typ || v.declaration != id) {
+		return ""
+	}
+	return typ
 }
 
 func (m *boundModule) validateDoubleEntry(proc *boundProcedure, isCallee bool) (bool, error) {

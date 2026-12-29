@@ -52,3 +52,45 @@ func TestDirectDoubleFunctionEntry(t *testing.T) {
 		}
 	})
 }
+
+func TestDoubleConversionFromInteger(t *testing.T) {
+	snapshot, err := source.NewSnapshot("+")
+	if err != nil {
+		t.Fatal(err)
+	}
+	span, err := snapshot.Span(0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, from string
+		op         Op
+		value      int64
+		code       ErrorCode
+	}{
+		{"integer-max", "Integer", PushInteger, 32767, ""},
+		{"integer-min", "Integer", PushInteger, -32768, ""},
+		{"integer-overflow", "Integer", PushInteger, 32768, ErrorOverflow},
+		{"integer-underflow", "Integer", PushInteger, -32769, ErrorOverflow},
+		{"from-mismatch", "Integer", PushLong, 1, ErrorUnsupported},
+		{"existing-long", "Long", PushLong, 2147483647, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := interpreter{ctx: t.Context(), budget: 10}
+			got, err := v.evaluate([]Instruction{
+				{Op: tc.op, Integer: tc.value},
+				{Op: Convert, From: tc.from, To: "Double", Span: span},
+			})
+			if tc.code == "" {
+				if err != nil || got.Kind != ValueKindDouble || got.Double != float64(tc.value) {
+					t.Fatalf("conversion: %+v, %v", got, err)
+				}
+				return
+			}
+			failure, ok := errors.AsType[*ExecutionError](err)
+			if !ok || failure.Code != tc.code || failure.Span != span || got.Kind != ValueKindUnknown {
+				t.Fatalf("conversion failure: %+v, %v", got, err)
+			}
+		})
+	}
+}
