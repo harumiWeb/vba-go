@@ -42,7 +42,7 @@ func (f externalSubtotalFrame) resultExpression(code []Instruction) bool {
 				return false
 			}
 			x.typ, x.from = in.To, in.From
-		case Add, Multiply:
+		case Add, Subtract, Multiply:
 			if top < 1 || !reflect.DeepEqual(in, Instruction{Op: in.Op, Type: in.Type}) {
 				return false
 			}

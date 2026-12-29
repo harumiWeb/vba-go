@@ -176,10 +176,23 @@ func matchesDoubleAssignment(proc, stmt syntax.Item, fact *ValueAssignment, actu
 	return scope.expressionType(raw, fact.expression, value, start, end, stmt.Expression != nil, true) == "Double"
 }
 
-// The runtime entry uses the Integer/Double portion of MS-VBAL 5.6.9.3
-// for + and *. Each operation has its own type, even inside a Double result.
+// doubleEntryPrecedence returns zero for operators outside the Double result
+// profile. Multiplication binds tighter than either additive operator.
+func doubleEntryPrecedence(operator string) int {
+	switch operator {
+	case "+", "-":
+		return 1
+	case "*":
+		return 2
+	default:
+		return 0
+	}
+}
+
+// Keep the existing Integer/Double promotion rule for the supported operators.
+// Each operation has its own type, even inside a Double result.
 func doubleEntryBinaryType(operator, left, right string) string {
-	if (operator != "+" && operator != "*") ||
+	if doubleEntryPrecedence(operator) == 0 ||
 		(left != "Integer" && left != "Double") || (right != "Integer" && right != "Double") {
 		return ""
 	}
@@ -310,16 +323,17 @@ func validDoubleRawOperand(e *syntax.Expression) bool {
 		return e.Operator == (syntax.Atom{}) && e.Right == nil && hi-lo >= 3 &&
 			src.Text()[lo] == '(' && src.Text()[hi-1] == ')' && fits(e.Left, lo+1, hi-1)
 	case syntax.BinaryExpression:
-		operator := e.Operator.Text
+		precedence := doubleEntryPrecedence(e.Operator.Text)
 		start, end := e.Operator.Span.Bounds()
-		if (operator != "+" && operator != "*") || !longLocalToken(src, e.Operator, lo+1, hi-1) ||
+		if precedence == 0 || !longLocalToken(src, e.Operator, lo+1, hi-1) ||
 			!fits(e.Left, lo, start) || !fits(e.Right, end, hi) {
 			return false
 		}
-		// In the pinned syntax, multiplication binds tighter, with both
-		// operators left-associative when no group interrupts them.
-		return (e.Left.Kind != syntax.BinaryExpression || operator != "*" || e.Left.Operator.Text != "+") &&
-			(e.Right.Kind != syntax.BinaryExpression || operator == "+" && e.Right.Operator.Text == "*")
+		// At the same precedence, only an ungrouped left child is valid.
+		// An unsupported operator on the left is diagnosed at that child.
+		left := doubleEntryPrecedence(e.Left.Operator.Text)
+		return (e.Left.Kind != syntax.BinaryExpression || left == 0 || left >= precedence) &&
+			(e.Right.Kind != syntax.BinaryExpression || doubleEntryPrecedence(e.Right.Operator.Text) > precedence)
 	default:
 		return false
 	}

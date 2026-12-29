@@ -53,6 +53,11 @@ func TestDoubleEntryExactResults(t *testing.T) {
 		bits                uint64
 	}{
 		{"G1", grossDoubleSource, "Gross", 80, 0.125, 0x4056800000000000},
+		{"gross-subtract", strings.Replace(grossDoubleSource, "amount +", "amount -", 1), "Gross", 80, 0.125, 0x4051800000000000},
+		{"subtract-left-associative", annualCostRHS("monthly - setup - 2"), "AnnualCost", 10, 3, 0x4014000000000000},
+		{"subtract-right-group", annualCostRHS("monthly - (setup - 2)"), "AnnualCost", 10, 3, 0x4022000000000000},
+		{"subtract-after-product", annualCostRHS("monthly - setup * 2"), "AnnualCost", 10, 3, 0x4010000000000000},
+		{"subtract-integer-left", annualCostRHS("2 - setup"), "AnnualCost", 10, 3, 0xbff0000000000000},
 		{"G2", grossDoubleSource, "Gross", 12.5, 0.25, 0x402f400000000000},
 		{"G3", grossDoubleSource, "Gross", -8, 0.125, 0xc022000000000000},
 		{"C1", chargeDoubleSource, "Charge", 2, 0.5, 0x3ff4000000000000},
@@ -93,7 +98,7 @@ func TestDoubleEntryKeepsStaticAndRuntimeBoundaries(t *testing.T) {
 		{"unary-minus", strings.Replace(grossDoubleSource, "(amount * rate)", "(amount * -2)", 1)},
 		{"mixed-long-double", strings.Replace(grossDoubleSource, "    Gross = amount + (amount * rate)", "    Dim count As Long\n    Gross = amount + count", 1)},
 		{"double-literal", strings.Replace(grossDoubleSource, "(amount * rate)", "(amount * 0.125)", 1)},
-		{"subtract", strings.Replace(grossDoubleSource, "amount +", "amount -", 1)},
+		{"division", strings.Replace(grossDoubleSource, "amount +", "amount /", 1)},
 		{"no-directive", strings.TrimPrefix(grossDoubleSource, "Option Explicit\n")},
 		{"implicit-public", strings.Replace(grossDoubleSource, "Public Function", "Function", 1)},
 		{"private", strings.Replace(grossDoubleSource, "Public Function", "Private Function", 1)},
@@ -223,15 +228,17 @@ func TestDoubleEntryRejectsChangedBoundFacts(t *testing.T) {
 func TestDoubleEntryMixedOverflowSites(t *testing.T) {
 	for _, tc := range []struct {
 		name, text, operator string
-		x                    float64
+		x, y                 float64
 	}{
-		{"integer-add", annualCostRHS("monthly + (32767 + 1)"), "+ 1", 1},
-		{"integer-multiply", annualCostRHS("monthly + (32767 * 2)"), "* 2", 1},
-		{"double-multiply", annualCostDoubleSource, "* 12", math.MaxFloat64},
-		{"left-before-right", annualCostRHS("(32767 + 1) * (monthly * 12)"), "+ 1", math.MaxFloat64},
+		{"integer-add", annualCostRHS("monthly + (32767 + 1)"), "+ 1", 1, 0},
+		{"integer-multiply", annualCostRHS("monthly + (32767 * 2)"), "* 2", 1, 0},
+		{"double-multiply", annualCostDoubleSource, "* 12", math.MaxFloat64, 0},
+		{"left-before-right", annualCostRHS("(32767 + 1) * (monthly * 12)"), "+ 1", math.MaxFloat64, 0},
+		{"integer-subtract", annualCostRHS("monthly + (0 - 32767 - 2)"), "- 2", 10, 3},
+		{"double-subtract", annualCostRHS("monthly - setup"), "- setup", 1e308, -1e308},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := ExecuteFunction(t.Context(), doubleInput(tc.text), "AnnualCost", doubleArguments(tc.x, 0), 1000, ExecutionCheckRuntime)
+			got, err := ExecuteFunction(t.Context(), doubleInput(tc.text), "AnnualCost", doubleArguments(tc.x, tc.y), 1000, ExecutionCheckRuntime)
 			failure, ok := errors.AsType[*ExecutionError](err)
 			if !ok || failure.Code != ExecutionOverflow || got.Value.Type != "" {
 				t.Fatalf("expected overflow with no result: %+v, %v", got, err)

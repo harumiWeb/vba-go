@@ -60,6 +60,12 @@ func TestExternalVariantTotalDirectVM(t *testing.T) {
 	if failure := requireArrayError(t, err, ErrorCancelled); failure.Span != round {
 		t.Fatalf("cancellation span = %v, want %v", failure.Span, round)
 	}
+	subtraction := totalVMProgram(src)
+	subtraction.Code[1].Value[4].Op = Subtract
+	got, err = run(subtraction, rate, 28)
+	if err != nil || got.Value.Kind != ValueKindDouble || got.Value.Double != -0.12 || got.Used != 28 {
+		t.Fatalf("VM subtraction = %+v, %v", got, err)
+	}
 	for name, change := range map[string]func(*Procedure){
 		"alias":                   func(p *Procedure) { p.Parameters[1] = p.Result },
 		"byref":                   func(p *Procedure) { p.ByRef[1] = true },
@@ -70,7 +76,16 @@ func TestExternalVariantTotalDirectVM(t *testing.T) {
 		"result-read":             func(p *Procedure) { p.Code[1].Value[0].Location = p.Result },
 		"wrong-conversion":        func(p *Procedure) { p.Code[1].Value[1].From = "Integer" },
 		"wrong-digits":            func(p *Procedure) { p.Code[1].Value[5].Integer = 3 },
-		"wrong-op":                func(p *Procedure) { p.Code[1].Value[4].Op = Subtract },
+		"wrong-op":                func(p *Procedure) { p.Code[1].Value[4].Op = Compare },
+		"wrong-subtraction-type":  func(p *Procedure) { p.Code[1].Value[4].Op, p.Code[1].Value[4].Type = Subtract, "Integer" },
+		"wrong-subtraction-conversion": func(p *Procedure) {
+			p.Code[1].Value[4].Op = Subtract
+			p.Code[1].Value[3].From = "Integer"
+		},
+		"subtraction-in-update": func(p *Procedure) {
+			value := p.Code[0].Body[0].Then[0].Value
+			value[len(value)-1].Op = Subtract
+		},
 		"premature-integer-widening": func(p *Procedure) {
 			for _, i := range []int{0, 2} {
 				p.Code[1].Value[i] = Instruction{Op: PushInteger, Type: "Integer", Integer: 32767}

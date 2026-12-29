@@ -394,7 +394,7 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 		if mode.isDouble() {
 			e.typ = doubleEntryBinaryType(expr.Operator.Text, e.left.typ, e.right.typ)
 			if e.typ == "" {
-				r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", expr.Site.Span, "Double entry arithmetic is limited to Integer and Double addition and multiplication")
+				r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", expr.Site.Span, "Double entry arithmetic is limited to Integer and Double addition, subtraction and multiplication")
 				return nil
 			}
 			return e

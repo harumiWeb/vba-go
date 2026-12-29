@@ -122,6 +122,37 @@ func TestVariantTotalRejectsCorrelatedLocalAndRate(t *testing.T) {
 	}
 }
 
+func TestVariantTotalRejectsChangedSubtractionFacts(t *testing.T) {
+	text := strings.Replace(totalSource, "net + rate", "2 - rate", 1)
+	for _, operation := range []string{"operator", "operand-order", "conversion"} {
+		t.Run(operation, func(t *testing.T) {
+			checked := subtotalChecked(t, text)
+			module := checked.ir
+			fact := checked.ValueAssignments[0].expression.arguments[0]
+			binary := module.procedures[0].operations[0].assignment.value.arguments[0].binary
+			if binary.operator.Text != "-" || binary.leftConversion != (letConversion{"Integer", "Double"}) ||
+				binary.rightConversion != (letConversion{"Double", "Double"}) {
+				t.Fatal("fixture lost its mixed subtraction")
+			}
+			switch operation {
+			case "operator":
+				fact.operator.Text, binary.operator.Text = "+", "+"
+			case "operand-order":
+				fact.left, fact.right = fact.right, fact.left
+				binary.left, binary.right = binary.right, binary.left
+				binary.leftConversion, binary.rightConversion = binary.rightConversion, binary.leftConversion
+			case "conversion":
+				binary.leftConversion, binary.rightConversion = binary.rightConversion, binary.leftConversion
+			}
+			if operation != "conversion" {
+				checked.ir = nil
+				requirePreassemblyHole(t, buildBoundModule(checked.sourceModule, &checked, module.symbols), checked.sourceModule.Items[1].Span)
+			}
+			rejectVariantTotalPrepare(t, module)
+		})
+	}
+}
+
 func TestVariantTotalRejectsRoundMutations(t *testing.T) {
 	for name, change := range map[string]func(*boundModule){
 		"formal-order": func(m *boundModule) {

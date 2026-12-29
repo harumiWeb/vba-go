@@ -46,8 +46,10 @@ Each object requires exactly one `type` key with the case-sensitive value
 `Double` and one `value` key with a finite JSON number. Bare integer arguments
 are Long values. Bare fractional arguments are rejected. The function can
 read the formals and use unsigned decimal Integer literals (0 through 32767)
-with parentheses, addition and multiplication. A result assignment requires
-a Double expression. Integer-only operations use Integer arithmetic and can
+with parentheses, addition, binary subtraction and multiplication.
+Multiplication binds before addition and subtraction, and ungrouped operators
+of the same precedence associate to the left. A result assignment requires a
+Double expression. Integer-only operations use Integer arithmetic and can
 overflow. A mixed operation widens the completed Integer operand to Double.
 The CLI writes the Double result as a number.
 
@@ -87,7 +89,7 @@ local. The existing numeric String restrictions apply.
 A Public Function with required scalar `ByVal Variant` and `ByVal Double`
 parameters and a Double result can combine the subtotal statements above with
 a top-level result expression. That expression can read Double locals and the
-rate, group operands, use addition and multiplication, and call `Round(D, 2)`.
+rate, group operands, use the same arithmetic operators, and call `Round(D, 2)`.
 Only the gaps after `(`, after the parameter comma, and before `)` allow a
 single explicit line continuation in this signature. Pass the rate as a
 tagged Double object. A bare JSON integer still represents a Long index.
@@ -101,6 +103,9 @@ vba run CalculateTotal.bas --entry CalculateTotal --args '[{"type":"Variant","su
 
 This prints `33`.
 
+To apply a discount, assign `Round(total * (1 - rate), 2)` in the same
+top-level result position. The subtotal loop still adds selected row values.
+
 In a two-Double entry or the Variant/Double result expression above, an
 unqualified and unshadowed `Round(D, 2)` can appear anywhere a Double operand
 is allowed. The first argument is a Double
@@ -109,6 +114,10 @@ literal token `2`. The runtime rounds the exact finite binary64 value to the
 nearest cent, uses ties to even, converts the result to Double, and preserves
 the sign of zero. This is a vba-go contract. Microsoft runtime confirmation
 and strict compatibility comparisons for this behavior are both at zero.
+
+The Integer/Double promotion for subtraction follows the existing runtime
+profile and the VBA subtraction operator reference. The pinned MS-VBAL
+revision 3.0 has empty cells for Double in the mixed effective type table.
 
 ## Scope and evidence
 
