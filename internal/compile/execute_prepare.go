@@ -55,6 +55,9 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 		return nil, 0, unsupported("source has incomplete bound facts", firstCoverageSpan(m.coverage))
 	}
 	seen := make(map[boundID]bool)
+	// Subtotal validation proves a single closed procedure. Keep that
+	// validation local to this prepare call through both lowering passes.
+	var verifiedSubtotal *boundProcedure
 	var edges map[boundID][]boundID
 	for i := range m.procedures {
 		if len(m.procedures[i].mixedNamed) != 0 {
@@ -68,8 +71,13 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 		if _, err := m.validateDoubleEntry(procedure, procedure.id != entry.id); err != nil {
 			return err
 		}
-		if _, err := m.validateVariantArrayEntry(procedure, procedure.id != entry.id); err != nil {
-			return err
+		if procedure != verifiedSubtotal {
+			if _, err := m.validateVariantArrayEntry(procedure, procedure.id != entry.id); err != nil {
+				return err
+			}
+			if m.hasVariantSubtotalSource() {
+				verifiedSubtotal = procedure
+			}
 		}
 		if err := m.validateDeclaredStringOperations(procedure); err != nil {
 			return err
@@ -107,7 +115,7 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 			if err != nil {
 				return err
 			}
-		} else if _, _, _, err := prepareFunctionWithTargets(m, m.symbols[procedure.id].name.Text, ids, procedure.id != entry.id); err != nil {
+		} else if _, _, _, err := prepareFunctionWithVerifiedSubtotal(m, m.symbols[procedure.id].name.Text, ids, procedure.id != entry.id, verifiedSubtotal); err != nil {
 			return err
 		}
 		for i, operation := range procedure.operations {
@@ -176,7 +184,7 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 				code, procedure, locations, err = prepareLongSubWithTargets(m, id, ids)
 			}
 		} else {
-			code, procedure, locations, err = prepareFunctionWithTargets(m, m.symbols[id].name.Text, ids, id != entry.id)
+			code, procedure, locations, err = prepareFunctionWithVerifiedSubtotal(m, m.symbols[id].name.Text, ids, id != entry.id, verifiedSubtotal)
 		}
 		if err != nil {
 			return nil, 0, err
@@ -294,6 +302,10 @@ func stringLongParameters(m *boundModule, proc *boundProcedure) bool {
 }
 
 func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets map[boundID]uint32, isCallee bool) ([]vm.Instruction, *boundProcedure, map[boundID]vm.Location, error) {
+	return prepareFunctionWithVerifiedSubtotal(m, functionName, callTargets, isCallee, nil)
+}
+
+func prepareFunctionWithVerifiedSubtotal(m *boundModule, functionName string, callTargets map[boundID]uint32, isCallee bool, verifiedSubtotal *boundProcedure) ([]vm.Instruction, *boundProcedure, map[boundID]vm.Location, error) {
 	var proc *boundProcedure
 	for i := range m.procedures {
 		candidate := &m.procedures[i]
@@ -311,9 +323,12 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	variantEntry, err := m.validateVariantArrayEntry(proc, isCallee)
-	if err != nil {
-		return nil, nil, nil, err
+	variantEntry := proc == verifiedSubtotal && !isCallee
+	if !variantEntry {
+		variantEntry, err = m.validateVariantArrayEntry(proc, isCallee)
+		if err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	if err := m.validateDeclaredStringOperations(proc); err != nil {
 		return nil, nil, nil, err

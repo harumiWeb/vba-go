@@ -14,7 +14,7 @@ func normalizeFor(n *sitter.Node, s source.Snapshot, constants map[string]bool) 
 	out := syntax.Item{Span: atom(n, s).Span, Grammar: "unverified-for-next"}
 	variable, start, limit := n.ChildByFieldName("variable"), n.ChildByFieldName("start"), n.ChildByFieldName("end")
 	step, body, next := n.ChildByFieldName("step"), n.ChildByFieldName("body"), n.ChildByFieldName("next_variables")
-	if variable == nil || start == nil || limit == nil || variable.Kind() != "identifier" || !syntax.IsPlainIdentifier(atom(variable, s).Text) || n.ChildByFieldName("start_line") != nil || n.ChildByFieldName("end_line") != nil || body != nil && body.Kind() != "block" || !physicalLineStart(n, s) || !physicalLineEnd(n, s) {
+	if variable == nil || start == nil || limit == nil || variable.Kind() != "identifier" || !syntax.IsPlainIdentifier(atom(variable, s).Text) || n.ChildByFieldName("start_line") != nil || n.ChildByFieldName("end_line") != nil || body != nil && body.Kind() != "block" || !physicalLineStart(n, s) || !syntax.LineTrivia(physicalLineTail(n, s)) {
 		return out
 	}
 	text := s.Text()
@@ -30,15 +30,20 @@ func normalizeFor(n *sitter.Node, s source.Snapshot, constants map[string]bool) 
 	}
 	// Next is a hidden regex token. Decode only the exact final CST line.
 	lineStart := uint(strings.LastIndexByte(text[:n.EndByte()], '\n') + 1)
-	end := n.EndByte()
+	nextStart := lineStart + uint(len(text[lineStart:n.EndByte()])-len(strings.TrimLeft(text[lineStart:n.EndByte()], " \t")))
+	nextEnd := nextStart + uint(len("Next"))
 	if next != nil {
 		children := named(next)
 		if len(children) != 1 || children[0].Kind() != "identifier" || !syntax.IsPlainIdentifier(atom(children[0], s).Text) || next.ChildCount() != 1 {
 			return out
 		}
-		end = next.StartByte()
+		if !inlineKeyword(text[lineStart:next.StartByte()], "Next") {
+			return out
+		}
+		nextEnd = children[0].EndByte()
 	}
-	if lineStart <= headerEnd || !inlineKeyword(text[lineStart:end], "Next") || !strings.Contains(text[headerEnd:lineStart], "\n") {
+	if lineStart <= headerEnd || nextEnd > n.EndByte() || !syntax.LineTrivia(text[nextEnd:n.EndByte()]) ||
+		(next == nil && !syntax.KeywordLineTail(text[nextStart:n.EndByte()], "Next")) {
 		return out
 	}
 	// No hidden adjacency, continuation or colon on the header line.
@@ -46,12 +51,15 @@ func normalizeFor(n *sitter.Node, s source.Snapshot, constants map[string]bool) 
 	if body != nil {
 		headerTail = text[headerEnd:body.StartByte()]
 	}
-	if strings.Trim(headerTail, " \t\r\n") != "" {
-		return out
+	for line := range strings.SplitSeq(headerTail, "\n") {
+		if !syntax.LineTrivia(line) {
+			return out
+		}
 	}
 	for i := range n.ChildCount() {
 		c := n.Child(i)
-		if c.Kind() == ":" || c.Kind() == "line_continuation" || c.Kind() == "comment" {
+		if c.Kind() == ":" || c.Kind() == "line_continuation" ||
+			c.Kind() == "comment" && !(headerEnd <= c.StartByte() && c.EndByte() <= headerEnd+uint(len(headerTail)) || nextEnd <= c.StartByte()) {
 			return out
 		}
 	}
@@ -67,9 +75,8 @@ func normalizeFor(n *sitter.Node, s source.Snapshot, constants map[string]bool) 
 	if step != nil {
 		out.For.Step = copyExpression(step)
 	}
-	nextStart := lineStart + uint(len(text[lineStart:end])-len(strings.TrimLeft(text[lineStart:end], " \t")))
-	span, _ := s.Span(int(nextStart), int(n.EndByte()))
-	out.For.NextSite = syntax.Atom{Text: text[nextStart:n.EndByte()], Span: span}
+	span, _ := s.Span(int(nextStart), int(nextEnd))
+	out.For.NextSite = syntax.Atom{Text: text[nextStart:nextEnd], Span: span}
 	if next != nil {
 		out.For.NextName = atom(named(next)[0], s)
 	}

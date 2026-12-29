@@ -184,9 +184,7 @@ func variantLineGap(text string) bool {
 
 func variantTrivia(text string) bool {
 	for line := range strings.SplitSeq(text, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" && !strings.HasPrefix(line, "'") && !strings.EqualFold(line, "Rem") &&
-			!(len(line) > 3 && strings.EqualFold(line[:3], "Rem") && strings.ContainsRune(" \t", rune(line[3]))) {
+		if !syntax.LineTrivia(line) {
 			return false
 		}
 	}
@@ -278,14 +276,14 @@ func equalVariantAssignment(got, want *ValueAssignment) bool {
 }
 
 func (m *boundModule) validateVariantArrayEntry(proc *boundProcedure, isCallee bool) (bool, error) {
+	if m.hasVariantSubtotalSource() {
+		return m.validateVariantSubtotalEntry(proc, isCallee)
+	}
 	var raw *syntax.Item
 	if m.original != nil {
 		raw = variantArrayDeclaration(m.original.module)
 	}
 	if raw == nil {
-		if m.hasVariantSubtotalSource() {
-			return m.validateVariantSubtotalEntry(proc, isCallee)
-		}
 		if m.original != nil && m.original.checks.runtimeVariantArrayEntry {
 			return false, unsupported("Variant array entry lacks its checked source", proc.span)
 		}

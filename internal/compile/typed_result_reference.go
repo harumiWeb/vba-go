@@ -119,8 +119,12 @@ func bareResultCopyProjection(span source.Span, target syntax.Atom, local longLo
 
 // Atom and ID equality keep the original snapshot handle in the comparison.
 func (read typedResultRead) matchesCheckedLeaf(actual *checkedExpression) bool {
+	return read.declaredRead.matchesCheckedName(actual, read.declaration.id)
+}
+
+func (read declaredRead) matchesCheckedName(actual *checkedExpression, result boundID) bool {
 	return actual != nil && actual.kind == syntax.NameExpression && actual.typ == read.typ &&
-		actual.site == read.use && actual.declaration == read.declaration.name && actual.result == read.declaration.id &&
+		actual.site == read.use && actual.declaration == read.declaration.name && actual.result == result &&
 		actual.operator == (syntax.Atom{}) && actual.stringComparison == "" && actual.operandType == "" &&
 		actual.left == nil && actual.right == nil && actual.operand == nil && actual.call == nil &&
 		actual.intrinsic == intrinsic.Invalid && actual.arguments == nil && actual.array == nil && actual.arrayBound == nil
@@ -164,14 +168,18 @@ type typedResultDestination struct {
 }
 
 func (dst typedResultDestination) matchesLet(m *boundModule, actual *ValueAssignment, typ string) bool {
+	return dst.matchesDeclaredLet(m.source, m.symbols, actual, typ)
+}
+
+func (dst typedResultDestination) matchesDeclaredLet(src source.Snapshot, symbols map[boundID]boundSymbol, actual *ValueAssignment, typ string) bool {
 	d := dst.declaration
 	start, end := actual.Span.Bounds()
-	return actual.Span.Source() == m.source && d.name.Span.Source() == m.source && d.typ.Span.Source() == m.source &&
-		longLocalToken(m.source, dst.use, start, end) && strings.EqualFold(dst.use.Text, d.name.Text) &&
-		d.matchesSymbol(m.symbols, dst.owner, false) && actual.Declaration == d.name && actual.Target == dst.use &&
+	return actual.Span.Source() == src && d.name.Span.Source() == src && d.typ.Span.Source() == src &&
+		longLocalToken(src, dst.use, start, end) && strings.EqualFold(dst.use.Text, d.name.Text) &&
+		d.matchesSymbol(symbols, dst.owner, false) && actual.Declaration == d.name && actual.Target == dst.use &&
 		actual.TargetType == d.typ && actual.arrayTarget == nil &&
 		actual.FunctionResult == (d.id.role == boundResultRole) &&
-		(d.id.role == boundResultRole || d.id.role == boundLocalRole && boundStorage(m.symbols, d.name) == d.id) &&
+		(d.id.role == boundResultRole || d.id.role == boundLocalRole && boundStorage(symbols, d.name) == d.id) &&
 		actual.SourceType == typ && strings.EqualFold(d.typ.Text, typ)
 }
 

@@ -101,7 +101,7 @@ func (s subtotalScope) loop(item syntax.Item, lo, hi int) bool {
 	nextStart, nextEnd := f.NextSite.Span.Bounds()
 	if !longLocalToken(s.src, item.Name, lo, hi) || !longLocalToken(s.src, f.Start.Site, ne, hi) ||
 		!longLocalToken(s.src, f.Limit.Site, lowerEnd, hi) ||
-		!longLocalToken(s.src, f.NextSite, upperEnd, hi) || nextEnd != hi ||
+		!longLocalToken(s.src, f.NextSite, upperEnd, hi) || !syntax.LineTrivia(text[nextEnd:hi]) ||
 		!subtotalWords(text[lo:ns], "For") || strings.TrimSpace(text[ne:lowerStart]) != "=" ||
 		!subtotalWords(text[lowerEnd:upperStart], "To") || strings.ContainsAny(text[lo:upperEnd], "\r\n") ||
 		!s.bound(f.Start, "LBound") || !s.bound(f.Limit, "UBound") {
@@ -127,7 +127,7 @@ func (s subtotalScope) branch(item syntax.Item, lo, hi int, counter string) bool
 	end, endAfter := item.End.Span.Bounds()
 	lineTail := strings.IndexByte(text[ce:hi], '\n')
 	if !longLocalToken(s.src, item.End, ce, hi) || endAfter != hi || lineTail < 0 ||
-		!subtotalWords(text[lo:cs], "If") || !subtotalWords(text[ce:ce+lineTail], "Then") {
+		!subtotalWords(text[lo:cs], "If") || !syntax.KeywordLineTail(text[ce:ce+lineTail], "Then") {
 		return false
 	}
 	if !item.Else.Span.HasLocation() {
@@ -156,11 +156,10 @@ func (s subtotalScope) assignment(item syntax.Item, lo, hi int, counter string) 
 			s.names[strings.ToLower(item.Value.Text)] == "Double"
 	}
 	return s.names[strings.ToLower(item.Name.Text)] == "Double" && item.Arithmetic != nil &&
-		item.Arithmetic.Site == item.Value && item.Arithmetic.Kind == syntax.BinaryExpression &&
-		s.doubleExpression(item.Arithmetic, vs-1, ve+1, counter)
+		item.Arithmetic.Site == item.Value && s.doubleExpression(item.Arithmetic, vs-1, ve+1, counter, true)
 }
 
-func (s subtotalScope) doubleExpression(e *syntax.Expression, parentStart, parentEnd int, counter string) bool {
+func (s subtotalScope) doubleExpression(e *syntax.Expression, parentStart, parentEnd int, counter string, requireSum bool) bool {
 	if e == nil {
 		return false
 	}
@@ -171,11 +170,16 @@ func (s subtotalScope) doubleExpression(e *syntax.Expression, parentStart, paren
 	}
 	switch e.Kind {
 	case syntax.NameExpression:
-		return s.names[strings.ToLower(e.Site.Text)] == "Double"
+		return !requireSum && s.names[strings.ToLower(e.Site.Text)] == "Double"
 	case syntax.FunctionCallExpression:
-		return counter != "" && s.elementCall(e, "CDbl", counter)
+		return !requireSum && counter != "" && s.elementCall(e, "CDbl", counter)
 	case syntax.GroupExpression:
-		return e.Left != nil && s.doubleExpression(e.Left, lo, hi, counter)
+		if e.Left == nil || !s.doubleExpression(e.Left, lo, hi, counter, requireSum) {
+			return false
+		}
+		start, end := e.Left.Site.Span.Bounds()
+		text := s.src.Text()
+		return strings.TrimSpace(text[lo:start]) == "(" && strings.TrimSpace(text[end:hi]) == ")"
 	case syntax.BinaryExpression:
 		if e.Operator.Text != "+" || e.Left == nil || e.Right == nil ||
 			!longLocalToken(s.src, e.Operator, lo, hi) {
@@ -185,8 +189,8 @@ func (s subtotalScope) doubleExpression(e *syntax.Expression, parentStart, paren
 		_, leftEnd := e.Left.Site.Span.Bounds()
 		rightStart, _ := e.Right.Site.Span.Bounds()
 		return leftEnd <= os && oe <= rightStart &&
-			s.doubleExpression(e.Left, lo, hi, counter) &&
-			s.doubleExpression(e.Right, lo, hi, counter)
+			s.doubleExpression(e.Left, lo, hi, counter, false) &&
+			s.doubleExpression(e.Right, lo, hi, counter, false)
 	default:
 		return false
 	}

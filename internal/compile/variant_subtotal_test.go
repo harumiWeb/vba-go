@@ -23,6 +23,99 @@ Public Function NumericSubtotal(ByVal prices As Variant) As Double
 End Function
 `
 
+func TestVariantSubtotalRejectsCorrelatedProducerErrors(t *testing.T) {
+	text := strings.Replace(subtotalSource, "Dim total As Double", "Dim total As Double\n    Dim other As Double\n    Dim j As Long", 1)
+	text = strings.Replace(text, "        End If", "        Else\n            other = other + total\n        End If", 1)
+	for _, name := range []string{"storage", "branches", "next"} {
+		t.Run(name, func(t *testing.T) {
+			r := subtotalChecked(t, text)
+			symbols := r.ir.symbols
+			r.ir = nil
+			raw := r.sourceModule
+			body := raw.Items[1].Body
+			other, j := body[2].Name, body[3].Name
+			switch name {
+			case "storage":
+				// Simulate the checker assigning the same type to the wrong
+				// declaration. Let assembly consume that erroneous fact.
+				r.ValueAssignments[2].expression.declaration = other
+			case "branches":
+				r.ValueAssignments[0], r.ValueAssignments[1] = r.ValueAssignments[1], r.ValueAssignments[0]
+			case "next":
+				r.loops[0].next = j
+			}
+			m := buildBoundModule(raw, &r, symbols)
+			if m.coverage.complete() || m.original != nil {
+				t.Fatal("incorrect checker fact reached normal assembly")
+			}
+			// Bypass the construction gate and inspect the actual result of
+			// passing the faulty producer output into the common assembler.
+			m = assembleBoundModule(raw, &r, symbols)
+			if !m.coverage.complete() {
+				t.Fatalf("fixture did not construct a plausible Bound: %+v", m.coverage)
+			}
+			ops := m.procedures[0].operations
+			switch name {
+			case "storage":
+				if ops[1].assignment.value.declaration != (boundID{other.Span, boundLocalRole}) {
+					t.Fatal("the wrong checked declaration did not propagate to Bound")
+				}
+			case "branches":
+				branch := ops[0].loop.body[0].branch
+				branch.then, branch.otherwise = branch.otherwise, branch.then
+				if branch.then[0].assignment.association != &r.ValueAssignments[0] {
+					t.Fatal("the swapped arm does not carry its corresponding checked assignment")
+				}
+			case "next":
+				if ops[0].loop.next != (boundID{j.Span, boundLocalRole}) {
+					t.Fatal("the wrong checked Next declaration did not propagate to Bound")
+				}
+			}
+			_, _, err := prepareCallableModule(m, "NumericSubtotal")
+			requireVariantExecutionCode(t, err, ExecutionUnsupported)
+			_, _, _, err = prepareLongFunction(m, "NumericSubtotal")
+			requireVariantExecutionCode(t, err, ExecutionUnsupported)
+		})
+	}
+}
+
+func TestVariantSubtotalGroupingAndCommentBoundaries(t *testing.T) {
+	for _, tc := range []struct{ name, old, replacement string }{
+		{"outer", "total + CDbl(prices(i))", "(((total + CDbl(prices(i)))))"},
+		{"for", "To UBound(prices)", "To UBound(prices) ' comment: \x22quote\x22"},
+		{"if", ")) Then", ")) Then ' comment: \x22quote\x22"},
+		{"next", "Next i", "Next i ' comment: \x22quote\x22"},
+		{"next-without-name", "Next i", "Next ' comment"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, eol := range []string{"\n", "\r\n"} {
+				src := strings.Replace(subtotalSource, tc.old, tc.replacement, 1)
+				got, err := runSubtotal(t.Context(), strings.ReplaceAll(src, "\n", eol), 63)
+				if err != nil || got.Value.Double != 31.25 || got.Instructions != 63 {
+					t.Fatalf("line ending %q: %+v / %v", eol, got, err)
+				}
+			}
+		})
+	}
+	for _, tc := range []struct{ name, old, replacement string }{
+		{"bad-group", "total + CDbl(prices(i))", "(total + CDbl(prices(i)) 1)"},
+		{"wrong-operand", "total + CDbl(prices(i))", "(total + i)"},
+		{"for-colon", "To UBound(prices)", "To UBound(prices): total = total + total ' bounds"},
+		{"if-extra", ")) Then", ")) Then total = total + total ' predicate"},
+		{"next-colon", "Next i", "Next i: NumericSubtotal = total ' next"},
+		{"next-many", "Next i", "Next i, total ' next"},
+		{"label", "If IsNumeric", "Here: If IsNumeric"},
+		{"else-if", "        End If", "        ElseIf IsNumeric(prices(i)) Then\n        End If"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := runSubtotal(t.Context(), strings.Replace(subtotalSource, tc.old, tc.replacement, 1), 1000)
+			if err == nil {
+				t.Fatal("source accepted")
+			}
+		})
+	}
+}
+
 func runSubtotal(ctx context.Context, text string, budget uint64) (ExecutionResult, error) {
 	return ExecuteFunction(ctx, doubleInput(text), "NumericSubtotal", variantArrayArgs()[:1], budget, ExecutionCheckRuntime)
 }
@@ -159,6 +252,12 @@ func TestVariantSubtotalRejectsBoundMutations(t *testing.T) {
 		}},
 		{"association", func(m *boundModule, _ *boundFor, b *boundIf) {
 			b.then[0].assignment.association = &m.original.checks.ValueAssignments[1]
+		}},
+		{"bound-other-snapshot", func(m *boundModule, _ *boundFor, b *boundIf) {
+			v := &b.then[0].assignment.value.binary.right
+			lo, hi := v.site.Span.Bounds()
+			other, _ := source.NewSnapshot(m.source.Text())
+			v.site.Span, _ = other.Span(lo, hi)
 		}},
 		{"forbidden-cycle", func(_ *boundModule, _ *boundFor, b *boundIf) {
 			v := &b.then[0].assignment.value

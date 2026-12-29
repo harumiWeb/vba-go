@@ -58,7 +58,7 @@ func normalizeBlockIf(nodes []*sitter.Node, first int, s source.Snapshot, consta
 	out := syntax.Item{Span: span, Grammar: "unverified-block-if"}
 	header, end := nodes[first], nodes[last]
 	condition := header.ChildByFieldName("condition")
-	if !known || condition == nil || header.HasError() || end.HasError() || len(named(header)) != 1 || len(named(end)) != 0 || !physicalLineStart(header, s) || !physicalLineEnd(header, s) || !physicalLineStart(end, s) || !physicalLineEnd(end, s) || !keywordPrefix(s.Text()[header.StartByte():condition.StartByte()], "If") || !inlineKeyword(s.Text()[condition.EndByte():header.EndByte()], "Then") || !inlineKeyword(atom(end, s).Text, "End If") {
+	if !known || condition == nil || header.HasError() || end.HasError() || len(named(header)) != 1 || len(named(end)) != 0 || !physicalLineStart(header, s) || !syntax.LineTrivia(physicalLineTail(header, s)) || !physicalLineStart(end, s) || !physicalLineEnd(end, s) || !keywordPrefix(s.Text()[header.StartByte():condition.StartByte()], "If") || !syntax.KeywordLineTail(s.Text()[condition.EndByte():header.EndByte()], "Then") || !inlineKeyword(atom(end, s).Text, "End If") {
 		return out, last + 1
 	}
 	out.Kind, out.Grammar, out.End = syntax.BlockIf, "block-if", atom(end, s)
