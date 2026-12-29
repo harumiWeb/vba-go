@@ -497,7 +497,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	// Identify the entry from source before retaining evidence or walking any
 	// checked expressions. Neither side can unilaterally authorize assembly.
 	if (variantEntry != nil) != r.runtimeVariantArrayEntry ||
-		variantEntry != nil && !matchesVariantArrayFacts(*variantEntry, r) ||
+		variantEntry != nil && !matchesVariantArrayFacts(variantEntry, r, nil, nil) ||
 		(subtotalEntry != nil) != r.runtimeVariantSubtotal ||
 		subtotalEntry != nil && !matchesSubtotalChecks(module, r, symbols) {
 		var span source.Span

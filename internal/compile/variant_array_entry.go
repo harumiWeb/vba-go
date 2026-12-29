@@ -281,32 +281,62 @@ func checkVariantArrayBody(r *Result, proc syntax.Item) {
 	}
 }
 
-func matchesVariantArrayFacts(proc syntax.Item, r *Result) bool {
-	want, ok := indexedVariantAssignment(proc)
-	if !ok || !r.runtimeVariantSlice || !r.runtimeVariantArrayEntry || len(r.ValueAssignments) != 1 ||
+// indexedVariantRead records only the source occurrences and conversion needed
+// to compare the checked and live Bound forms of one indexed result.
+type indexedVariantRead struct {
+	proc           *syntax.Item
+	element, index syntax.Atom
+	intrinsic      intrinsic.ID
+	conversion     letConversion
+}
+
+func matchesVariantArrayFacts(proc *syntax.Item, r *Result, m *boundModule, live *boundProcedure) bool {
+	if !r.runtimeVariantSlice || !r.runtimeVariantArrayEntry || len(r.ValueAssignments) != 1 ||
 		len(r.Calls)+len(r.Assignments)+len(r.Jumps)+len(r.labels)+len(r.conditions)+len(r.loops)+len(r.dynamicRedims)+len(r.exits) != 0 {
 		return false
 	}
-	return equalVariantAssignment(&r.ValueAssignments[0], &want)
+	index, definition, ok := rawVariantRead(*proc)
+	if !ok {
+		return false
+	}
+	_, conversion := indexedVariantResult(proc.Type.Text)
+	read := indexedVariantRead{proc: proc, element: proc.Body[0].Expression.Arguments[0].Value,
+		index: index, intrinsic: definition.ID, conversion: conversion}
+	checked := &r.ValueAssignments[0]
+	return read.matchesChecked(checked) && (live == nil || read.matchesBound(m, live, checked))
 }
 
-// Snapshot handles are identities. Compare their atoms directly before a
-// structural comparison could equate separate snapshots with identical text.
-func equalVariantAssignment(got, want *ValueAssignment) bool {
-	if got == nil || got.expression == nil || len(got.expression.arguments) != 1 {
+func (read indexedVariantRead) matchesChecked(fact *ValueAssignment) bool {
+	if fact == nil || fact.expression == nil || len(fact.expression.arguments) != 1 {
 		return false
 	}
-	actualRoot, expectedRoot := got.expression, want.expression
-	a, e := actualRoot.arguments[0], expectedRoot.arguments[0]
-	if a == nil || a.array == nil || a.array.index == nil ||
-		actualRoot.site != expectedRoot.site || a.site != e.site || a.array.span != e.array.span ||
-		a.array.declaration != e.array.declaration || a.array.index.site != e.array.index.site ||
-		a.array.index.declaration != e.array.index.declaration {
+	proc, stmt := read.proc, read.proc.Body[0]
+	header := *fact
+	header.expression = nil
+	if header != (ValueAssignment{Span: stmt.Span, Target: stmt.Name, Declaration: proc.Name, TargetType: proc.Type,
+		Value: stmt.Value, SourceType: read.conversion.from, FunctionResult: true}) {
 		return false
 	}
-	copy, expected := *got, *want
-	copy.expression, expected.expression = nil, nil
-	return copy == expected && reflect.DeepEqual(actualRoot, expectedRoot)
+	root := *fact.expression
+	element := root.arguments[0]
+	root.arguments = nil
+	if !matchesIndexedCheckedNode(root, checkedExpression{kind: syntax.FunctionCallExpression, site: stmt.Value,
+		typ: read.conversion.from, intrinsic: read.intrinsic}) || element == nil || element.array == nil || element.array.index == nil {
+		return false
+	}
+	value, array := *element, *element.array
+	index := *array.index
+	value.array, array.index = nil, nil
+	return matchesIndexedCheckedNode(value, checkedExpression{kind: syntax.FunctionCallExpression, site: read.element, typ: "Variant"}) &&
+		array == (checkedArrayElement{declaration: proc.Parameters[0].Name, span: read.element.Span, external: true}) &&
+		matchesIndexedCheckedNode(index, checkedExpression{kind: syntax.NameExpression, site: read.index,
+			declaration: proc.Parameters[1].Name, typ: "Long"})
+}
+
+// Check source identity before using structural equality to reject extra fields.
+// The caller checks each required child separately at its own source occurrence.
+func matchesIndexedCheckedNode(got, want checkedExpression) bool {
+	return got.site == want.site && got.declaration == want.declaration && reflect.DeepEqual(got, want)
 }
 
 func (m *boundModule) validateVariantArrayEntry(proc *boundProcedure, isCallee bool) (bool, error) {
@@ -331,16 +361,21 @@ func (m *boundModule) validateVariantArrayEntry(proc *boundProcedure, isCallee b
 	reject := unsupported("Variant array entry does not match its checked source", proc.span)
 	if isCallee || m.original.module.Source != m.source || len(m.procedures) != 1 ||
 		len(proc.parameters) != 2 || len(proc.operations) != 1 || len(m.symbols) != 4 ||
-		!matchesVariantArrayFacts(*raw, &m.original.checks) {
+		!matchesVariantArrayFacts(raw, &m.original.checks, m, proc) {
 		return false, reject
 	}
+	return true, nil
+}
+
+func (read indexedVariantRead) matchesBound(m *boundModule, proc *boundProcedure, checked *ValueAssignment) bool {
+	raw := read.proc
 	owner := boundID{raw.Name.Span, boundProcedureRole}
 	result := boundID{raw.Name.Span, boundResultRole}
 	array := boundID{raw.Parameters[0].Name.Span, boundParameterRole}
 	index := boundID{raw.Parameters[1].Name.Span, boundParameterRole}
 	if proc.span != raw.Span || proc.id != owner || proc.result != result ||
 		proc.parameters[0] != array || proc.parameters[1] != index {
-		return false, reject
+		return false
 	}
 	symbolsMatch := true
 	visitBoundDeclarations(m.original.module, func(expected boundSymbol) {
@@ -350,40 +385,35 @@ func (m *boundModule) validateVariantArrayEntry(proc *boundProcedure, isCallee b
 			reflect.DeepEqual(got, expected)
 	})
 	if !symbolsMatch {
-		return false, reject
+		return false
 	}
 	stmt := raw.Body[0]
-	site := stmt.Expression.Arguments[0].Value
-	indexSite := stmt.Expression.Arguments[0].Expression.ArrayIndices[0].Site
 	op := proc.operations[0]
 	if op.assignment == nil || op != (boundOperation{span: stmt.Span, assignment: op.assignment}) {
-		return false, reject
-	}
-	resultIntrinsic, conversion := indexedVariantResult(raw.Type.Text)
-	want := boundAssignment{
-		target: boundLocation{id: result, site: stmt.Name, typ: conversion.to},
-		value: boundValue{site: stmt.Value, typ: conversion.from, intrinsic: resultIntrinsic, arguments: []boundValue{{
-			site: site, typ: "Variant", declaration: array,
-			array: &boundArrayElement{span: site.Span, external: true, index: boundValue{site: indexSite, typ: "Long", declaration: index}},
-		}}},
-		association: &m.original.checks.ValueAssignments[0],
-		conversion:  conversion,
+		return false
 	}
 	got := op.assignment
-	checked := want.association
-	if !equalVariantAssignment(got.association, checked) || got.target != want.target ||
-		got.value.site != stmt.Value || len(got.value.arguments) != 1 {
-		return false, reject
+	if got.target != (boundLocation{id: result, site: stmt.Name, typ: read.conversion.to}) ||
+		got.conversion != read.conversion || got.integer != nil ||
+		(got.association != checked && !read.matchesChecked(got.association)) || len(got.value.arguments) != 1 {
+		return false
 	}
-	element := got.value.arguments[0]
-	if element.site != site || element.declaration != array || element.array == nil ||
-		element.array.span != site.Span || element.array.index.site != indexSite || element.array.index.declaration != index {
-		return false, reject
+	root := got.value
+	element := root.arguments[0]
+	root.arguments = nil
+	if !matchesIndexedBoundNode(root, boundValue{site: stmt.Value, typ: read.conversion.from, intrinsic: read.intrinsic}) ||
+		element.array == nil {
+		return false
 	}
-	copy := *got
-	copy.association, want.association = nil, nil
-	if !reflect.DeepEqual(copy, want) {
-		return false, reject
-	}
-	return true, nil
+	arrayRead := *element.array
+	indexRead := arrayRead.index
+	element.array, arrayRead.index = nil, boundValue{}
+	return matchesIndexedBoundNode(element, boundValue{site: read.element, typ: "Variant", declaration: array}) &&
+		arrayRead.span == read.element.Span &&
+		reflect.DeepEqual(arrayRead, boundArrayElement{span: read.element.Span, external: true}) &&
+		matchesIndexedBoundNode(indexRead, boundValue{site: read.index, typ: "Long", declaration: index})
+}
+
+func matchesIndexedBoundNode(got, want boundValue) bool {
+	return got.site == want.site && got.declaration == want.declaration && reflect.DeepEqual(got, want)
 }

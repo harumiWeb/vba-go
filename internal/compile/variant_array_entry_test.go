@@ -403,3 +403,89 @@ func TestIndexedVariantArrayAmountBoundAgreement(t *testing.T) {
 		})
 	}
 }
+
+func TestIndexedVariantArraySourceOccurrenceAgreement(t *testing.T) {
+	for _, profile := range []struct{ name, text string }{
+		{"VarType", variantArraySource},
+		{"CDbl", indexedAmountSource},
+	} {
+		t.Run(profile.name, func(t *testing.T) {
+			for _, change := range []string{"other-occurrence", "other-snapshot", "extra-child", "equivalent-association", "wrong-association", "owner", "formal-order", "conversion"} {
+				t.Run(change, func(t *testing.T) {
+					r, err := checkRuntime(doubleInput(profile.text))
+					if err != nil || !r.ir.coverage.complete() {
+						t.Fatalf("fixture: %v / %v", err, r.Gaps)
+					}
+					m := r.ir
+					proc := r.sourceModule.Items[1]
+					checked := &m.original.checks.ValueAssignments[0]
+					read := checked.expression.arguments[0].array.index
+					assignment := m.procedures[0].operations[0].assignment
+					liveIndex := &assignment.value.arguments[0].array.index
+					switch change {
+					case "other-occurrence", "other-snapshot", "extra-child":
+						if change == "other-occurrence" {
+							read.site = proc.Parameters[1].Name
+							liveIndex.site = read.site
+						} else if change == "other-snapshot" {
+							copy, err := source.NewSnapshot(profile.text)
+							if err != nil {
+								t.Fatal(err)
+							}
+							start, end := read.site.Span.Bounds()
+							read.site.Span, _ = copy.Span(start, end)
+							liveIndex.site = read.site
+						} else {
+							read.arguments = []*checkedExpression{}
+							liveIndex.arguments = []boundValue{}
+						}
+						r.ValueAssignments[0] = *checked
+						pre := buildBoundModule(r.sourceModule, &r, m.symbols)
+						if pre.original != nil || len(pre.procedures) != 0 || len(pre.coverage.holes) != 1 || pre.coverage.holes[0] != proc.Span {
+							t.Fatal("mismatched checked occurrence reached assembly")
+						}
+					case "equivalent-association", "wrong-association":
+						copy := *checked
+						root := *copy.expression
+						element := *root.arguments[0]
+						array := *element.array
+						index := *array.index
+						if change == "wrong-association" {
+							index.site = proc.Parameters[1].Name
+						}
+						copy.expression, root.arguments, element.array, array.index = &root, []*checkedExpression{&element}, &array, &index
+						assignment.association = &copy
+					case "owner":
+						id := m.procedures[0].parameters[1]
+						symbol := m.symbols[id]
+						symbol.owner = m.procedures[0].result
+						m.symbols[id] = symbol
+					case "formal-order":
+						params := m.procedures[0].parameters
+						params[0], params[1] = params[1], params[0]
+					case "conversion":
+						assignment.conversion.from = "Variant"
+					}
+					wantOK := change == "equivalent-association"
+					if validAssembledVariantEntry(m) != wantOK {
+						t.Fatalf("assembled entry acceptance, want %v", wantOK)
+					}
+					_, _, standaloneErr := prepareCallableModule(m, proc.Name.Text)
+					_, _, _, prepareErr := prepareLongFunction(m, proc.Name.Text)
+					for _, err := range []error{standaloneErr, prepareErr} {
+						if wantOK {
+							if err != nil {
+								t.Fatal(err)
+							}
+							continue
+						}
+						got := requireVariantExecutionCode(t, err, ExecutionUnsupported)
+						if got.Span != proc.Span || got.Err.Error() != "Variant array entry does not match its checked source" {
+							t.Fatalf("unexpected diagnostic: %v at %v", got, got.Span)
+						}
+					}
+				})
+			}
+		})
+	}
+}
