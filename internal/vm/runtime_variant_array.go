@@ -151,7 +151,17 @@ func scanVariantArray(ctx context.Context, count int, at func(int) (ValueKind, i
 }
 
 // Check the four expected instructions without traversing any unexpected edges.
-func externalVariantCode(code []Instruction, array, index, result Location) bool {
+func externalVariantCode(code []Instruction, array, index, result Location, kind ValueKind) bool {
+	var op Op
+	var id intrinsic.ID
+	switch kind {
+	case ValueKindLong:
+		op, id = AssignLong, intrinsic.VarType
+	case ValueKindDouble:
+		op, id = AssignDouble, intrinsic.CDbl
+	default:
+		return false
+	}
 	if len(code) != 1 || len(code[0].Value) != 2 || len(code[0].Value[0].Value) != 1 {
 		return false
 	}
@@ -159,10 +169,10 @@ func externalVariantCode(code []Instruction, array, index, result Location) bool
 	read, call := store.Value[0], store.Value[1]
 	offset := read.Value[0]
 	store.Value, read.Value = nil, nil
-	return reflect.DeepEqual(store, Instruction{Op: AssignLong, Location: result, Type: "Long", Span: store.Span, ValueSpan: store.ValueSpan}) &&
+	return reflect.DeepEqual(store, Instruction{Op: op, Location: result, Type: kind.Name(), Span: store.Span, ValueSpan: store.ValueSpan}) &&
 		reflect.DeepEqual(read, Instruction{Op: LoadArrayValueVariant, Location: array, Span: read.Span}) &&
 		reflect.DeepEqual(offset, Instruction{Op: LoadLong, Location: index, Type: "Long", Span: offset.Span}) &&
-		reflect.DeepEqual(call, Instruction{Op: CallIntrinsic, Intrinsic: intrinsic.VarType, Span: call.Span})
+		reflect.DeepEqual(call, Instruction{Op: CallIntrinsic, Intrinsic: id, Span: call.Span})
 }
 
 func (v *interpreter) enterExternalVariant(p Procedure, args []Value, order []uint32, span source.Span, depth uint32) error {
@@ -171,11 +181,12 @@ func (v *interpreter) enterExternalVariant(p Procedure, args []Value, order []ui
 		return unsupported("external Variant array requires a closed entry frame", span)
 	}
 	array, index := p.Parameters[0], p.Parameters[1]
+	resultKind := p.Slots[p.Result].Kind
 	if array == index || array == p.Result || index == p.Result ||
 		!reflect.DeepEqual(p.Slots[array], Value{Kind: ValueKindArray}) ||
 		!reflect.DeepEqual(p.Slots[index], Value{Kind: ValueKindLong}) ||
-		!reflect.DeepEqual(p.Slots[p.Result], Value{Kind: ValueKindLong}) ||
-		!externalVariantCode(p.Code, array, index, p.Result) {
+		!reflect.DeepEqual(p.Slots[p.Result], Value{Kind: resultKind}) ||
+		!externalVariantCode(p.Code, array, index, p.Result, resultKind) {
 		return unsupported("external Variant array entry storage or bytecode is invalid", span)
 	}
 	if args[0].Kind != ValueKindArray || args[1].Kind != ValueKindLong {

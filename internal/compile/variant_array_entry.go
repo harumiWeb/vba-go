@@ -19,6 +19,18 @@ func hasScalarVariantFormal(proc syntax.Item) bool {
 	return false
 }
 
+// indexedVariantResult keeps the intrinsic and the result assignment paired.
+func indexedVariantResult(resultType string) (intrinsic.ID, letConversion) {
+	switch {
+	case strings.EqualFold(resultType, "Long"):
+		return intrinsic.VarType, letConversion{"Integer", "Long"}
+	case strings.EqualFold(resultType, "Double"):
+		return intrinsic.CDbl, letConversion{"Double", "Double"}
+	default:
+		return intrinsic.Invalid, letConversion{}
+	}
+}
+
 func variantArrayDeclaration(module syntax.Module) *syntax.Item {
 	if len(module.Items) != 2 || !module.TokenInventoryComplete ||
 		len(module.Recovery) != 0 || len(module.MissingLetExpressions) != 0 {
@@ -30,6 +42,7 @@ func variantArrayDeclaration(module syntax.Module) *syntax.Item {
 	ps, pe := proc.Span.Bounds()
 	procShape := *proc
 	procShape.Parameters, procShape.Body = nil, nil
+	resultIntrinsic, _ := indexedVariantResult(proc.Type.Text)
 	if option.Kind != syntax.Explicit || option.Span.Source() != src || proc.Span.Source() != src || oe > ps ||
 		!reflect.DeepEqual(option, syntax.Item{Kind: syntax.Explicit, Span: option.Span, Grammar: "option_statement"}) ||
 		!reflect.DeepEqual(procShape, syntax.Item{Kind: syntax.Function, Span: proc.Span, Grammar: "function_declaration", Name: proc.Name, Type: proc.Type}) ||
@@ -37,7 +50,7 @@ func variantArrayDeclaration(module syntax.Module) *syntax.Item {
 		!variantTrivia(src.Text()[pe:]) ||
 		!strings.EqualFold(strings.Join(strings.Fields(src.Text()[os:oe]), " "), "Option Explicit") ||
 		proc.Kind != syntax.Function || proc.Private || !scalarDeclaration(*proc) || len(proc.Parameters) != 2 ||
-		!strings.EqualFold(proc.Type.Text, "Long") {
+		resultIntrinsic == intrinsic.Invalid {
 		return nil
 	}
 	ns, ne := proc.Name.Span.Bounds()
@@ -86,11 +99,6 @@ func rawVariantRead(proc syntax.Item) (index syntax.Atom, definition intrinsic.D
 		!strings.EqualFold(stmt.Name.Text, proc.Name.Text) || stmt.Expression == nil {
 		return
 	}
-	for _, name := range []syntax.Atom{proc.Name, proc.Parameters[0].Name, proc.Parameters[1].Name} {
-		if !syntax.IsPlainIdentifier(name.Text) || strings.EqualFold(name.Text, "VarType") {
-			return
-		}
-	}
 	outer := stmt.Expression
 	stmt.Expression = nil
 	if !reflect.DeepEqual(stmt, syntax.Item{Kind: syntax.ValueAssignment, Span: stmt.Span, Name: stmt.Name, Value: stmt.Value, Grammar: stmt.Grammar}) {
@@ -119,8 +127,14 @@ func rawVariantRead(proc syntax.Item) (index syntax.Atom, definition intrinsic.D
 		return
 	}
 	definition, valid = intrinsic.Lookup(outer.Name.Text)
-	if !valid || definition.ID != intrinsic.VarType || definition.Arity != 1 || definition.Result != intrinsic.IntegerType {
+	expected, conversion := indexedVariantResult(proc.Type.Text)
+	if !valid || definition.ID != expected || definition.Arity != 1 || string(definition.Result) != conversion.from {
 		return
+	}
+	for _, name := range []syntax.Atom{proc.Name, proc.Parameters[0].Name, proc.Parameters[1].Name} {
+		if !syntax.IsPlainIdentifier(name.Text) || strings.EqualFold(name.Text, outer.Name.Text) {
+			return
+		}
 	}
 	access := *arg.Expression
 	if len(access.ArrayIndices) != 1 || access.ArrayIndices[0] == nil || access.Call == nil {
@@ -206,7 +220,7 @@ func checkVariantArrayBody(r *Result, proc syntax.Item) {
 	if fact, ok := indexedVariantAssignment(proc); ok {
 		r.ValueAssignments = append(r.ValueAssignments, fact)
 	} else {
-		r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", proc.Span, "Expected a Long result assignment of VarType on the indexed Variant formal")
+		r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", proc.Span, "Expected a direct Long result from VarType or a Double result from CDbl on the indexed Variant formal")
 	}
 }
 
@@ -285,14 +299,15 @@ func (m *boundModule) validateVariantArrayEntry(proc *boundProcedure, isCallee b
 	if op.assignment == nil || op != (boundOperation{span: stmt.Span, assignment: op.assignment}) {
 		return false, reject
 	}
+	resultIntrinsic, conversion := indexedVariantResult(raw.Type.Text)
 	want := boundAssignment{
-		target: boundLocation{id: result, site: stmt.Name, typ: "Long"},
-		value: boundValue{site: stmt.Value, typ: "Integer", intrinsic: intrinsic.VarType, arguments: []boundValue{{
+		target: boundLocation{id: result, site: stmt.Name, typ: conversion.to},
+		value: boundValue{site: stmt.Value, typ: conversion.from, intrinsic: resultIntrinsic, arguments: []boundValue{{
 			site: site, typ: "Variant", declaration: array,
 			array: &boundArrayElement{span: site.Span, external: true, index: boundValue{site: indexSite, typ: "Long", declaration: index}},
 		}}},
 		association: &m.original.checks.ValueAssignments[0],
-		conversion:  letConversion{"Integer", "Long"},
+		conversion:  conversion,
 	}
 	got := op.assignment
 	checked := want.association

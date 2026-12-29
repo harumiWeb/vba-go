@@ -66,8 +66,9 @@ const (
 // arguments, or String followed by Long. ExecutionCheckRuntime also supports
 // an explicit Public Function with three required scalar ByVal Long parameters
 // and a Long result, or two required scalar ByVal Double parameters and a
-// Double result, or a Variant array and Long index for an indexed VarType
-// assignment returning Long. Arguments are in entry-parameter order and retain their
+// Double result. A Variant array followed by a Long index is supported for
+// an indexed VarType assignment returning Long or CDbl assignment returning Double.
+// Arguments are in entry-parameter order and retain their
 // explicit types; no coercion occurs. String conversion and its validation
 // precede source checking, matching the legacy String entry points.
 func ExecuteFunction(ctx context.Context, input Input, functionName string, arguments []ExecutionArgument, budget uint64, checkMode ExecutionCheckMode) (ExecutionResult, error) {

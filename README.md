@@ -52,9 +52,12 @@ overflow. A mixed operation widens the completed Integer operand to Double.
 The CLI writes the Double result as a number.
 
 An explicit Public Function in an `Option Explicit` standard module can take
-a caller-supplied Variant array and a Long index to inspect an element's type.
-Both parameters are required scalar `ByVal` formals, and the only statement
-assigns `VarType(array(index))` directly to the Long result.
+a caller-supplied Variant array and a Long index. Both parameters are required
+scalar `ByVal` formals. The only statement assigns `VarType(array(index))`
+to a Long result or `CDbl(array(index))` to a Double result. `CDbl` converts
+only the selected element and uses the existing ASCII decimal and uppercase-E
+rules for String values. It also charges one instruction per UTF-16 unit of
+the selected String.
 
 ```vb
 Option Explicit

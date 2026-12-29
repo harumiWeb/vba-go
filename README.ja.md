@@ -48,7 +48,10 @@ CLI は Double の結果を数値として出力します。
 
 `Option Explicit` のある標準モジュールの明示的な Public Function に、
 呼び出し元の Variant 配列と Long の添字を渡せます。仮引数はどちらも必須の
-スカラー `ByVal` です。本体は `VarType(配列(添字))` を Long の関数結果に直接代入する一文です。
+スカラー `ByVal` です。本体は `VarType(配列(添字))` を Long の関数結果に、
+または `CDbl(配列(添字))` を Double の関数結果に直接代入する一文です。
+`CDbl` は選択された要素だけを変換します。String には既存の ASCII 十進表記と
+大文字 E の指数表記の規則を適用し、UTF-16 コード単位ごとに命令予算を1消費します。
 
 ```vb
 Option Explicit

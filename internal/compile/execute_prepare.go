@@ -383,7 +383,8 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 		allowedString := !isCallee && (isResult && strings.EqualFold(symbolType, "String") || !isResult && strings.EqualFold(symbolType, "String") && (len(proc.parameters) == 1 || stringLongEntry && id == proc.parameters[0])) || isCallee && !isResult && stringParameter && id == proc.parameters[0] && strings.EqualFold(symbolType, "String")
 		allowedString = allowedString || privateStringCall && isResult && strings.EqualFold(symbolType, "String")
 		allowedString = allowedString || privateStringLongCall && !isResult && id == proc.parameters[0]
-		allowedDouble := doubleEntry || !isCallee && isResult && len(proc.parameters) == 1 && strings.EqualFold(m.symbols[proc.parameters[0]].typ.Text, "String") && strings.EqualFold(symbolType, "Double")
+		allowedDouble := doubleEntry || !isCallee && isResult && strings.EqualFold(symbolType, "Double") &&
+			(variantEntry || len(proc.parameters) == 1 && strings.EqualFold(m.symbols[proc.parameters[0]].typ.Text, "String"))
 		allowedBooleanResult := isResult && strings.EqualFold(symbolType, "Boolean") && (!isCallee && len(proc.parameters) == 0 || privateBooleanLongCall || privateBooleanStringCall)
 		allowedDoubleLocal := id.role == boundLocalRole && strings.EqualFold(symbolType, "Double")
 		allowedVariantLocal := id.role == boundLocalRole && strings.EqualFold(symbolType, "Variant")

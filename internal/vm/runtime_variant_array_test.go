@@ -191,3 +191,70 @@ func TestExternalVariantArrayIntakeRejectsInvalidSecondPass(t *testing.T) {
 		requireArrayError(t, err, ErrorInvalidInput)
 	}
 }
+
+func TestExternalVariantArrayAmountDirectVM(t *testing.T) {
+	const lower = -4
+	text := strings.Repeat("0", 4096)
+	const codeTicks = 4
+	ctx := t.Context()
+	array, err := NewVariantArray(ctx, 10000, lower, 1, func(int) (ValueKind, int32, float64, string) {
+		return ValueKindString, 0, 0, text
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text = "x"
+	src, err := source.NewSnapshot("CDbl(prices(i))")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, _ := src.Span(0, len(src.Text()))
+	procedure := func() Procedure {
+		p := externalVariantProcedure()
+		p.Slots[p.Result] = Value{Kind: ValueKindDouble}
+		store := &p.Code[0]
+		store.Op, store.Type = AssignDouble, "Double"
+		store.Value[1] = Instruction{Op: CallIntrinsic, Intrinsic: intrinsic.CDbl, Span: call}
+		return p
+	}
+	run := func(ctx context.Context, p Procedure, budget uint64) (Result, error) {
+		return ExecuteFunctionValues(ctx, map[uint32]Procedure{1: p}, 1, []Value{array, {Kind: ValueKindLong, Number: lower}}, budget, 3)
+	}
+	const intake = 1 + 4096
+	const fullBudget = intake + codeTicks + 4096
+	got, err := run(ctx, procedure(), fullBudget)
+	if err != nil || got.Value.Kind != ValueKindDouble || math.Float64bits(got.Value.Double) != 0 || got.Used != fullBudget {
+		t.Fatalf("direct amount = %+v / %v", got, err)
+	}
+	for name, mutate := range map[string]func(*Procedure){
+		"return-slot":            func(p *Procedure) { p.Slots[p.Result] = Value{Kind: ValueKindLong} },
+		"store-op":               func(p *Procedure) { p.Code[0].Op = AssignLong },
+		"store-type":             func(p *Procedure) { p.Code[0].Type = "Long" },
+		"intrinsic":              func(p *Procedure) { p.Code[0].Value[1].Intrinsic = intrinsic.VarType },
+		"other-double-intrinsic": func(p *Procedure) { p.Code[0].Value[1].Intrinsic = intrinsic.RoundDoubleTwoPlaces },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := procedure()
+			mutate(&p)
+			_, err := run(ctx, p, fullBudget)
+			requireArrayError(t, err, ErrorUnsupported)
+		})
+	}
+	old := externalVariantProcedure()
+	old.Code[0].Value[1].Intrinsic = intrinsic.CDbl
+	_, err = run(ctx, old, fullBudget)
+	requireArrayError(t, err, ErrorUnsupported)
+
+	// After frame entry and the four instructions, the third conversion
+	// checkpoint observes cancellation and budget exhaustion together.
+	const boundary = intake + codeTicks + 2
+	_, err = run(ctx, procedure(), boundary)
+	if got := requireArrayError(t, err, ErrorBudget); got.Span != call {
+		t.Fatalf("budget span = %v, want %v", got.Span, call)
+	}
+	checkpoint := &arrayCheckpointContext{Context: ctx, remaining: 8}
+	_, err = run(checkpoint, procedure(), boundary)
+	if got := requireArrayError(t, err, ErrorCancelled); got.Span != call {
+		t.Fatalf("cancellation span = %v, want %v", got.Span, call)
+	}
+}

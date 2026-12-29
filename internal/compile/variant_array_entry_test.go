@@ -7,11 +7,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/harumiWeb/vba-go/internal/intrinsic"
 	"github.com/harumiWeb/vba-go/internal/source"
 	"github.com/harumiWeb/vba-go/internal/syntax"
 )
 
 const variantArraySource = "Option Explicit\nPublic Function ItemKind(ByVal prices As Variant, ByVal i As Long) As Long\n    ItemKind = VarType(prices(i))\nEnd Function\n"
+
+const indexedAmountSource = "Option Explicit\nPublic Function ItemKind(ByVal prices As Variant, ByVal i As Long) As Double\n    ItemKind = CDbl(prices(i))\nEnd Function\n"
 
 func variantArrayArgs() []ExecutionArgument {
 	return []ExecutionArgument{{Kind: ExecutionArgumentVariantArray, VariantArray: &ExecutionVariantArray{
@@ -204,6 +207,17 @@ func TestIndexedVariantArrayBoundRequiresSourceAndCheckedAgreement(t *testing.T)
 		mutate     func(*Result)
 	}{
 		{"missing-marker", variantArraySource, func(r *Result) { r.runtimeVariantArrayEntry = false }},
+		{"amount-missing-marker-with-cycle", indexedAmountSource, func(r *Result) {
+			r.runtimeVariantArrayEntry = false
+			element := r.ValueAssignments[0].expression.arguments[0]
+			element.array.index = element
+		}},
+		{"amount-extra-label", indexedAmountSource, func(r *Result) {
+			r.labels = []syntax.Atom{r.sourceModule.Items[1].Parameters[1].Name}
+		}},
+		{"amount-checked-intrinsic", indexedAmountSource, func(r *Result) {
+			r.ValueAssignments[0].expression.intrinsic = intrinsic.VarType
+		}},
 		{"missing-marker-with-cycle", variantArraySource, func(r *Result) {
 			r.runtimeVariantArrayEntry = false
 			element := r.ValueAssignments[0].expression.arguments[0]
@@ -239,6 +253,8 @@ func TestIndexedVariantArrayStaysOutsideStaticCatalog(t *testing.T) {
 	}{
 		{variantArraySource, "ItemKind(1)", false},
 		{variantArraySource, "ItemKind(1,2)", false},
+		{indexedAmountSource, "ItemKind(1,2)", false},
+		{indexedAmountSource + ping, "Ping(1)", false},
 		{variantArraySource + ping, "Ping(1)", false},
 		{"Option Explicit\n" + ping, "Ping(1)", true},
 	} {
@@ -279,6 +295,106 @@ func TestIndexedVariantArrayStaysOutsideStaticCatalog(t *testing.T) {
 			} else if len(got.Calls) != 0 || len(got.Gaps) != 1 || got.Gaps[0].Code != "compile.call-lookup-unverified" {
 				t.Fatalf("incomplete catalog: %v / %v", got.Calls, got.Gaps)
 			}
+		})
+	}
+}
+
+func TestIndexedVariantArrayAmountUsesExistingConversion(t *testing.T) {
+	args := variantArrayArgs()
+	run := func(ctx context.Context, text string, budget uint64) (ExecutionResult, error) {
+		return ExecuteFunction(ctx, doubleInput(text), "ItemKind", args, budget, ExecutionCheckRuntime)
+	}
+	for _, budget := range []uint64{7, 12} {
+		_, err := run(t.Context(), indexedAmountSource, budget)
+		requireVariantExecutionCode(t, err, ExecutionBudget)
+	}
+	_, err := run(t.Context(), indexedAmountSource, 0)
+	requireVariantExecutionCode(t, err, ExecutionInvalidInput)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = run(ctx, indexedAmountSource, 7)
+	requireVariantExecutionCode(t, err, ExecutionCancelled)
+
+	// "x" is present in the array throughout. It affects intake cost only
+	// when another element is selected.
+	args[0].VariantArray.Values[3].Double = math.Copysign(0, -1)
+	for _, tc := range []struct {
+		index        int32
+		budget, bits uint64
+	}{
+		{-1, 11, 0x4024000000000000},
+		{0, 13, 0x4034000000000000},
+		{2, 11, 0x8000000000000000},
+	} {
+		args[1].Long = tc.index
+		got, err := run(t.Context(), indexedAmountSource, tc.budget)
+		if err != nil || got.Value.Type != "Double" || math.Float64bits(got.Value.Double) != tc.bits || got.Instructions != tc.budget {
+			t.Fatalf("index %d: %+v / %v", tc.index, got, err)
+		}
+	}
+	otherName := strings.ReplaceAll(indexedAmountSource, "prices", "VarType")
+	got, err := run(t.Context(), otherName, 11)
+	if err != nil || got.Value.Type != "Double" || math.Float64bits(got.Value.Double) != 0x8000000000000000 {
+		t.Fatalf("unrelated intrinsic name: %+v / %v", got, err)
+	}
+}
+
+func TestIndexedVariantArrayAmountClosedSource(t *testing.T) {
+	for _, tc := range []struct{ old, new string }{
+		{"As Long) As Double", "As Long) As Long"},
+		{"CDbl(prices(i))", "VarType(prices(i))"},
+		{"CDbl(prices(i))", "IsNumeric(prices(i))"},
+		{"CDbl(prices(i))", "Round(prices(i), 2)"},
+		{"CDbl(prices(i))", "CDbl(value := prices(i))"},
+		{"CDbl(prices(i))", "VBA.CDbl(prices(i))"},
+		{"CDbl(prices(i))", "CDbl(prices(i), i)"},
+		{"CDbl(prices(i))", "CDbl(prices(i),)"},
+		{"CDbl(prices(i))", "CDbl(prices(i)) + i"},
+		{"prices(i)", "prices(0)"},
+		{"prices(i)", "prices(i, i)"},
+		{"ByVal prices", "ByRef prices"},
+		{"    ItemKind =", "    Dim unused As Long\n    ItemKind ="},
+	} {
+		t.Run(tc.new, func(t *testing.T) {
+			text := strings.Replace(indexedAmountSource, tc.old, tc.new, 1)
+			_, err := ExecuteFunction(t.Context(), doubleInput(text), "ItemKind", variantArrayArgs(), 100, ExecutionCheckRuntime)
+			requireVariantExecutionCode(t, err, ExecutionUnsupported)
+		})
+	}
+	text := strings.ReplaceAll(indexedAmountSource, "prices", "cDbL")
+	_, err := ExecuteFunction(t.Context(), doubleInput(text), "ItemKind", variantArrayArgs(), 100, ExecutionCheckRuntime)
+	requireVariantExecutionCode(t, err, ExecutionUnsupported)
+}
+
+func TestIndexedVariantArrayAmountBoundAgreement(t *testing.T) {
+	for name, mutate := range map[string]func(*boundModule){
+		"checked-and-bound-intrinsic": func(m *boundModule) {
+			m.original.checks.ValueAssignments[0].expression.intrinsic = intrinsic.VarType
+			m.procedures[0].operations[0].assignment.value.intrinsic = intrinsic.VarType
+		},
+		"crossed-conversion": func(m *boundModule) {
+			m.procedures[0].operations[0].assignment.conversion = letConversion{"Integer", "Long"}
+		},
+		"missing-association": func(m *boundModule) {
+			m.procedures[0].operations[0].assignment.association = nil
+		},
+		"outer-source": func(m *boundModule) {
+			value := &m.procedures[0].operations[0].assignment.value
+			copy, _ := source.NewSnapshot(m.source.Text())
+			start, end := value.site.Span.Bounds()
+			value.site.Span, _ = copy.Span(start, end)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, err := checkRuntime(doubleInput(indexedAmountSource))
+			if err != nil || !r.ir.coverage.complete() {
+				t.Fatalf("fixture: %v / %+v", err, r.Gaps)
+			}
+			mutate(r.ir)
+			_, _, _, err = prepareLongFunction(r.ir, "ItemKind")
+			requireVariantExecutionCode(t, err, ExecutionUnsupported)
+			_, _, err = prepareCallableModule(r.ir, "ItemKind")
+			requireVariantExecutionCode(t, err, ExecutionUnsupported)
 		})
 	}
 }
