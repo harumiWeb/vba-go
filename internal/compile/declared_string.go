@@ -79,14 +79,14 @@ func findDeclaredStringScope(module syntax.Module, sites map[source.Span][]strin
 			p.firstStatement++
 			continue
 		}
-		if !declaredStringAssignment(stmt) {
+		if !directScalarAssignment(stmt) {
 			return nil
 		}
 	}
 	return p
 }
 
-func declaredStringAssignment(stmt syntax.Item) bool {
+func directScalarAssignment(stmt syntax.Item) bool {
 	return (stmt.Grammar == "assignment_statement" || stmt.Grammar == "let_statement") &&
 		(stmt.Kind == syntax.Assignment || stmt.Kind == syntax.ArithmeticAssignment || stmt.Kind == syntax.ValueAssignment) &&
 		syntax.IsPlainIdentifier(stmt.Name.Text) && stmt.Qualifier == (syntax.Atom{}) && stmt.Member == (syntax.Atom{}) &&
@@ -151,7 +151,7 @@ func (r *Result) finishDeclaredStringScope(explicit bool) bool {
 // been built. At preparation the same contract also checks the actual value,
 // operation and Let edge, without constructing a second tree.
 func (p *declaredStringScope) matchesAssignment(stmt syntax.Item, a *ValueAssignment, bound *boundAssignment) bool {
-	if a == nil || !declaredStringAssignment(stmt) || a.Span != stmt.Span || a.Value != stmt.Value || a.Target != stmt.Name ||
+	if a == nil || !directScalarAssignment(stmt) || a.Span != stmt.Span || a.Value != stmt.Value || a.Target != stmt.Name ||
 		a.SourceType != "String" || a.Call != nil || a.arrayTarget != nil || a.longLiteral != nil || a.longResultCopy {
 		return false
 	}

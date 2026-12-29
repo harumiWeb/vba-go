@@ -39,6 +39,15 @@ instructions and native Windows/macOS execution remain unverified.
 Use only reviewed, bounded source in a disposable OS sandbox. The compile path
 has no general resource-budget controller; VM limits do not constitute a sandbox.
 
+For a standard module with `Option Explicit` and a single explicit Public
+Function with two required scalar `ByVal … As Double` parameters and a Double
+result, pass both inputs as `--args '[{"type":"Double","value":80},{"type":"Double","value":0.125}]'`.
+Each object requires exactly one `type` key with the case-sensitive value
+`Double` and one `value` key with a finite JSON number. Bare integer arguments
+are Long values. Bare fractional arguments are rejected. The function can
+read the formals and combine them with parentheses, addition and multiplication
+in assignments to its result. The CLI writes the Double result as a number.
+
 ## Scope and evidence
 
 Ordinary compile output retains a project verdict of `indeterminate` whenever

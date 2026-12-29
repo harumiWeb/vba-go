@@ -65,6 +65,9 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 	var visit func(*boundProcedure) error
 	visit = func(procedure *boundProcedure) error {
 		// Match the source tree before validators recurse through Bound operands.
+		if _, err := m.validateDoubleEntry(procedure, procedure.id != entry.id); err != nil {
+			return err
+		}
 		if err := m.validateDeclaredStringOperations(procedure); err != nil {
 			return err
 		}
@@ -297,6 +300,10 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 	if proc == nil {
 		return nil, nil, nil, unsupported("Function has no checked result", source.Span{})
 	}
+	doubleEntry, err := m.validateDoubleEntry(proc, isCallee)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	if err := m.validateDeclaredStringOperations(proc); err != nil {
 		return nil, nil, nil, err
 	}
@@ -350,7 +357,7 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 	if isCallee && stringParameter && !strings.EqualFold(m.symbols[proc.result].typ.Text, "Long") && !privateBooleanStringCall && !privateStringCall {
 		return nil, nil, nil, unsupported("called String-parameter Functions require Long or a supported Private result", m.symbols[proc.result].typ.Span)
 	}
-	if !isCallee && len(proc.parameters) == 2 && !stringLongEntry && !longLongEntry {
+	if !isCallee && len(proc.parameters) == 2 && !stringLongEntry && !longLongEntry && !doubleEntry {
 		return nil, nil, nil, unsupported("two-argument entries require ByVal String followed by ByVal Long or two ByVal Long parameters", proc.span)
 	}
 	if stringLongEntry && !strings.EqualFold(m.symbols[proc.result].typ.Text, "Long") {
@@ -367,18 +374,18 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 		allowedString := !isCallee && (isResult && strings.EqualFold(symbolType, "String") || !isResult && strings.EqualFold(symbolType, "String") && (len(proc.parameters) == 1 || stringLongEntry && id == proc.parameters[0])) || isCallee && !isResult && stringParameter && id == proc.parameters[0] && strings.EqualFold(symbolType, "String")
 		allowedString = allowedString || privateStringCall && isResult && strings.EqualFold(symbolType, "String")
 		allowedString = allowedString || privateStringLongCall && !isResult && id == proc.parameters[0]
-		allowedDoubleResult := !isCallee && isResult && len(proc.parameters) == 1 && strings.EqualFold(m.symbols[proc.parameters[0]].typ.Text, "String") && strings.EqualFold(symbolType, "Double")
+		allowedDouble := doubleEntry || !isCallee && isResult && len(proc.parameters) == 1 && strings.EqualFold(m.symbols[proc.parameters[0]].typ.Text, "String") && strings.EqualFold(symbolType, "Double")
 		allowedBooleanResult := isResult && strings.EqualFold(symbolType, "Boolean") && (!isCallee && len(proc.parameters) == 0 || privateBooleanLongCall || privateBooleanStringCall)
 		allowedDoubleLocal := id.role == boundLocalRole && strings.EqualFold(symbolType, "Double")
 		allowedVariantLocal := id.role == boundLocalRole && strings.EqualFold(symbolType, "Variant")
-		if !strings.EqualFold(symbolType, "Long") && !allowedString && !allowedDoubleResult && !allowedBooleanResult && !allowedDoubleLocal && !allowedVariantLocal {
+		if !strings.EqualFold(symbolType, "Long") && !allowedString && !allowedDouble && !allowedBooleanResult && !allowedDoubleLocal && !allowedVariantLocal {
 			return nil, nil, nil, unsupported("Function result type is outside the selected entry or private helper signature", m.symbols[id].typ.Span)
 		}
 	}
 	for index, id := range proc.parameters {
 		formal := m.symbols[id]
 		validType := strings.EqualFold(formal.typ.Text, "Long") || !isCallee && strings.EqualFold(formal.typ.Text, "String") && (len(proc.parameters) == 1 || stringLongEntry && id == proc.parameters[0]) || isCallee && stringParameter && id == proc.parameters[0] && strings.EqualFold(formal.typ.Text, "String")
-		validType = validType || privateStringLongCall && index == 0
+		validType = validType || doubleEntry || privateStringLongCall && index == 0
 		validOptional := isCallee && !privateStringLongCall && len(proc.parameters) == 2 && index == 1 && supportedOptionalLongDefault(formal)
 		if privateStringLongCall && (!strings.EqualFold(formal.passing.Text, "ByVal") || !formal.passing.Span.HasLocation() ||
 			formal.defaultValue.Text != "" || formal.dynamicArray || len(formal.arrayDimensions) != 0) {

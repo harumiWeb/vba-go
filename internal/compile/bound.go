@@ -549,6 +549,9 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	}
 	// The second result marks a successful single String result concat.
 	bindValue := func(owner *boundProcedure, proc, item *syntax.Item, a *ValueAssignment, arithmetic *resultArithmeticSource) (*boundAssignment, bool) {
+		if hasDoubleFormals(*proc) && (!r.runtimeVariantSlice || !matchesDoubleAssignment(*proc, *item, a, nil)) {
+			return nil, false
+		}
 		if m.original != nil {
 			if _, ok := m.original.stringResultCopies[item.Span]; ok {
 				return m.bindStringResultCopy(*proc, *item, a), false

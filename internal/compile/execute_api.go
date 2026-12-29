@@ -3,6 +3,7 @@ package compile
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -19,14 +20,16 @@ type ExecutionArgumentKind uint8
 const (
 	ExecutionArgumentLong ExecutionArgumentKind = iota + 1
 	ExecutionArgumentString
+	ExecutionArgumentDouble
 )
 
-// ExecutionArgument carries an explicitly typed Long or String argument.
-// Fields for the other kind are ignored; the API performs no VBA coercion.
+// ExecutionArgument carries an explicitly typed Long, String, or finite Double.
+// Fields for other kinds are ignored. The API performs no VBA coercion.
 type ExecutionArgument struct {
 	Kind   ExecutionArgumentKind
 	Long   int32
 	String string
+	Double float64
 }
 
 // ExecutionCheckMode selects the established source-checking profile.
@@ -44,7 +47,8 @@ const (
 // signatures: a parameterless Long or Boolean Function, Long, String, two Long
 // arguments, or String followed by Long. ExecutionCheckRuntime also supports
 // an explicit Public Function with three required scalar ByVal Long parameters
-// and a Long result. Arguments are in entry-parameter order and retain their
+// and a Long result, or two required scalar ByVal Double parameters and a
+// Double result. Arguments are in entry-parameter order and retain their
 // explicit types; no coercion occurs. String conversion and its validation
 // precede source checking, matching the legacy String entry points.
 func ExecuteFunction(ctx context.Context, input Input, functionName string, arguments []ExecutionArgument, budget uint64, checkMode ExecutionCheckMode) (ExecutionResult, error) {
@@ -60,6 +64,9 @@ func ExecuteFunction(ctx context.Context, input Input, functionName string, argu
 	values, err := executionArgumentValues(ctx, arguments, budget)
 	if err != nil {
 		return ExecutionResult{}, err
+	}
+	if checkMode != ExecutionCheckRuntime && len(values) == 2 && values[0].Kind == vm.ValueKindDouble {
+		return ExecutionResult{}, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("two Double arguments require runtime checking")}
 	}
 	var checked Result
 	if checkMode == ExecutionCheckRuntime {
@@ -163,10 +170,11 @@ func executionArgumentValues(ctx context.Context, arguments []ExecutionArgument,
 	valid := len(arguments) == 0 ||
 		len(arguments) == 1 && (arguments[0].Kind == ExecutionArgumentLong || arguments[0].Kind == ExecutionArgumentString) ||
 		len(arguments) == 2 && (arguments[0].Kind == ExecutionArgumentLong && arguments[1].Kind == ExecutionArgumentLong ||
-			arguments[0].Kind == ExecutionArgumentString && arguments[1].Kind == ExecutionArgumentLong) ||
+			arguments[0].Kind == ExecutionArgumentString && arguments[1].Kind == ExecutionArgumentLong ||
+			arguments[0].Kind == ExecutionArgumentDouble && arguments[1].Kind == ExecutionArgumentDouble) ||
 		len(arguments) == 3 && arguments[0].Kind == ExecutionArgumentLong && arguments[1].Kind == ExecutionArgumentLong && arguments[2].Kind == ExecutionArgumentLong
 	if !valid {
-		return nil, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("arguments must be empty, one Long, one String, two Long values, String followed by Long, or three Long values")}
+		return nil, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("arguments must be empty, one Long, one String, two Long values, String followed by Long, three Long values, or two Double values")}
 	}
 	values := make([]vm.Value, len(arguments))
 	for i, argument := range arguments {
@@ -179,6 +187,11 @@ func executionArgumentValues(ctx context.Context, arguments []ExecutionArgument,
 				return nil, err
 			}
 			values[i] = value
+		case ExecutionArgumentDouble:
+			if math.IsNaN(argument.Double) || math.IsInf(argument.Double, 0) {
+				return nil, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("Double argument must be finite")}
+			}
+			values[i] = vm.Value{Kind: vm.ValueKindDouble, Double: argument.Double}
 		default:
 			return nil, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("argument type is invalid")}
 		}

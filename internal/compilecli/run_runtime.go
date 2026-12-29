@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"strconv"
@@ -21,7 +22,7 @@ const runInstructionBudget = 1_000_000
 
 func runLong(args []string, out, errOut io.Writer) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-help" || args[0] == "help") {
-		if _, err := fmt.Fprintln(out, "usage: vba run <module.bas> --entry NAME --args '[]' | '[LONG]' | '[\"STRING\"]' | '[\"STRING\", LONG]' | '[LONG,LONG]' | '[LONG,LONG,LONG]'"); err != nil {
+		if _, err := fmt.Fprintln(out, "usage: vba run <module.bas> --entry NAME --args '[]' | '[LONG]' | '[\"STRING\"]' | '[\"STRING\", LONG]' | '[LONG,LONG]' | '[LONG,LONG,LONG]' | '[{\"type\":\"Double\",\"value\":80},{\"type\":\"Double\",\"value\":0.125}]'"); err != nil {
 			fmt.Fprintf(errOut, "output-error: %v\n", err)
 			return 7
 		}
@@ -63,6 +64,8 @@ func runLong(args []string, out, errOut io.Writer) int {
 		for i, argument := range arguments {
 			if argument.isString {
 				typed[i] = compile.ExecutionArgument{Kind: compile.ExecutionArgumentString, String: argument.text}
+			} else if argument.isDouble {
+				typed[i] = compile.ExecutionArgument{Kind: compile.ExecutionArgumentDouble, Double: argument.double}
 			} else {
 				typed[i] = compile.ExecutionArgument{Kind: compile.ExecutionArgumentLong, Long: argument.integer}
 			}
@@ -140,6 +143,8 @@ type runArgument struct {
 	integer  int32
 	text     string
 	isString bool
+	double   float64
+	isDouble bool
 }
 
 func parseRunArguments(args []string) (path, entry string, argument int32, err error) {
@@ -148,7 +153,7 @@ func parseRunArguments(args []string) (path, entry string, argument int32, err e
 		return "", "", 0, err
 	}
 	value, err := parseJSONRunArgument(raw)
-	if err != nil || value.isString {
+	if err != nil || value.isString || value.isDouble {
 		return "", "", 0, errors.New("--args requires one JSON Long argument")
 	}
 	return path, entry, value.integer, nil
@@ -235,6 +240,14 @@ func parseJSONRunArguments(text string) ([]runArgument, error) {
 			arguments[i] = runArgument{text: value, isString: true}
 			continue
 		}
+		if len(values) == 2 && raw[0] == '{' {
+			value, err := parseTaggedDouble(raw)
+			if err != nil {
+				return nil, fmt.Errorf("argument %d: %w", i+1, err)
+			}
+			arguments[i] = runArgument{double: value, isDouble: true}
+			continue
+		}
 		value, err := strconv.ParseInt(string(raw), 10, 32)
 		if err != nil {
 			if len(values) == 3 {
@@ -244,7 +257,54 @@ func parseJSONRunArguments(text string) ([]runArgument, error) {
 		}
 		arguments[i] = runArgument{integer: int32(value)}
 	}
+	if len(arguments) == 2 && arguments[0].isDouble != arguments[1].isDouble {
+		return nil, errors.New("explicit Double arguments require a pair of Double objects")
+	}
 	return arguments, nil
+}
+
+// raw is a single JSON object already validated by the array decoder. Tokens
+// preserve repeated keys, and UseNumber keeps null and strings distinct.
+func parseTaggedDouble(raw json.RawMessage) (float64, error) {
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.UseNumber()
+	_, _ = decoder.Token() // Opening object delimiter.
+	var seenType, seenValue bool
+	var result float64
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return 0, err
+		}
+		value, err := decoder.Token()
+		if err != nil {
+			return 0, err
+		}
+		switch key {
+		case "type":
+			if seenType || value != "Double" {
+				return 0, errors.New("expected exactly one case-sensitive Double type tag")
+			}
+			seenType = true
+		case "value":
+			number, ok := value.(json.Number)
+			if seenValue || !ok {
+				return 0, errors.New("expected exactly one finite JSON number for Double value")
+			}
+			result, err = number.Float64()
+			mantissa, _, _ := strings.Cut(strings.ToLower(number.String()), "e")
+			if err != nil || math.IsInf(result, 0) || math.IsNaN(result) || result == 0 && strings.ContainsAny(mantissa, "123456789") {
+				return 0, errors.New("Double value is outside the finite binary64 range")
+			}
+			seenValue = true
+		default:
+			return 0, fmt.Errorf("unknown Double argument key %q", key)
+		}
+	}
+	if !seenType || !seenValue {
+		return 0, errors.New("Double arguments require type and value keys")
+	}
+	return result, nil
 }
 
 func parseJSONLong(text string) (int32, error) {

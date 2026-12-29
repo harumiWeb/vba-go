@@ -132,7 +132,7 @@ End Function
 func TestRunLongHelpListsSupportedArgumentForms(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	status := runLong([]string{"--help"}, &stdout, &stderr)
-	const want = "usage: vba run <module.bas> --entry NAME --args '[]' | '[LONG]' | '[\"STRING\"]' | '[\"STRING\", LONG]' | '[LONG,LONG]' | '[LONG,LONG,LONG]'\n"
+	const want = "usage: vba run <module.bas> --entry NAME --args '[]' | '[LONG]' | '[\"STRING\"]' | '[\"STRING\", LONG]' | '[LONG,LONG]' | '[LONG,LONG,LONG]' | '[{\"type\":\"Double\",\"value\":80},{\"type\":\"Double\",\"value\":0.125}]'\n"
 	if status != 0 || stdout.String() != want || stderr.Len() != 0 {
 		t.Fatalf("help: exit=%d stdout=%q stderr=%q; want %q", status, stdout.String(), stderr.String(), want)
 	}

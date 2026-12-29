@@ -334,6 +334,11 @@ func checkWithBindings(input Input, module syntax.Module, bind func(*Result, syn
 			explicit = true
 			explicitSpan = item.Span
 		case syntax.Sub, syntax.Function:
+			if hasDoubleFormals(item) && (!runtimeVariantSlice || doubleEntrySource(module) == nil) {
+				sectionKnown = false
+				r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", item.Span, "Unsupported module item: "+item.Grammar)
+				continue
+			}
 			codeSection = true
 			key := strings.ToLower(item.Name.Text)
 			if prior, ok := procedures[key]; ok {
@@ -405,6 +410,7 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 			}
 		}
 	}
+	doubleEntry := hasDoubleFormals(proc)
 	var checkItems func([]syntax.Item, syntax.Kind, diagnostic.Code, []resultArithmeticBranch)
 	checkItems = func(items []syntax.Item, parent syntax.Kind, bodyGap diagnostic.Code, path []resultArithmeticBranch) {
 		ordinal := 0
@@ -423,6 +429,16 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 			}
 			if parent == syntax.SingleCase && !caseScalarRHS(proc, item) {
 				r.gapWithReason(diagnostic.Unsupported, bodyGap, item.Span, "Case assignment requires scalar operands")
+				continue
+			}
+			if doubleEntry {
+				rhs := doubleResultRHS(proc, item)
+				if rhs == nil {
+					r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", item.Span, "Expected a Double Function result assignment")
+					continue
+				}
+				item.Arithmetic = rhs
+				checkArithmeticAssignment(r, proc, item, position, path)
 				continue
 			}
 			switch item.Kind {

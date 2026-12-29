@@ -3,6 +3,7 @@ package vm
 
 import (
 	"errors"
+	"math"
 	"slices"
 
 	"github.com/harumiWeb/vba-go/internal/source"
@@ -16,6 +17,14 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 	if !ok || procedure.IsSub || len(arguments) != len(parameterOrder) || len(arguments) != len(procedure.Parameters) {
 		return Value{}, unsupported("call target or required argument mapping is unavailable", callSpan)
 	}
+	// Depth zero is reserved for the host entry call. Internal Function
+	// calls continue to accept only Long and String formals.
+	doubleEntry := depth == 0 && len(procedure.Parameters) == 2 &&
+		procedure.Slots[procedure.Result].Kind == ValueKindDouble &&
+		procedure.Slots[procedure.Parameters[0]].Kind == ValueKindDouble &&
+		procedure.Slots[procedure.Parameters[1]].Kind == ValueKindDouble &&
+		procedure.Parameters[0] != procedure.Parameters[1] &&
+		!slices.Contains(procedure.Parameters, procedure.Result) && !slices.Contains(procedure.ByRef, true)
 	formalArguments := make([]Value, len(procedure.Parameters))
 	mapped := make([]bool, len(procedure.Parameters))
 	for i, argument := range arguments {
@@ -24,8 +33,11 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 			return Value{}, unsupported("call argument does not map uniquely to a formal", callSpan)
 		}
 		formalType := procedure.Slots[procedure.Parameters[index]].Kind
-		if argument.Kind != formalType || formalType != ValueKindLong && formalType != ValueKindString {
+		if argument.Kind != formalType || formalType != ValueKindLong && formalType != ValueKindString && !doubleEntry {
 			return Value{}, unsupported("call argument type does not match the supported formal", callSpan)
+		}
+		if argument.Kind == ValueKindDouble && (math.IsNaN(argument.Double) || math.IsInf(argument.Double, 0)) {
+			return Value{}, &ExecutionError{Code: ErrorInvalidInput, Err: errors.New("Double argument must be finite"), Span: callSpan}
 		}
 		if argument.Kind == ValueKindString {
 			for range argument.String {

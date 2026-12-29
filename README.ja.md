@@ -35,6 +35,14 @@ PowerShell手順とWindows/macOS native実行は未検証です。レビュー�
 使い捨てOSサンドボックスで扱ってください。静的検査には一般的な資源budget制御がなく、
 VMの制限だけではサンドボックスになりません。
 
+`Option Explicit` のある標準モジュールに、必須のスカラー `ByVal … As Double` 引数を
+2 個取り Double を返す明示的な Public Function が一つある場合は、
+`--args '[{"type":"Double","value":80},{"type":"Double","value":0.125}]'` で実行できます。
+各オブジェクトには、大小文字を区別する `Double` を値とする `type` と、有限な JSON 数値を
+値とする `value` が一つずつ必要です。タグのない整数は Long として扱い、タグのない小数は
+拒否します。仮引数の読み取り、括弧、加算、乗算を組み合わせて関数結果に代入できます。
+CLI は Double の結果を数値として出力します。
+
 ## 対応範囲と証拠
 
 通常compileはproject/referenceの証拠不足があれば`indeterminate`を残します。

@@ -272,7 +272,15 @@ func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants ma
 				return out
 			}
 		}
+		doubleEntry := strings.EqualFold(words, "Public Function") && strings.EqualFold(out.Type.Text, "Double") && len(out.Parameters) == 2
+		for _, parameter := range out.Parameters {
+			doubleEntry = doubleEntry && strings.EqualFold(parameter.Type.Text, "Double") && parameter.PassingMode == syntax.ByVal &&
+				parameter.Optional.Text == "" && parameter.ParamArray.Text == "" && parameter.ArrayBounds.Text == ""
+		}
 		for i, parameter := range out.Parameters {
+			if strings.EqualFold(parameter.Type.Text, "Double") && !doubleEntry {
+				return syntax.Item{Span: out.Span, Grammar: n.Kind()}
+			}
 			stringEntry := strings.EqualFold(words, "Public Function") && len(out.Parameters) == 1 && i == 0
 			stringLongFunction := (strings.EqualFold(words, "Public Function") || strings.EqualFold(words, "Private Function")) &&
 				len(out.Parameters) == 2 && i == 0 && strings.EqualFold(out.Type.Text, "Long") &&

@@ -215,6 +215,8 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 		local, ok := r.bodyLongBinding(proc, item, expr.Site.Text)
 		if ok {
 			e.typ, e.declaration = "Long", local.Name
+		} else if formal, found := doubleFormal(proc, expr.Site); found && r.runtimeVariantSlice {
+			e.typ, e.declaration = "Double", formal.Name
 		} else if local, found := precedingDoubleLocal(proc, item, expr.Site.Text); found && r.runtimeVariantSlice {
 			e.typ, e.declaration = "Double", local.Name
 		} else if local, found := bodyStringBinding(proc, item, expr.Site.Text); found {
