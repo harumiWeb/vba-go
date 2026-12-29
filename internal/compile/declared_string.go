@@ -16,9 +16,10 @@ type declaredStringScope struct {
 	firstStatement int
 	names          map[string]longLocalDeclaration
 	extensionSite  source.Span
+	runtime        bool
 }
 
-func findDeclaredStringScope(module syntax.Module, sites map[source.Span][]stringLocalDirectSite) *declaredStringScope {
+func findDeclaredStringScope(module syntax.Module, sites map[source.Span][]stringLocalDirectSite, runtime bool) *declaredStringScope {
 	items := module.Items
 	if len(items) == 2 && items[0].Kind == syntax.Explicit {
 		items = items[1:]
@@ -41,6 +42,7 @@ func findDeclaredStringScope(module syntax.Module, sites map[source.Span][]strin
 		owner:     boundID{proc.Name.Span, boundProcedureRole},
 		procedure: proc.Span,
 		names:     make(map[string]longLocalDeclaration),
+		runtime:   runtime,
 	}
 	add := func(d syntax.Item, role boundRole) bool {
 		key := strings.ToLower(d.Name.Text)
@@ -191,10 +193,10 @@ func (p *declaredStringScope) matchesAssignment(stmt syntax.Item, a *ValueAssign
 		return a.SourceDeclaration == read.declaration.name && (v == nil || read.matchesBoundLeaf(*v))
 	case syntax.ArithmeticAssignment:
 		return stmt.Arithmetic != nil && stmt.Arithmetic.Site == stmt.Value && a.SourceDeclaration == (syntax.Atom{}) &&
-			p.matchesExpression(stmt.Arithmetic, a.expression, v, valueStart, valueEnd)
+			p.matchesExpression(stmt.Arithmetic, a.expression, v, valueStart, valueEnd, false, false)
 	case syntax.ValueAssignment:
 		rhs := syntax.Expression{Kind: syntax.FunctionCallExpression, Site: stmt.Value, Call: stmt.Expression}
-		return a.SourceDeclaration == (syntax.Atom{}) && p.matchesExpression(&rhs, a.expression, v, valueStart, valueEnd)
+		return a.SourceDeclaration == (syntax.Atom{}) && p.matchesExpression(&rhs, a.expression, v, valueStart, valueEnd, false, false)
 	}
 	return false
 }
@@ -203,11 +205,12 @@ func ordinaryStringRead(d longLocalDeclaration) bool {
 	return d.id.role == boundLocalRole || d.id.role == boundParameterRole
 }
 
-func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked *checkedExpression, value *boundValue, lo, hi int) bool {
+func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked *checkedExpression, value *boundValue, lo, hi int, withinUppercase, withinPrefix bool) bool {
 	if raw == nil || checked == nil || checked.kind != raw.Kind || checked.site != raw.Site || checked.operator != raw.Operator ||
 		checked.typ != "String" || checked.result != (boundID{}) || checked.stringComparison != "" || checked.operandType != "" ||
 		checked.call != nil || checked.array != nil || checked.arrayBound != nil || checked.operand != nil ||
-		!longLocalToken(p.procedure.Source(), raw.Site, lo, hi) {
+		!longLocalToken(p.procedure.Source(), raw.Site, lo, hi) ||
+		value != nil && (value.site != raw.Site || value.typ != "String") {
 		return false
 	}
 	// Strip only the payload selected by this raw node. Other payloads must
@@ -219,20 +222,34 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 		bound = *value
 	}
 	start, end := raw.Site.Span.Bounds()
+	if withinPrefix && (raw.Qualifier != (syntax.Atom{}) || raw.Member != (syntax.Atom{}) ||
+		raw.Kind != syntax.FunctionCallExpression && (raw.Call != nil || raw.ArrayIndices != nil)) {
+		return false
+	}
 	switch raw.Kind {
 	case syntax.StringExpression:
+		if withinPrefix && (raw.Left != nil || raw.Right != nil || raw.Operator != (syntax.Atom{})) {
+			return false
+		}
 		if _, ok := decodeStringLiteral(raw.Site.Text); !ok {
 			return false
 		}
 	case syntax.NameExpression:
+		if withinPrefix && (raw.Left != nil || raw.Right != nil || raw.Operator != (syntax.Atom{})) {
+			return false
+		}
 		leaf.declaration = p.names[strings.ToLower(raw.Site.Text)]
 		if !ordinaryStringRead(leaf.declaration) || head.declaration != leaf.declaration.name {
 			return false
 		}
 		head.declaration = syntax.Atom{}
 	case syntax.GroupExpression:
+		if withinPrefix && (raw.Right != nil || raw.Operator != (syntax.Atom{}) ||
+			!strings.HasPrefix(raw.Site.Text, "(") || !strings.HasSuffix(raw.Site.Text, ")")) {
+			return false
+		}
 		if value != nil && bound.group == nil ||
-			!p.matchesExpression(raw.Left, head.left, bound.group, start+1, end-1) {
+			!p.matchesExpression(raw.Left, head.left, bound.group, start+1, end-1, withinUppercase, withinPrefix) {
 			return false
 		}
 		head.left, bound.group = nil, nil
@@ -251,33 +268,56 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 			}
 			left, right = &b.left, &b.right
 		}
-		if !p.matchesExpression(raw.Left, head.left, left, start, opStart) || !p.matchesExpression(raw.Right, head.right, right, opEnd, end) {
+		if !p.matchesExpression(raw.Left, head.left, left, start, opStart, withinUppercase, withinPrefix) || !p.matchesExpression(raw.Right, head.right, right, opEnd, end, withinUppercase, withinPrefix) {
 			return false
 		}
 		head.left, head.right, bound.binary = nil, nil, nil
 	case syntax.FunctionCallExpression:
 		call := raw.Call
 		if call == nil || call.Kind != syntax.SimpleValueCall || call.Span != raw.Site.Span ||
-			!call.ArgumentsKnown || len(call.Arguments) != 1 || p.shadows(call.Name.Text) ||
+			!call.ArgumentsKnown || p.shadows(call.Name.Text) ||
 			!longLocalToken(p.procedure.Source(), call.Name, start, end) {
 			return false
 		}
 		def, ok := intrinsic.Lookup(call.Name.Text)
-		arg := call.Arguments[0]
-		if !ok || (def.ID != intrinsic.TrimString && def.ID != intrinsic.UCaseString) ||
-			head.intrinsic != def.ID || len(head.arguments) != 1 || arg.Label != (syntax.Atom{}) || arg.Omitted != (syntax.Atom{}) {
+		if !ok || head.intrinsic != def.ID {
 			return false
 		}
-		var operand *boundValue
+		prefix := p.runtime && withinUppercase && def.ID == intrinsic.LeftString
+		arity := 1
+		if prefix {
+			arity = 2
+		} else if def.ID != intrinsic.TrimString && def.ID != intrinsic.UCaseString {
+			return false
+		}
+		if len(call.Arguments) != arity || len(head.arguments) != arity {
+			return false
+		}
+		var operands []boundValue
 		if value != nil {
-			if bound.intrinsic != def.ID || len(bound.arguments) != 1 {
+			if bound.intrinsic != def.ID || len(bound.arguments) != arity {
 				return false
 			}
-			operand = &bound.arguments[0]
+			operands = bound.arguments
+		}
+		arg := call.Arguments[0]
+		if arg.Label != (syntax.Atom{}) || arg.Omitted != (syntax.Atom{}) {
+			return false
 		}
 		child := expressionForStringCallArgument(arg)
 		_, nameEnd := call.Name.Span.Bounds()
-		if child.Site != arg.Value || !p.matchesExpression(child, head.arguments[0], operand, nameEnd+1, end-1) {
+		// Only a source-verified UCase$ actual can open the runtime extension.
+		// The context is passed to its child, never to a sibling or another assignment.
+		verifiedArguments := p.runtime && (withinUppercase || def.ID == intrinsic.UCaseString) &&
+			p.matchesStringCallSource(raw)
+		if (prefix || withinPrefix) && !verifiedArguments {
+			return false
+		}
+		if prefix && !matchesDeclaredStringLength(call.Arguments[1], head.arguments[1], declaredStringOperand(operands, 1)) {
+			return false
+		}
+		if child.Site != arg.Value || !p.matchesExpression(child, head.arguments[0], declaredStringOperand(operands, 0),
+			nameEnd+1, end-1, verifiedArguments, prefix || withinPrefix) {
 			return false
 		}
 		head.intrinsic, head.arguments = intrinsic.Invalid, nil
@@ -287,6 +327,78 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 	}
 	return head.declaration == (syntax.Atom{}) && head.left == nil && head.right == nil &&
 		head.intrinsic == intrinsic.Invalid && head.arguments == nil && (value == nil || leaf.matchesBoundLeaf(bound))
+}
+
+// Verify real delimiters and distinct positional argument sites before walking
+// the operands. The normal parser shares the Expression and Group pointers
+// for a parenthesized actual.
+func (p *declaredStringScope) matchesStringCallSource(raw *syntax.Expression) bool {
+	call := raw.Call
+	if raw.Operator != (syntax.Atom{}) || raw.Qualifier != (syntax.Atom{}) || raw.Member != (syntax.Atom{}) ||
+		raw.Left != nil || raw.Right != nil ||
+		raw.ArrayIndices != nil && len(raw.ArrayIndices) != len(call.Arguments) ||
+		call.Qualifier != (syntax.Atom{}) || call.Member != (syntax.Atom{}) {
+		return false
+	}
+	src := p.procedure.Source()
+	nameStart, nameEnd := call.Name.Span.Bounds()
+	start, end := call.Span.Bounds()
+	if nameStart != start || nameEnd >= end-1 || src.Text()[end-1] != ')' {
+		return false
+	}
+	suffix := src.Text()[nameEnd : end-1]
+	afterName := strings.TrimLeft(suffix, " \t")
+	if len(afterName) == 0 || afterName[0] != '(' {
+		return false
+	}
+	previous := nameEnd + len(suffix) - len(afterName) + 1
+	for i, arg := range call.Arguments {
+		if arg.Label != (syntax.Atom{}) || arg.Omitted != (syntax.Atom{}) ||
+			!longLocalToken(src, arg.Value, previous, end-1) {
+			return false
+		}
+		// The parser can also retain a subscript candidate for the same
+		// occurrence. It cannot supply or replace a call argument.
+		if raw.ArrayIndices != nil && (raw.ArrayIndices[i] == nil || raw.ArrayIndices[i].Site != arg.Value) {
+			return false
+		}
+		start, stop := arg.Value.Span.Bounds()
+		separator := ""
+		if i > 0 {
+			separator = ","
+		}
+		if strings.Trim(src.Text()[previous:start], " \t") != separator {
+			return false
+		}
+		if arg.Group != nil && (arg.Group != arg.Expression || arg.Group.Kind != syntax.GroupExpression) ||
+			arg.Expression != nil && (arg.Expression.Site != arg.Value ||
+				arg.Group == nil && arg.Expression.Kind != syntax.FunctionCallExpression && arg.Expression.Kind != syntax.BinaryExpression) {
+			return false
+		}
+		previous = stop
+	}
+	return strings.Trim(src.Text()[previous:end-1], " \t") == ""
+}
+
+func declaredStringOperand(operands []boundValue, i int) *boundValue {
+	if operands == nil {
+		return nil
+	}
+	return &operands[i]
+}
+
+func matchesDeclaredStringLength(arg syntax.Argument, checked *checkedExpression, value *boundValue) bool {
+	if arg.Expression != nil || arg.Group != nil || checked == nil ||
+		checked.kind != syntax.NumberExpression || checked.site != arg.Value || checked.typ != "Integer" ||
+		checked.operator != (syntax.Atom{}) || checked.declaration != (syntax.Atom{}) || checked.result != (boundID{}) ||
+		checked.stringComparison != "" || checked.operandType != "" || checked.left != nil || checked.right != nil ||
+		checked.operand != nil || checked.call != nil || checked.intrinsic != intrinsic.Invalid || checked.arguments != nil ||
+		checked.array != nil || checked.arrayBound != nil {
+		return false
+	}
+	_, ok := smallInteger(arg.Value.Text)
+	leaf := declaredRead{use: arg.Value, typ: "Integer"}
+	return ok && (value == nil || leaf.matchesBoundLeaf(*value))
 }
 
 func (m *boundModule) validateDeclaredStringOperations(proc *boundProcedure) error {
@@ -299,7 +411,8 @@ func (m *boundModule) validateDeclaredStringOperations(proc *boundProcedure) err
 	p := m.original.checks.declaredString
 	original, _ := originalProcedureAt(m.original.module, p.owner)
 	if original == nil || m.original.module.Source != m.source || proc.id != p.owner || proc.span != p.procedure || m.declaredString != p.owner ||
-		len(original.Parameters) != 1 || p.firstStatement > len(original.Body) {
+		len(original.Parameters) != 1 || p.firstStatement < 0 || p.firstStatement > len(original.Body) ||
+		p.runtime != m.original.checks.runtimeVariantSlice {
 		return unsupported("declared String procedure does not match its source", p.procedure)
 	}
 	d := p.names[strings.ToLower(original.Name.Text)]

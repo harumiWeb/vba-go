@@ -297,7 +297,7 @@ func checkWithBindings(input Input, module syntax.Module, bind func(*Result, syn
 	whole, _ := module.Source.Span(0, len(module.Source.Text()))
 	identitySupported := syntax.IsLatinName(input.ProjectName) && syntax.IsLatinName(input.ModuleName) && len(input.ModuleName) <= 31 && !strings.EqualFold(input.ProjectName, input.ModuleName)
 	if identitySupported && declarations.complete {
-		r.declaredString = findDeclaredStringScope(module, r.stringLocalSites)
+		r.declaredString = findDeclaredStringScope(module, r.stringLocalSites, runtimeVariantSlice)
 	}
 	if identitySupported && input.AttributesKnownEmpty {
 		for _, site := range module.MissingLetExpressions {

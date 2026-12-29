@@ -218,8 +218,15 @@ func cloneLongLocalItems(items []syntax.Item) []syntax.Item {
 		d.Indices = cloneLongLocalSyntaxOperands(d.Indices)
 		d.Arguments = slices.Clone(d.Arguments)
 		for j := range d.Arguments {
-			d.Arguments[j].Group = cloneLongLocalSyntaxOperand(d.Arguments[j].Group)
-			d.Arguments[j].Expression = cloneLongLocalSyntaxOperand(d.Arguments[j].Expression)
+			argument := &d.Arguments[j]
+			// Both fields can refer to a single normalized CST occurrence.
+			sharedGroup := argument.Group == argument.Expression
+			argument.Group = cloneLongLocalSyntaxOperand(argument.Group)
+			if sharedGroup {
+				argument.Expression = argument.Group
+			} else {
+				argument.Expression = cloneLongLocalSyntaxOperand(argument.Expression)
+			}
 		}
 		if d.For != nil {
 			value := *d.For

@@ -242,6 +242,25 @@ Direct assignments can compose literals, declared reads, parentheses, `&`,
 values at the call site. Project-wide checks and locale-specific casing remain
 outside this execution profile.
 
+In the runtime entry, the same declared String function can use `Left$` within
+an argument of `UCase$`. `Left$` takes a supported String expression followed
+by one positional unsigned decimal Integer token from 0 through 32767.
+`UCase$` processes only the selected prefix, measured in UTF-16 units.
+This composition is available with or without `Option Explicit` and applies
+only to runtime checking of this declared String profile.
+
+```vb
+Public Function RegionCode(ByVal raw As String) As String
+    RegionCode = UCase$(Left$(Trim$(raw), 2))
+End Function
+```
+
+```sh
+vba run RegionCode.bas --entry RegionCode --args '["  jp-042  "]'
+```
+
+The command prints `"JP"`.
+
 The finite [named String literal example](internal/compile/testdata/named-string-literal.bas)
 passes one ordinary ungrouped String literal and one pure Long name, both named,
 to an existing unique same-module Private `ByVal String, ByVal Long` Function

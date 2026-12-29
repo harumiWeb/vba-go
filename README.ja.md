@@ -207,6 +207,24 @@ scanとcopyの費用はintrinsicごとに異なる場合があります。
 組み合わせられます。`UCase$` は ASCII の英小文字を大文字にし、非 ASCII の値は
 呼び出し位置で拒否します。プロジェクト全体の検証とロケール依存の大文字変換は対象外です。
 
+同じ宣言済み String 関数の実行では、`UCase$` の引数の中で `Left$` を使えます。
+`Left$` には、対応する String 式に続けて、0 から 32767 までの符号なし十進 Integer
+リテラルを一つ位置指定します。`Left$` は UTF-16 単位で先頭部分を取り出し、
+`UCase$` はその部分だけを大文字にします。`Option Explicit` の有無にかかわらず、
+この合成は宣言済み String プロファイルの実行時検査に適用されます。
+
+```vb
+Public Function RegionCode(ByVal raw As String) As String
+    RegionCode = UCase$(Left$(Trim$(raw), 2))
+End Function
+```
+
+```sh
+vba run RegionCode.bas --entry RegionCode --args '["  jp-042  "]'
+```
+
+コマンドは `"JP"` を出力します。
+
 限定された[named Stringリテラルの例](internal/compile/testdata/named-string-literal.bas)では、
 通常の括弧なしStringリテラル一つとpure Long裸名一つを、両方namedで同moduleの一意な
 Private `ByVal String, ByVal Long`・Long戻りFunctionへ渡します。直接bodyのwhole RHS代入で、
