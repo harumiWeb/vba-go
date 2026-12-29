@@ -213,3 +213,27 @@ func TestVariantArrayRunErrorOrder(t *testing.T) {
 		t.Fatalf("tagged Long element: %+v / %v", args, err)
 	}
 }
+
+func TestVariantSubtotalSingleDescriptorWire(t *testing.T) {
+	single := func(pair string) string { return strings.TrimSuffix(pair, ",0]") + "]" }
+	long := `{"type":"Long","value":0}`
+	wire := single(arrayWire("-1", long, "0"))
+	for _, tc := range []struct{ pass, fail string }{
+		{wire, strings.TrimSuffix(wire, "]") + ",]"},
+		{wire, strings.TrimSuffix(wire, "]") + "],0"},
+		{wire, strings.Replace(wire, `"lower":-1`, `"lower":-1,"\u006cower":0`, 1)},
+		{wire, strings.Replace(wire, long, `{"type":"Long","value":[0]}`, 1)},
+		{wire, strings.Replace(wire, long, `{"type":"Double","value":1e309}`, 1)},
+		{wire + strings.Repeat(" ", maxVariantArrayWire-len(wire)), wire + strings.Repeat(" ", maxVariantArrayWire-len(wire)+1)},
+		{single(arrayWire("0", strings.Repeat(long+",", 4095)+long, "0")), single(arrayWire("0", strings.Repeat(long+",", 4096)+long, "0"))},
+		{single(arrayWire("0", `{"type":"String","value":"`+strings.Repeat("0", 32768)+`"}`, "0")), single(arrayWire("0", `{"type":"String","value":"`+strings.Repeat("0", 32769)+`"}`, "0"))},
+	} {
+		args, err := parseJSONRunArguments(tc.pass)
+		if err != nil || len(args) != 1 || args[0].array == nil {
+			t.Fatalf("single descriptor length %d: %v", len(tc.pass), err)
+		}
+		if _, err := parseJSONRunArguments(tc.fail); err == nil {
+			t.Fatalf("accepted malformed single descriptor of length %d", len(tc.fail))
+		}
+	}
+}

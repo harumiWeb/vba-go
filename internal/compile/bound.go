@@ -493,18 +493,31 @@ func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment)
 
 func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, project ...syntax.Module) *boundModule {
 	variantEntry := variantArrayDeclaration(module)
+	subtotalEntry := variantSubtotalDeclaration(module)
 	// Identify the entry from source before retaining evidence or walking any
 	// checked expressions. Neither side can unilaterally authorize assembly.
 	if (variantEntry != nil) != r.runtimeVariantArrayEntry ||
-		variantEntry != nil && !matchesVariantArrayFacts(*variantEntry, r) {
+		variantEntry != nil && !matchesVariantArrayFacts(*variantEntry, r) ||
+		(subtotalEntry != nil) != r.runtimeVariantSubtotal ||
+		subtotalEntry != nil && !matchesSubtotalChecks(module, r, symbols) {
 		var span source.Span
 		if variantEntry != nil {
 			span = variantEntry.Span
+		} else if subtotalEntry != nil {
+			span = subtotalEntry.Span
 		}
 		return &boundModule{source: module.Source, coverage: boundCoverage{
 			gaps: slices.Clone(r.Gaps), violations: slices.Clone(r.Violations), holes: []source.Span{span},
 		}}
 	}
+	m := assembleBoundModule(module, r, symbols, project...)
+	if variantEntry != nil && (len(m.procedures) != 1 || !validAssembledVariantEntry(m)) {
+		m.coverage.holes = append(m.coverage.holes, variantEntry.Span)
+	}
+	return m
+}
+
+func assembleBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, project ...syntax.Module) *boundModule {
 	m := &boundModule{
 		source:    module.Source,
 		original:  retainBoundSourceEvidence(module, r),
@@ -984,9 +997,6 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		if span, ok := firstUnvisitedResultArithmetic(resultArithmetic); ok {
 			m.coverage.holes = append(m.coverage.holes, span)
 		}
-	}
-	if variantEntry != nil && (len(m.procedures) != 1 || !validAssembledVariantEntry(m)) {
-		m.coverage.holes = append(m.coverage.holes, variantEntry.Span)
 	}
 	return m
 }

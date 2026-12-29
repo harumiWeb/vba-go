@@ -78,6 +78,12 @@ elements, 65,536 UTF-8 bytes and 32,768 UTF-16 units across String elements,
 and 262,144 bytes and four container levels for the JSON. The execution
 budget charges one unit per element and per UTF-16 unit at entry.
 
+A `Public Function` with one required `ByVal Variant` parameter and a
+`Double` result can use the same descriptor as its only argument. A
+`Long` counter can loop from `LBound` to `UBound` over the read-only array.
+Use `IsNumeric` before adding `CDbl` of the indexed element to a `Double`
+local. The existing numeric String restrictions apply.
+
 For an entry with two required scalar `ByVal Double` parameters and a Double
 result, an unqualified and unshadowed `Round(D, 2)` can appear anywhere a
 Double operand is allowed. The first argument is a Double

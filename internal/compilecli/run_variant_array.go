@@ -193,7 +193,7 @@ func skipWireNumber(text string) (string, bool) {
 	return text, true
 }
 
-var errVariantArrayJSON = errors.New("expected a Variant array descriptor followed by one signed 32-bit integer")
+var errVariantArrayJSON = errors.New("expected a Variant array descriptor with an optional signed 32-bit integer index")
 var errVariantArrayWireLimit = errors.New("Variant array JSON exceeds its byte or nesting limit")
 
 func parseVariantArrayArguments(text string, depth int) ([]runArgument, error) {
@@ -235,9 +235,13 @@ func parseVariantArrayArguments(text string, depth int) ([]runArgument, error) {
 	if !vm.ValidVariantArrayBounds(array.Lower, len(array.Values)) {
 		return nil, errors.New("Variant array length or inclusive upper bound is out of range")
 	}
-	index, err := variantJSONLong(d)
-	if err != nil {
-		return nil, err
+	args := []runArgument{{array: &array}}
+	if d.More() {
+		index, err := variantJSONLong(d)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, runArgument{integer: index})
 	}
 	if token, err := d.Token(); err != nil || token != json.Delim(']') {
 		return nil, errVariantArrayJSON
@@ -245,7 +249,7 @@ func parseVariantArrayArguments(text string, depth int) ([]runArgument, error) {
 	if _, err := d.Token(); err != io.EOF {
 		return nil, errVariantArrayJSON
 	}
-	return []runArgument{{array: &array}, {integer: index}}, nil
+	return args, nil
 }
 
 func readVariantObject(d *json.Decoder, keys []string, read func(string) error) error {

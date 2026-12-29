@@ -176,27 +176,39 @@ func externalVariantCode(code []Instruction, array, index, result Location, kind
 }
 
 func (v *interpreter) enterExternalVariant(p Procedure, args []Value, order []uint32, span source.Span, depth uint32) error {
-	if depth != 0 || len(p.Parameters) != 2 || len(p.Slots) != 3 || len(p.Arrays) != 0 || len(p.DynamicArrays) != 0 ||
-		len(p.ByRef) != 2 || p.ByRef[0] || p.ByRef[1] || len(args) != 2 || order[0] != 0 || order[1] != 1 {
+	count := len(p.Parameters)
+	if depth != 0 || (count != 1 && count != 2) || len(p.Arrays) != 0 || len(p.DynamicArrays) != 0 ||
+		len(p.ByRef) != count || len(args) != count || len(order) != count || order[0] != 0 || p.ByRef[0] {
 		return unsupported("external Variant array requires a closed entry frame", span)
 	}
-	array, index := p.Parameters[0], p.Parameters[1]
+	array := p.Parameters[0]
 	resultKind := p.Slots[p.Result].Kind
-	if array == index || array == p.Result || index == p.Result ||
-		!reflect.DeepEqual(p.Slots[array], Value{Kind: ValueKindArray}) ||
-		!reflect.DeepEqual(p.Slots[index], Value{Kind: ValueKindLong}) ||
-		!reflect.DeepEqual(p.Slots[p.Result], Value{Kind: resultKind}) ||
-		!externalVariantCode(p.Code, array, index, p.Result, resultKind) {
+	if array == p.Result || !reflect.DeepEqual(p.Slots[array], Value{Kind: ValueKindArray}) ||
+		!reflect.DeepEqual(p.Slots[p.Result], Value{Kind: resultKind}) {
 		return unsupported("external Variant array entry storage or bytecode is invalid", span)
 	}
-	if args[0].Kind != ValueKindArray || args[1].Kind != ValueKindLong {
-		return unsupported("external Variant array entry requires an array and Long index", span)
+	if count == 2 {
+		index := p.Parameters[1]
+		if len(p.Slots) != 3 || p.ByRef[1] || order[1] != 1 || index == array || index == p.Result ||
+			!reflect.DeepEqual(p.Slots[index], Value{Kind: ValueKindLong}) ||
+			!externalVariantCode(p.Code, array, index, p.Result, resultKind) {
+			return unsupported("external Variant array entry storage or bytecode is invalid", span)
+		}
+		if args[1].Kind != ValueKindLong {
+			return unsupported("external Variant array entry requires an array and Long index", span)
+		}
+	} else if !validExternalSubtotal(p, array) {
+		return unsupported("external Variant subtotal storage or bytecode is invalid", span)
+	}
+	if args[0].Kind != ValueKindArray {
+		return unsupported("external Variant array entry requires an array", span)
 	}
 	if err := checkVariantArrayContext(v.ctx); err != nil {
 		return err
 	}
 	a := args[0].Array
-	if !a.isExternal() || a.Lower != 0 || a.Values != nil || args[1].Number < math.MinInt32 || args[1].Number > math.MaxInt32 {
+	if !a.isExternal() || a.Lower != 0 || a.Values != nil ||
+		count == 2 && (args[1].Number < math.MinInt32 || args[1].Number > math.MaxInt32) {
 		return invalidVariantArray("external Variant array or Long index is invalid")
 	}
 	n := len(a.external.values)

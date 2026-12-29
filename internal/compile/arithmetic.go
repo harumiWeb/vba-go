@@ -264,6 +264,15 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 		if expr.Call == nil {
 			return nil
 		}
+		if r.runtimeVariantSubtotal && strings.EqualFold(expr.Call.Name.Text, proc.Parameters[0].Name.Text) {
+			index := checkArithmetic(r, proc, item, expr.ArrayIndices[0])
+			if index == nil || index.typ != "Long" {
+				return nil
+			}
+			e.typ = "Variant"
+			e.array = &checkedArrayElement{declaration: proc.Parameters[0].Name, index: index, span: expr.Site.Span, external: true}
+			return e
+		}
 		if isStringIntrinsic(expr.Call.Name.Text) {
 			return checkStringIntrinsic(r, proc, item, expr, e)
 		}

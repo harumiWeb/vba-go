@@ -23,7 +23,7 @@ func hasDoubleFormals(proc syntax.Item) bool {
 // Outside the single runtime entry, the old unsupported declaration still
 // makes the module's declaration set incomplete.
 func moduleSyntaxForCheck(module syntax.Module, runtime bool) syntax.Module {
-	if runtime && (doubleEntrySource(module) != nil || variantArrayDeclaration(module) != nil) {
+	if runtime && (doubleEntrySource(module) != nil || variantArrayDeclaration(module) != nil || variantSubtotalDeclaration(module) != nil) {
 		return module
 	}
 	copied := false

@@ -252,6 +252,8 @@ func executionTypeName(name string) string {
 		return "Boolean"
 	case "long":
 		return "Long"
+	case "double":
+		return "Double"
 	case "string":
 		return "String"
 	case "variant":

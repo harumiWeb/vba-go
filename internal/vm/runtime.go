@@ -503,14 +503,18 @@ func (v *interpreter) evaluate(program []Instruction) (Value, error) {
 				return Value{}, engineFailure("Variant array bounds opcode metadata is inconsistent", instruction.Span)
 			}
 			value, ok := v.readSlot(instruction.Location)
-			if !ok || value.Kind != ValueKindArray || value.Array == nil || value.Array.isExternal() {
+			if !ok || value.Kind != ValueKindArray || value.Array == nil || value.Array.isExternal() != v.externalVariantFrame {
 				return Value{}, unsupported("bounds of non-array Variant values are outside the supported profile", instruction.Span)
 			}
-			bound := value.Array.Lower
-			if instruction.ArrayBoundUpper {
-				bound += int32(len(value.Array.Values)) - 1
+			lower, count := value.Array.Lower, len(value.Array.Values)
+			if external := value.Array.external; external != nil {
+				lower, count = external.lower, len(external.values)
 			}
-			stack = append(stack, Value{Kind: ValueKindLong, Number: int64(bound)})
+			bound := int64(lower)
+			if instruction.ArrayBoundUpper {
+				bound += int64(count) - 1
+			}
+			stack = append(stack, Value{Kind: ValueKindLong, Number: bound})
 		case LoadArrayLong:
 			index, err := v.evaluate(instruction.Value)
 			if err != nil {

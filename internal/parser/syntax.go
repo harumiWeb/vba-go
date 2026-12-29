@@ -276,6 +276,8 @@ func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants ma
 		variantEntry := strings.EqualFold(words, "Public Function") &&
 			(strings.EqualFold(out.Type.Text, "Long") || strings.EqualFold(out.Type.Text, "Double")) &&
 			len(out.Parameters) == 2 && strings.EqualFold(out.Parameters[0].Type.Text, "Variant") && strings.EqualFold(out.Parameters[1].Type.Text, "Long")
+		variantEntry = variantEntry || strings.EqualFold(words, "Public Function") && strings.EqualFold(out.Type.Text, "Double") &&
+			len(out.Parameters) == 1 && strings.EqualFold(out.Parameters[0].Type.Text, "Variant")
 		for _, parameter := range out.Parameters {
 			doubleEntry = doubleEntry && strings.EqualFold(parameter.Type.Text, "Double") && parameter.PassingMode == syntax.ByVal &&
 				parameter.Optional.Text == "" && parameter.ParamArray.Text == "" && parameter.ArrayBounds.Text == ""

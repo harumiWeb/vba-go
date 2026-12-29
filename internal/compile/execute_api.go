@@ -68,6 +68,7 @@ const (
 // and a Long result, or two required scalar ByVal Double parameters and a
 // Double result. A Variant array followed by a Long index is supported for
 // an indexed VarType assignment returning Long or CDbl assignment returning Double.
+// A single Variant array supports a Double subtotal over its elements.
 // Arguments are in entry-parameter order and retain their
 // explicit types; no coercion occurs. String conversion and its validation
 // precede source checking, matching the legacy String entry points.
@@ -83,9 +84,10 @@ func ExecuteFunction(ctx context.Context, input Input, functionName string, argu
 	}
 	var values []vm.Value
 	var err error
-	if len(arguments) == 2 && arguments[0].Kind == ExecutionArgumentVariantArray {
-		if checkMode != ExecutionCheckRuntime || arguments[1].Kind != ExecutionArgumentLong || arguments[0].VariantArray == nil {
-			return ExecutionResult{}, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("Variant array arguments require an allocated descriptor followed by Long in runtime mode")}
+	if len(arguments) != 0 && arguments[0].Kind == ExecutionArgumentVariantArray {
+		if checkMode != ExecutionCheckRuntime || arguments[0].VariantArray == nil ||
+			(len(arguments) != 1 && (len(arguments) != 2 || arguments[1].Kind != ExecutionArgumentLong)) {
+			return ExecutionResult{}, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("Variant array arguments require an allocated descriptor with an optional Long index in runtime mode")}
 		}
 		descriptor := arguments[0].VariantArray
 		var array vm.Value
@@ -102,7 +104,10 @@ func ExecuteFunction(ctx context.Context, input Input, functionName string, argu
 				return 0, 0, 0, ""
 			}
 		})
-		values = []vm.Value{array, {Kind: vm.ValueKindLong, Number: int64(arguments[1].Long)}}
+		values = []vm.Value{array}
+		if len(arguments) == 2 {
+			values = append(values, vm.Value{Kind: vm.ValueKindLong, Number: int64(arguments[1].Long)})
+		}
 	} else {
 		values, err = executionArgumentValues(ctx, arguments, budget)
 	}

@@ -30,6 +30,11 @@ type boundSourceEvidence struct {
 }
 
 func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvidence {
+	if r.runtimeVariantSubtotal {
+		checks := *r
+		checks.ir = nil
+		return &boundSourceEvidence{module: module, checks: checks}
+	}
 	module.NamedStringCandidates = slices.Clone(module.NamedStringCandidates)
 	// K and P resolve owners and declarations from this original inventory.
 	// Keep their signatures, bodies and scope evidence independently owned.

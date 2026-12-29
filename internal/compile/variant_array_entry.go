@@ -32,6 +32,14 @@ func indexedVariantResult(resultType string) (intrinsic.ID, letConversion) {
 }
 
 func variantArrayDeclaration(module syntax.Module) *syntax.Item {
+	return externalArrayDeclaration(module, false)
+}
+
+func variantSubtotalDeclaration(module syntax.Module) *syntax.Item {
+	return externalArrayDeclaration(module, true)
+}
+
+func externalArrayDeclaration(module syntax.Module, subtotal bool) *syntax.Item {
 	if len(module.Items) != 2 || !module.TokenInventoryComplete ||
 		len(module.Recovery) != 0 || len(module.MissingLetExpressions) != 0 {
 		return nil
@@ -43,13 +51,20 @@ func variantArrayDeclaration(module syntax.Module) *syntax.Item {
 	procShape := *proc
 	procShape.Parameters, procShape.Body = nil, nil
 	resultIntrinsic, _ := indexedVariantResult(proc.Type.Text)
+	formals := 2
+	if subtotal {
+		formals = 1
+		if resultIntrinsic != intrinsic.CDbl {
+			return nil
+		}
+	}
 	if option.Kind != syntax.Explicit || option.Span.Source() != src || proc.Span.Source() != src || oe > ps ||
 		!reflect.DeepEqual(option, syntax.Item{Kind: syntax.Explicit, Span: option.Span, Grammar: "option_statement"}) ||
 		!reflect.DeepEqual(procShape, syntax.Item{Kind: syntax.Function, Span: proc.Span, Grammar: "function_declaration", Name: proc.Name, Type: proc.Type}) ||
 		!variantTrivia(strings.TrimPrefix(src.Text()[:os], "\ufeff")) || !variantLineGap(src.Text()[oe:ps]) ||
 		!variantTrivia(src.Text()[pe:]) ||
 		!strings.EqualFold(strings.Join(strings.Fields(src.Text()[os:oe]), " "), "Option Explicit") ||
-		proc.Kind != syntax.Function || proc.Private || !scalarDeclaration(*proc) || len(proc.Parameters) != 2 ||
+		proc.Kind != syntax.Function || proc.Private || !scalarDeclaration(*proc) || len(proc.Parameters) != formals ||
 		resultIntrinsic == intrinsic.Invalid {
 		return nil
 	}
@@ -179,24 +194,34 @@ func variantTrivia(text string) bool {
 }
 
 func variantPositionalCall(src source.Snapshot, call *syntax.Item, whole syntax.Atom) (syntax.Argument, bool) {
-	if call == nil || !call.ArgumentsKnown || len(call.Arguments) != 1 {
+	if call == nil || len(call.Arguments) != 1 || !variantPositionalArguments(src, call, whole) {
 		return syntax.Argument{}, false
 	}
-	a := call.Arguments[0]
+	return call.Arguments[0], true
+}
+
+func variantPositionalArguments(src source.Snapshot, call *syntax.Item, whole syntax.Atom) bool {
+	if !call.ArgumentsKnown || len(call.Arguments) == 0 {
+		return false
+	}
 	shape := *call
 	shape.Arguments = nil
 	start, end := whole.Span.Bounds()
 	nameStart, nameEnd := call.Name.Span.Bounds()
-	valueStart, valueEnd := a.Value.Span.Bounds()
 	if call.Span != whole.Span || !reflect.DeepEqual(shape, syntax.Item{Kind: syntax.SimpleValueCall, Span: whole.Span, Name: call.Name, ArgumentsKnown: true}) ||
-		a.Label != (syntax.Atom{}) || a.Omitted != (syntax.Atom{}) || a.Group != nil ||
-		!longLocalToken(src, call.Name, start, end) || nameStart != start ||
-		!longLocalToken(src, a.Value, nameEnd, end) ||
-		strings.TrimSpace(src.Text()[nameEnd:valueStart]) != "(" ||
-		strings.TrimSpace(src.Text()[valueEnd:end]) != ")" {
-		return syntax.Argument{}, false
+		!longLocalToken(src, call.Name, start, end) || nameStart != start {
+		return false
 	}
-	return a, true
+	previous, separator := nameEnd, "("
+	for _, arg := range call.Arguments {
+		lo, hi := arg.Value.Span.Bounds()
+		if arg.Label != (syntax.Atom{}) || arg.Omitted != (syntax.Atom{}) || arg.Group != nil ||
+			!longLocalToken(src, arg.Value, previous, end) || strings.TrimSpace(src.Text()[previous:lo]) != separator {
+			return false
+		}
+		previous, separator = hi, ","
+	}
+	return strings.TrimSpace(src.Text()[previous:end]) == ")"
 }
 
 func indexedVariantAssignment(proc syntax.Item) (ValueAssignment, bool) {
@@ -258,6 +283,9 @@ func (m *boundModule) validateVariantArrayEntry(proc *boundProcedure, isCallee b
 		raw = variantArrayDeclaration(m.original.module)
 	}
 	if raw == nil {
+		if m.hasVariantSubtotalSource() {
+			return m.validateVariantSubtotalEntry(proc, isCallee)
+		}
 		if m.original != nil && m.original.checks.runtimeVariantArrayEntry {
 			return false, unsupported("Variant array entry lacks its checked source", proc.span)
 		}

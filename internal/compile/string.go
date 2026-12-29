@@ -132,6 +132,11 @@ func checkStringIntrinsic(r *Result, proc, item syntax.Item, expr *syntax.Expres
 			r.gapWithReason(diagnostic.Unsupported, "compile.intrinsic-array-argument-unverified", argument.Site.Span, "LBound/UBound require a uniquely bound local dynamic String array")
 			return nil
 		}
+		if r.runtimeVariantSubtotal && strings.EqualFold(argument.Site.Text, proc.Parameters[0].Name.Text) {
+			checked.typ, checked.intrinsic = string(definition.Result), definition.ID
+			checked.arrayBound = &checkedArrayBound{declaration: proc.Parameters[0].Name, upper: definition.ID == intrinsic.UBound, variant: true}
+			return checked
+		}
 		local, found := precedingArrayLocal(proc, item, argument.Site.Text)
 		arrayLocal, variantArray := precedingVariantSplitArray(proc, item, argument.Site.Text)
 		if variantArray {

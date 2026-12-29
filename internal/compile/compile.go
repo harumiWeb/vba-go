@@ -170,6 +170,7 @@ type Result struct {
 	runtimeVariantSlice     bool
 
 	runtimeVariantArrayEntry bool
+	runtimeVariantSubtotal   bool
 }
 
 // Check parses actual source, copies syntax, closes the CST, then checks only
@@ -401,8 +402,15 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 		return
 	}
 	if hasScalarVariantFormal(proc) {
-		checkVariantArrayBody(r, proc)
-		return
+		if len(proc.Parameters) != 1 {
+			checkVariantArrayBody(r, proc)
+			return
+		}
+		r.runtimeVariantSubtotal = runtimeVariantSlice
+		if !r.runtimeVariantSubtotal || !validSubtotalBody(proc) {
+			r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", proc.Span, "Expected a Double subtotal over the read-only Variant array formal")
+			return
+		}
 	}
 	for _, item := range proc.Body {
 		if syntax.UnverifiedScope(item) {
@@ -434,6 +442,13 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 			}
 			if parent == syntax.SingleCase && !caseScalarRHS(proc, item) {
 				r.gapWithReason(diagnostic.Unsupported, bodyGap, item.Span, "Case assignment requires scalar operands")
+				continue
+			}
+			if r.runtimeVariantSubtotal && item.Kind == syntax.Assignment {
+				// The closed subtotal profile has checked this as a Double local
+				// read copied to the result, using the common Double Let path.
+				item.Arithmetic = &syntax.Expression{Kind: syntax.NameExpression, Site: item.Value}
+				checkArithmeticAssignment(r, proc, item, position, path, false)
 				continue
 			}
 			switch item.Kind {

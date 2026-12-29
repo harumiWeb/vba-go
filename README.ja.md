@@ -71,6 +71,11 @@ Long、有限な Double、有効な Unicode の String です。記述子と要�
 JSON は 262,144 バイト、コンテナーの深さは4までです。実行入口で要素数と UTF-16 コード単位数の
 合計を命令予算から差し引きます。
 
+必須の `ByVal Variant` 引数を一つ取り `Double` を返す `Public Function` では、
+同じ記述子だけを引数に指定できます。読み取り専用配列を `Long` のカウンターで
+`LBound` から `UBound` まで反復し、`IsNumeric` が真の要素を `CDbl` で変換して
+`Double` の局所変数に加算できます。数値文字列には既存の制限が適用されます。
+
 必須のスカラー `ByVal Double` 引数を二つ取り Double を返す実行入口では、
 修飾されず同名宣言に隠されていない `Round(D, 2)` を Double のオペランドとして使えます。第1引数は別の `Round` を含まない
 Double の式で、第2引数はリテラルトークン `2` です。有限の binary64 値を
