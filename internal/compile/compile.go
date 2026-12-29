@@ -194,7 +194,7 @@ func checkSource(input Input, snapshot source.Snapshot, runtimeVariantSlice bool
 		return Result{}, err
 	}
 	r := checkWithRuntime(input, module, runtimeVariantSlice)
-	r.ir = buildBoundModule(module, &r, boundSymbols(module))
+	r.ir = buildBoundModule(r.sourceModule, &r, boundSymbols(r.sourceModule))
 	return r, nil
 }
 
@@ -237,6 +237,7 @@ func checkWithCalls(input Input, module syntax.Module, bind func(*Result, syntax
 }
 
 func checkWithBindings(input Input, module syntax.Module, bind func(*Result, syntax.Item, syntax.Item), bindType func(*Result, syntax.Item), bindVariable func(syntax.Item, syntax.Item, syntax.Atom, syntax.Atom) (syntax.Item, bool), runtimeVariantSlice bool) Result {
+	module = moduleSyntaxForCheck(module, runtimeVariantSlice)
 	// The first two default binding tiers need only this module. Keep the
 	// project resolver (and its reference completeness requirements) separate.
 	qualified := bind
@@ -334,11 +335,6 @@ func checkWithBindings(input Input, module syntax.Module, bind func(*Result, syn
 			explicit = true
 			explicitSpan = item.Span
 		case syntax.Sub, syntax.Function:
-			if hasDoubleFormals(item) && (!runtimeVariantSlice || doubleEntrySource(module) == nil) {
-				sectionKnown = false
-				r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", item.Span, "Unsupported module item: "+item.Grammar)
-				continue
-			}
 			codeSection = true
 			key := strings.ToLower(item.Name.Text)
 			if prior, ok := procedures[key]; ok {
@@ -398,6 +394,10 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 			locals[key] = parameter
 		}
 	}
+	if hasDoubleFormals(proc) {
+		checkDoubleEntryBody(r, proc)
+		return
+	}
 	for _, item := range proc.Body {
 		if syntax.UnverifiedScope(item) {
 			scopeKnown = false
@@ -410,7 +410,6 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 			}
 		}
 	}
-	doubleEntry := hasDoubleFormals(proc)
 	var checkItems func([]syntax.Item, syntax.Kind, diagnostic.Code, []resultArithmeticBranch)
 	checkItems = func(items []syntax.Item, parent syntax.Kind, bodyGap diagnostic.Code, path []resultArithmeticBranch) {
 		ordinal := 0
@@ -429,16 +428,6 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 			}
 			if parent == syntax.SingleCase && !caseScalarRHS(proc, item) {
 				r.gapWithReason(diagnostic.Unsupported, bodyGap, item.Span, "Case assignment requires scalar operands")
-				continue
-			}
-			if doubleEntry {
-				rhs := doubleResultRHS(proc, item)
-				if rhs == nil {
-					r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", item.Span, "Expected a Double Function result assignment")
-					continue
-				}
-				item.Arithmetic = rhs
-				checkArithmeticAssignment(r, proc, item, position, path)
 				continue
 			}
 			switch item.Kind {
@@ -482,7 +471,7 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 					checkResultAssignment(r, proc, item)
 				} else {
 					first := len(r.ValueAssignments)
-					checkArithmeticAssignment(r, proc, item, position, path)
+					checkArithmeticAssignment(r, proc, item, position, path, false)
 					if resultArithmeticTarget(proc, item) && len(r.ValueAssignments) == first+1 {
 						r.rememberResultArithmetic(proc, item, position, path, first)
 					}

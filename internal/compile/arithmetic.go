@@ -44,7 +44,7 @@ type checkedArrayElement struct {
 	variant      bool
 }
 
-func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position directStatementPosition, path []resultArithmeticBranch) {
+func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position directStatementPosition, path []resultArithmeticBranch, doubleEntry bool) {
 	if groupedStringLiteral(item.Arithmetic) && !r.noteDeclaredStringExpression(proc, item.Value.Span) {
 		r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", item.Span, "A grouped String literal requires a closed declared String function")
 		return
@@ -52,7 +52,7 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position direc
 	a := ValueAssignment{Span: item.Span, Target: item.Name, Value: item.Value}
 	var longTarget *syntax.Item
 	if proc.Kind == syntax.Function && strings.EqualFold(proc.Name.Text, item.Name.Text) {
-		if !resultLocationKnown(proc) {
+		if !doubleEntry && !resultLocationKnown(proc) {
 			r.gap("compile.function-result-unverified", item.Name.Span, "Function result location is not uniquely checked")
 			return
 		}
@@ -71,7 +71,9 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position direc
 		a.Declaration, a.TargetType = local.Name, local.Type
 	}
 	mode := noResultRead
-	if a.FunctionResult && strings.EqualFold(proc.Type.Text, "Long") && !item.Qualifier.Span.HasLocation() && len(item.Indices) == 0 {
+	if doubleEntry {
+		mode = doubleEntryOperand
+	} else if a.FunctionResult && strings.EqualFold(proc.Type.Text, "Long") && !item.Qualifier.Span.HasLocation() && len(item.Indices) == 0 {
 		// resultLocationKnown covers the procedure namespace. A known
 		// module collision independently blocks this new fact (5.3.1).
 		key := strings.ToLower(proc.Name.Text)
@@ -145,6 +147,7 @@ const (
 	stringResultRoot
 	stringResultLeaf
 	stringChainRoot
+	doubleEntryOperand
 )
 
 // Only an independently proved chain permits a second binary node, on the left.
@@ -165,6 +168,9 @@ func (mode resultReadMode) children(operator string) resultReadMode {
 }
 
 func (mode resultReadMode) binary(operator string) resultReadMode {
+	if mode == doubleEntryOperand {
+		return mode
+	}
 	if mode != noResultRead && (operator == "+" || operator == "-" || operator == "*") {
 		return resultOperand
 	}
@@ -189,6 +195,14 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 		r.gapWithReason(diagnostic.Unverified, "compile.arithmetic-unverified", item.Value.Span, "Arithmetic syntax is incomplete")
 		return nil
 	}
+	if mode == doubleEntryOperand {
+		switch expr.Kind {
+		case syntax.NameExpression, syntax.GroupExpression, syntax.BinaryExpression, syntax.NumberExpression:
+		default:
+			r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", expr.Site.Span, "Unsupported Double entry operand")
+			return nil
+		}
+	}
 	e := &checkedExpression{kind: expr.Kind, site: expr.Site, operator: expr.Operator}
 	switch expr.Kind {
 	case syntax.NumberExpression:
@@ -206,6 +220,15 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 	case syntax.BooleanExpression:
 		e.typ = "Boolean"
 	case syntax.NameExpression:
+		if mode == doubleEntryOperand {
+			formal, ok := doubleFormal(proc, expr.Site)
+			if !ok {
+				r.gapWithReason(diagnostic.Unverified, "compile.name-lookup-unverified", expr.Site.Span, "Operand has no unique Double formal binding")
+				return nil
+			}
+			e.typ, e.declaration = "Double", formal.Name
+			return e
+		}
 		if (mode == resultOperand || mode == stringResultLeaf) && strings.EqualFold(proc.Name.Text, expr.Site.Text) {
 			// MS-VBAL 5.6.10, 5.6.2.1: implicit local, no argument list.
 			e.typ, e.declaration = executionTypeName(proc.Type.Text), proc.Name
@@ -215,8 +238,6 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 		local, ok := r.bodyLongBinding(proc, item, expr.Site.Text)
 		if ok {
 			e.typ, e.declaration = "Long", local.Name
-		} else if formal, found := doubleFormal(proc, expr.Site); found && r.runtimeVariantSlice {
-			e.typ, e.declaration = "Double", formal.Name
 		} else if local, found := precedingDoubleLocal(proc, item, expr.Site.Text); found && r.runtimeVariantSlice {
 			e.typ, e.declaration = "Double", local.Name
 		} else if local, found := bodyStringBinding(proc, item, expr.Site.Text); found {

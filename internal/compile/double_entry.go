@@ -2,8 +2,10 @@ package compile
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 
+	"github.com/harumiWeb/vba-go/internal/diagnostic"
 	"github.com/harumiWeb/vba-go/internal/intrinsic"
 	"github.com/harumiWeb/vba-go/internal/syntax"
 )
@@ -15,6 +17,27 @@ func hasDoubleFormals(proc syntax.Item) bool {
 		}
 	}
 	return false
+}
+
+// Both module and project checks use the same view before collecting names.
+// Outside the single runtime entry, the old unsupported declaration still
+// makes the module's declaration set incomplete.
+func moduleSyntaxForCheck(module syntax.Module, runtime bool) syntax.Module {
+	if runtime && doubleEntrySource(module) != nil {
+		return module
+	}
+	copied := false
+	for i, item := range module.Items {
+		if !hasDoubleFormals(item) {
+			continue
+		}
+		if !copied {
+			module.Items = slices.Clone(module.Items)
+			copied = true
+		}
+		module.Items[i] = syntax.Item{Span: item.Span, Grammar: item.Grammar, Type: item.Type}
+	}
+	return module
 }
 
 func doubleEntrySource(module syntax.Module) *syntax.Item {
@@ -50,14 +73,48 @@ func doubleEntrySource(module syntax.Module) *syntax.Item {
 	return proc
 }
 
-func doubleFormal(proc syntax.Item, use syntax.Atom) (syntax.Item, bool) {
-	// The Double entry has no local declarations. Still require unique
-	// procedure binding here so a shadowed or duplicate name yields no read.
-	if len(proc.Parameters) != 2 || !hasDoubleFormals(proc) {
-		return syntax.Item{}, false
+func uniqueDoubleFormalNames(proc syntax.Item) bool {
+	first, second := proc.Parameters[0].Name.Text, proc.Parameters[1].Name.Text
+	return !strings.EqualFold(first, second) && !strings.EqualFold(first, proc.Name.Text) &&
+		!strings.EqualFold(second, proc.Name.Text)
+}
+
+func firstInvalidDoubleStatement(proc syntax.Item) *syntax.Item {
+	for i, stmt := range proc.Body {
+		if doubleResultRHS(proc, stmt) == nil {
+			return &proc.Body[i]
+		}
 	}
-	formal, ok := uniqueProcedureScalar(proc, syntax.Item{Span: use.Span}, use.Text)
-	return formal, ok && strings.EqualFold(formal.Type.Text, "Double") && requiredScalarByVal(formal)
+	return nil
+}
+
+func checkDoubleEntryBody(r *Result, proc syntax.Item) {
+	// checkProcedure has already reported duplicate or conflicting formals.
+	if !uniqueDoubleFormalNames(proc) {
+		return
+	}
+	if invalid := firstInvalidDoubleStatement(proc); invalid != nil {
+		r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", invalid.Span, "Expected a Double Function result assignment")
+		return
+	}
+	for i, stmt := range proc.Body {
+		stmt.Arithmetic = doubleResultRHS(proc, stmt)
+		checkArithmeticAssignment(r, proc, stmt, directStatementPosition{i, i}, nil, true)
+	}
+}
+
+// The caller has established the closed body and unique formals. Raw source
+// and the expression checker both resolve each read against only those two
+// declarations, without scanning the body.
+func doubleFormal(proc syntax.Item, use syntax.Atom) (syntax.Item, bool) {
+	start, _ := use.Span.Bounds()
+	for _, formal := range proc.Parameters {
+		_, end := formal.Span.Bounds()
+		if strings.EqualFold(formal.Name.Text, use.Text) && formal.Name.Span.Source() == use.Span.Source() && end <= start {
+			return formal, true
+		}
+	}
+	return syntax.Item{}, false
 }
 
 func doubleResultRHS(proc, stmt syntax.Item) *syntax.Expression {
@@ -198,6 +255,7 @@ func (m *boundModule) validateDoubleEntry(proc *boundProcedure, isCallee bool) (
 	}
 	reject := unsupported("Double entry does not match its checked source", proc.span)
 	if raw == nil || isCallee || !m.original.checks.runtimeVariantSlice || m.original.module.Source != m.source ||
+		!uniqueDoubleFormalNames(*raw) || firstInvalidDoubleStatement(*raw) != nil ||
 		len(m.procedures) != 1 || proc.span != raw.Span || proc.id != (boundID{raw.Name.Span, boundProcedureRole}) ||
 		proc.result != (boundID{raw.Name.Span, boundResultRole}) || len(proc.parameters) != len(raw.Parameters) {
 		return false, reject

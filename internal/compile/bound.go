@@ -547,9 +547,16 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			site.actualIndex = i
 		}
 	}
+	var doubleEntry *syntax.Item
+	if r.runtimeVariantSlice {
+		doubleEntry = doubleEntrySource(module)
+		if doubleEntry != nil && (!uniqueDoubleFormalNames(*doubleEntry) || firstInvalidDoubleStatement(*doubleEntry) != nil) {
+			doubleEntry = nil
+		}
+	}
 	// The second result marks a successful single String result concat.
 	bindValue := func(owner *boundProcedure, proc, item *syntax.Item, a *ValueAssignment, arithmetic *resultArithmeticSource) (*boundAssignment, bool) {
-		if hasDoubleFormals(*proc) && (!r.runtimeVariantSlice || !matchesDoubleAssignment(*proc, *item, a, nil)) {
+		if hasDoubleFormals(*proc) && (doubleEntry == nil || doubleEntry.Span != proc.Span || !matchesDoubleAssignment(*doubleEntry, *item, a, nil)) {
 			return nil, false
 		}
 		if m.original != nil {

@@ -192,7 +192,101 @@ func TestDoubleEntryRejectsChangedBoundFacts(t *testing.T) {
 			_, _, err = prepareCallableModule(m, "Gross")
 			failure, ok := errors.AsType[*ExecutionError](err)
 			if !ok || failure.Code != ExecutionUnsupported {
-				t.Fatalf("damaged Bound must be unsupported: %v", err)
+				t.Fatalf("callable preparation accepted damaged Bound: %v", err)
+			}
+			_, _, _, err = prepareFunctionWithTargets(m, "Gross", nil, false)
+			failure, ok = errors.AsType[*ExecutionError](err)
+			if !ok || failure.Code != ExecutionUnsupported {
+				t.Fatalf("direct preparation accepted damaged Bound: %v", err)
+			}
+		})
+	}
+}
+
+func TestDoubleEntryStaysOutsideStaticCatalog(t *testing.T) {
+	const longProcedure = "Public Sub Ping(ByVal n As Long)\nEnd Sub\n"
+	for _, tc := range []struct {
+		name, provider, call string
+		complete             bool
+	}{
+		{"gross-arity", grossDoubleSource, "Gross(1)", false},
+		{"gross-pair", grossDoubleSource, "Gross(1,2)", false},
+		{"long-with-gross", grossDoubleSource + longProcedure, "Ping(1)", false},
+		{"long-alone", "Option Explicit\n" + longProcedure, "Ping(1)", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			consumer := "Option Explicit\nSub Entry()\n    Call Provider." + tc.call + "\nEnd Sub"
+			project, err := NewProjectWithReferenceNames("ReviewProject", []ModuleInput{
+				{Name: "Provider", Text: tc.provider, AttributesKnownEmpty: true},
+				{Name: "Consumer", Text: consumer, AttributesKnownEmpty: true},
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := CheckProject(project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			local, err := Check(doubleInput(tc.provider))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, provider := range []Result{local, result.Modules[0].Result} {
+				if provider.moduleNames.complete != tc.complete || len(provider.moduleNames.procedures["gross"]) != 0 {
+					t.Fatalf("Double leaked into the catalog: %+v", provider.moduleNames)
+				}
+				for _, symbol := range provider.ir.symbols {
+					if symbol.name.Text == "Gross" {
+						t.Fatalf("Double leaked into static Bound: %+v", symbol)
+					}
+				}
+			}
+			got := result.Modules[1].Result
+			if len(got.Violations) != 0 {
+				t.Fatalf("unexpected call violations: %+v", got.Violations)
+			}
+			if tc.complete {
+				if len(got.Gaps) != 0 || len(got.Calls) != 1 || !got.Calls[0].ArgumentsChecked || got.Calls[0].Declaration.Text != "Ping" {
+					t.Fatalf("Long control did not resolve: calls=%+v gaps=%v", got.Calls, got.Gaps)
+				}
+			} else if len(got.Calls) != 0 || len(got.Gaps) != 1 || got.Gaps[0].Code != "compile.call-lookup-unverified" {
+				t.Fatalf("incomplete provider resolved a call: calls=%+v gaps=%v", got.Calls, got.Gaps)
+			}
+		})
+	}
+}
+
+func TestDoubleRepeatedStoresAndFormalCollisions(t *testing.T) {
+	const repeated = "    Gross = amount + (amount * rate)\n"
+	const count = 6
+	text := strings.Replace(grossDoubleSource, repeated, strings.Repeat(repeated, count-1)+"    Gross = rate\n", 1)
+	checked, err := checkRuntime(doubleInput(text))
+	if err != nil || checked.ir == nil || !checked.ir.coverage.complete() || len(checked.ir.procedures) != 1 ||
+		len(checked.ValueAssignments) != count || len(checked.ir.procedures[0].operations) != count {
+		t.Fatalf("expected %d checked and Bound stores: facts=%d gaps=%v err=%v", count, len(checked.ValueAssignments), checked.Gaps, err)
+	}
+	got, err := ExecuteFunction(t.Context(), doubleInput(text), "Gross", doubleArguments(80, 0.125), 1000, ExecutionCheckRuntime)
+	if err != nil || got.Value.Type != "Double" || got.Value.Double != 0.125 {
+		t.Fatalf("last store: %+v, %v", got, err)
+	}
+	for _, tc := range []struct {
+		name string
+		code string
+	}{
+		{"AmOuNt", "compile.duplicate-parameter"},
+		{"GrOsS", "compile.parameter-function-name"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := strings.Replace(text, "ByVal rate", "ByVal "+tc.name, 1)
+			checked, err := checkRuntime(doubleInput(source))
+			if err != nil || len(checked.Violations) != 1 || string(checked.Violations[0].Code) != tc.code ||
+				len(checked.ValueAssignments) != 0 {
+				t.Fatalf("collision: violations=%v facts=%v err=%v", checked.Violations, checked.ValueAssignments, err)
+			}
+			got, err := ExecuteFunction(t.Context(), doubleInput(source), "Gross", doubleArguments(80, 0.125), 1000, ExecutionCheckRuntime)
+			failure, ok := errors.AsType[*ExecutionError](err)
+			if !ok || failure.Code != ExecutionInvalidInput || got.Value.Type != "" {
+				t.Fatalf("collision executed: %+v, %v", got, err)
 			}
 		})
 	}
