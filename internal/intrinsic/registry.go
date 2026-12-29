@@ -25,6 +25,7 @@ const (
 	RTrimString
 	LTrimString
 	UCaseString
+	RoundDoubleTwoPlaces
 )
 
 // DefinitionType names a declared type, runtime kind, or compiler-only operand.
@@ -71,6 +72,12 @@ type Definition struct {
 	Result       DefinitionType
 	RuntimeOnly  bool
 }
+
+// Round is exposed by ID and by the closed Double entry's own name lookup.
+var roundDoubleTwoPlaces = Definition{ID: RoundDoubleTwoPlaces, Name: "Round", Arity: 2, Arguments: [3]Argument{
+	argument([]DefinitionType{DoubleType}, []DefinitionType{DoubleType}),
+	argumentWithConversions([]DefinitionType{IntegerType}, []DefinitionType{LongType}, []Conversion{{From: IntegerType, To: LongType}}),
+}, Result: DoubleType, RuntimeOnly: true}
 
 var definitions = [...]Definition{
 	{ID: Len, Name: "Len", Arity: 1, Arguments: [3]Argument{argument([]DefinitionType{StringType}, []DefinitionType{StringType})}, Result: LongType},
@@ -146,6 +153,9 @@ func Lookup(name string) (Definition, bool) {
 
 // ByID returns metadata for a known intrinsic identifier.
 func ByID(id ID) (Definition, bool) {
+	if id == RoundDoubleTwoPlaces {
+		return roundDoubleTwoPlaces, true
+	}
 	for _, definition := range definitions {
 		if id == definition.ID {
 			return definition, true

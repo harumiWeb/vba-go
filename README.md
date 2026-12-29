@@ -75,6 +75,14 @@ elements, 65,536 UTF-8 bytes and 32,768 UTF-16 units across String elements,
 and 262,144 bytes and four container levels for the JSON. The execution
 budget charges one unit per element and per UTF-16 unit at entry.
 
+In this runtime profile, an unqualified and unshadowed `Round(D, 2)` can
+appear anywhere a Double operand is allowed. The first argument is a Double
+expression without another `Round` inside it. The second argument is the
+literal token `2`. The runtime rounds the exact finite binary64 value to the
+nearest cent, uses ties to even, converts the result to Double, and preserves
+the sign of zero. This is a vba-go contract. Microsoft runtime confirmation
+and strict compatibility comparisons for this behavior are both at zero.
+
 ## Scope and evidence
 
 Ordinary compile output retains a project verdict of `indeterminate` whenever
