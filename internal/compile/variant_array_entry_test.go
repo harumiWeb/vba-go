@@ -197,6 +197,40 @@ func TestIndexedVariantArrayRejectsMutationsBeforeTraversal(t *testing.T) {
 	}
 }
 
+func TestIndexedVariantArrayBoundRequiresSourceAndCheckedAgreement(t *testing.T) {
+	const ordinary = "Option Explicit\nPublic Function ItemKind(ByVal i As Long) As Long\n    ItemKind = i\nEnd Function\n"
+	for _, tc := range []struct {
+		name, text string
+		mutate     func(*Result)
+	}{
+		{"missing-marker", variantArraySource, func(r *Result) { r.runtimeVariantArrayEntry = false }},
+		{"missing-marker-with-cycle", variantArraySource, func(r *Result) {
+			r.runtimeVariantArrayEntry = false
+			element := r.ValueAssignments[0].expression.arguments[0]
+			element.array.index = element
+		}},
+		{"extra-label", variantArraySource, func(r *Result) {
+			r.labels = []syntax.Atom{r.sourceModule.Items[1].Parameters[1].Name}
+		}},
+		{"marker-without-source", ordinary, func(r *Result) { r.runtimeVariantArrayEntry = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := checkRuntime(doubleInput(tc.text))
+			if err != nil || !r.ir.coverage.complete() {
+				t.Fatalf("fixture: %v / %v", err, r.Gaps)
+			}
+			tc.mutate(&r)
+			m := buildBoundModule(r.sourceModule, &r, r.ir.symbols)
+			t.Logf("assembled procedures=%d, holes=%d, complete=%v", len(m.procedures), len(m.coverage.holes), m.coverage.complete())
+			if m.original != nil || len(m.symbols) != 0 || len(m.procedures) != 0 || len(m.coverage.holes) != 1 || m.coverage.complete() {
+				t.Fatal("inconsistent source and checked facts reached Bound construction")
+			}
+			_, _, err = prepareCallableModule(m, "ItemKind")
+			requireVariantExecutionCode(t, err, ExecutionUnsupported)
+		})
+	}
+}
+
 func TestIndexedVariantArrayStaysOutsideStaticCatalog(t *testing.T) {
 	const ping = "Public Sub Ping(ByVal n As Long)\nEnd Sub\n"
 	for _, tc := range []struct {

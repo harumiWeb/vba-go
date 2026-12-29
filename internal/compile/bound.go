@@ -492,18 +492,18 @@ func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment)
 }
 
 func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, project ...syntax.Module) *boundModule {
-	var variantEntry *syntax.Item
-	if r.runtimeVariantArrayEntry {
-		variantEntry = variantArrayDeclaration(module)
-		if variantEntry == nil || !matchesVariantArrayFacts(*variantEntry, r) {
-			var span source.Span
-			if variantEntry != nil {
-				span = variantEntry.Span
-			}
-			return &boundModule{source: module.Source, coverage: boundCoverage{
-				gaps: slices.Clone(r.Gaps), violations: slices.Clone(r.Violations), holes: []source.Span{span},
-			}}
+	variantEntry := variantArrayDeclaration(module)
+	// Identify the entry from source before retaining evidence or walking any
+	// checked expressions. Neither side can unilaterally authorize assembly.
+	if (variantEntry != nil) != r.runtimeVariantArrayEntry ||
+		variantEntry != nil && !matchesVariantArrayFacts(*variantEntry, r) {
+		var span source.Span
+		if variantEntry != nil {
+			span = variantEntry.Span
 		}
+		return &boundModule{source: module.Source, coverage: boundCoverage{
+			gaps: slices.Clone(r.Gaps), violations: slices.Clone(r.Violations), holes: []source.Span{span},
+		}}
 	}
 	m := &boundModule{
 		source:    module.Source,

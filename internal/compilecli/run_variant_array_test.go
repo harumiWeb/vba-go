@@ -140,6 +140,50 @@ func TestVariantArrayJSONEncodingAndLimits(t *testing.T) {
 	}
 }
 
+func TestVariantArrayWireGateBeforeLegacyDecode(t *testing.T) {
+	const nested = `[{"blob":{"inner":{"more":{"n":1}}}},0]`
+	const nonlegacy = `[{"type":"Double","values":[],"value":1},{"type":"Double","value":2}]`
+	const doublePair = `[{"value":1,"t\u0079pe":"D\u006fuble"},{"type":"Double","value":2}]`
+	const quoted = `["Variant() [ {",0]`
+	tail := strings.Repeat(" ", maxVariantArrayWire)
+	for _, tc := range []struct {
+		name, wire string
+		depth      int
+		limited    bool
+	}{
+		{"only-nested-objects", nested + tail, 5, true},
+		{"depth-five-within-byte-limit", nested, 5, true},
+		{"oversized-unknown-double-key", nonlegacy + tail, 3, true},
+		{"oversized-duplicate-decoded-key", `[{"type":"Double","t\u0079pe":"Double","value":1},{"type":"Double","value":2}]` + tail, 2, true},
+		{"oversized-extra-argument", doublePair[:len(doublePair)-1] + ",0]" + tail, 2, true},
+		{"oversized-malformed-number", strings.Replace(doublePair, `"value":1`, `"value":01`, 1) + tail, 2, true},
+		{"oversized-escaped-double-pair", doublePair + tail, 2, false},
+		{"oversized-long-double-number", strings.Replace(doublePair, `"value":1`, `"value":-0.`+strings.Repeat("0", maxVariantArrayWire), 1), 2, false},
+		{"oversized-quoted-structure", quoted + tail, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate, depth := variantArrayWire(tc.wire)
+			_, err := parseJSONRunArguments(tc.wire)
+			t.Logf("bytes=%d depth=%d limited-path=%v error=%v", len(tc.wire), depth, candidate, err)
+			if depth != tc.depth || candidate != tc.limited {
+				t.Fatalf("gate=(%v, %d), want (%v, %d)", candidate, depth, tc.limited, tc.depth)
+			}
+			if tc.limited && err != errVariantArrayWireLimit || !tc.limited && err != nil {
+				t.Fatalf("unexpected parser result: %v", err)
+			}
+		})
+	}
+	// Exactly at the byte limit, preserve the established Double diagnostic.
+	wire := nonlegacy + strings.Repeat(" ", maxVariantArrayWire-len(nonlegacy))
+	_, err := parseJSONRunArguments(wire)
+	if err == nil || err.Error() != `argument 1: unknown Double argument key "values"` {
+		t.Fatalf("legacy Double diagnostic at byte limit: %v", err)
+	}
+	if _, err := parseJSONRunArguments(wire + " "); err != errVariantArrayWireLimit {
+		t.Fatalf("first byte past limit: %v", err)
+	}
+}
+
 func TestVariantArrayRunErrorOrder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "invalid.bas")
 	if err := os.WriteFile(path, []byte("invalid source"), 0o600); err != nil {

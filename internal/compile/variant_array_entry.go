@@ -213,7 +213,7 @@ func checkVariantArrayBody(r *Result, proc syntax.Item) {
 func matchesVariantArrayFacts(proc syntax.Item, r *Result) bool {
 	want, ok := indexedVariantAssignment(proc)
 	if !ok || !r.runtimeVariantSlice || !r.runtimeVariantArrayEntry || len(r.ValueAssignments) != 1 ||
-		len(r.Calls)+len(r.Assignments)+len(r.Jumps)+len(r.conditions)+len(r.loops)+len(r.dynamicRedims)+len(r.exits) != 0 {
+		len(r.Calls)+len(r.Assignments)+len(r.Jumps)+len(r.labels)+len(r.conditions)+len(r.loops)+len(r.dynamicRedims)+len(r.exits) != 0 {
 		return false
 	}
 	return equalVariantAssignment(&r.ValueAssignments[0], &want)
