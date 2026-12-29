@@ -52,6 +52,16 @@ func roundActuals(proc syntax.Item, expr *syntax.Expression, direct bool) ([2]*s
 			return actuals, false
 		}
 	}
+	if mixedVariantFormals(proc) {
+		for _, item := range proc.Body {
+			if item.Kind != syntax.Local {
+				break
+			}
+			if strings.EqualFold(item.Name.Text, call.Name.Text) {
+				return actuals, false
+			}
+		}
+	}
 	src := proc.Span.Source()
 	lo, hi := expr.Site.Span.Bounds()
 	first, second := call.Arguments[0], call.Arguments[1]
@@ -114,13 +124,13 @@ func roundGroupEndsInName(proc syntax.Item, group *syntax.Expression) bool {
 	return false
 }
 
-func sourceDoubleRoundType(proc syntax.Item, r *syntax.Expression, c *checkedExpression, v *boundValue, direct bool) string {
+func (s doubleSourceScope) roundType(r *syntax.Expression, c *checkedExpression, v *boundValue, direct bool) string {
 	if c.left != nil || c.right != nil || c.declaration != (syntax.Atom{}) || c.typ != "Double" ||
 		c.intrinsic != intrinsic.RoundDoubleTwoPlaces || len(c.arguments) != 2 ||
 		v != nil && (v.declaration != (boundID{}) || v.typ != "Double" || v.intrinsic != intrinsic.RoundDoubleTwoPlaces || len(v.arguments) != 2) {
 		return ""
 	}
-	actuals, ok := roundActuals(proc, r, direct)
+	actuals, ok := roundActuals(s.procedure, r, direct)
 	if !ok {
 		return ""
 	}
@@ -130,12 +140,12 @@ func sourceDoubleRoundType(proc syntax.Item, r *syntax.Expression, c *checkedExp
 			bound = &v.arguments[i]
 		}
 		start, end := actuals[i].Site.Span.Bounds()
-		if sourceDoubleExpressionType(proc, actuals[i], c.arguments[i], bound, start, end, false, false) != want {
+		if s.expressionType(actuals[i], c.arguments[i], bound, start, end, false, false) != want {
 			return ""
 		}
 		// The parser also projects expression-position calls into candidate
 		// subscripts. Check that independent view against the typed operand.
-		if !direct && sourceDoubleExpressionType(proc, r.ArrayIndices[i], c.arguments[i], nil, start, end, false, false) != want {
+		if !direct && s.expressionType(r.ArrayIndices[i], c.arguments[i], nil, start, end, false, false) != want {
 			return ""
 		}
 	}

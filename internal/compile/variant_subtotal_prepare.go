@@ -2,6 +2,7 @@ package compile
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/intrinsic"
@@ -54,6 +55,7 @@ func (m *boundModule) validateVariantSubtotalEntry(proc *boundProcedure, isCalle
 }
 
 type subtotalVerification struct {
+	procedure                   syntax.Item
 	owner                       boundID
 	array                       longLocalDeclaration
 	names                       map[string]longLocalDeclaration
@@ -75,8 +77,14 @@ func verifySubtotal(raw syntax.Module, proc *syntax.Item, checks *Result, symbol
 	result := subtotalDeclaration(*proc, boundResultRole)
 	array := subtotalDeclaration(proc.Parameters[0], boundParameterRole)
 	v := subtotalVerification{
-		owner: owner.id, array: array, symbols: symbols, checks: checks, bound: live != nil,
+		procedure: *proc, owner: owner.id, array: array, symbols: symbols, checks: checks, bound: live != nil,
 		names: map[string]longLocalDeclaration{strings.ToLower(result.name.Text): result},
+	}
+	parameters := []boundID{array.id}
+	if mixedVariantFormals(*proc) {
+		rate := subtotalDeclaration(proc.Parameters[1], boundParameterRole)
+		v.names[strings.ToLower(rate.name.Text)] = rate
+		parameters = append(parameters, rate.id)
 	}
 	body := proc.Body
 	for len(body) > 0 && body[0].Kind == syntax.Local {
@@ -97,9 +105,9 @@ func verifySubtotal(raw syntax.Module, proc *syntax.Item, checks *Result, symbol
 		header := *live
 		operations, header.operations = header.operations, nil
 		if header.id != owner.id || header.span != proc.Span || header.result != result.id ||
-			len(header.parameters) != 1 || header.parameters[0] != array.id || header.execution.span != proc.Span ||
+			!slices.Equal(header.parameters, parameters) || header.execution.span != proc.Span ||
 			!reflect.DeepEqual(header, boundProcedure{
-				id: owner.id, span: proc.Span, result: result.id, parameters: []boundID{array.id},
+				id: owner.id, span: proc.Span, result: result.id, parameters: parameters,
 				execution: boundExecutionSupport{state: boundExecutionNotImplemented, span: proc.Span},
 			}) {
 			return false
@@ -153,7 +161,7 @@ func (v *subtotalVerification) statements(items []syntax.Item, ops []boundOperat
 			op = ops[i]
 		}
 		switch item.Kind {
-		case syntax.Assignment, syntax.ArithmeticAssignment:
+		case syntax.Assignment, syntax.ArithmeticAssignment, syntax.ValueAssignment:
 			if v.bound && (op.assignment == nil || op != (boundOperation{span: item.Span, assignment: op.assignment})) ||
 				!v.assignmentAt(item, op.assignment, counter) {
 				return false
@@ -197,6 +205,15 @@ func (v *subtotalVerification) assignmentAt(item syntax.Item, bound *boundAssign
 			return false
 		}
 		value = &bound.value
+	}
+	if decl.id.role == boundResultRole && mixedVariantFormals(v.procedure) {
+		raw := doubleResultRHS(v.procedure, item)
+		if raw == nil || raw.Site != item.Value {
+			return false
+		}
+		start, end := item.Value.Span.Bounds()
+		scope := doubleSourceScope{v.procedure, v.names}
+		return scope.expressionType(raw, fact.expression, value, start, end, item.Expression != nil, true) == "Double"
 	}
 	if item.Kind == syntax.Assignment {
 		return v.read(item.Value, v.local(item.Value), "Double", fact.expression, value)

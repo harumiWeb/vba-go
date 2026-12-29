@@ -196,7 +196,8 @@ func TestVariantArrayRunErrorOrder(t *testing.T) {
 	}{
 		{path + ".missing.bas", "[", "input_error", 2},
 		{path, "[", "argument_error", 2},
-		{path, arrayWire("0", `{"type":"Long","value":0}`, `{"type":"Double","value":0.1}`), "argument_error", 2},
+		{path, arrayWire("0", `{"type":"Long","value":0}`, `{"type":"Double","value":1e309}`), "argument_error", 2},
+		{path, arrayWire("0", `{"type":"Long","value":0}`, `{"type":"Double","value":0.1}`), "unsupported", 3},
 		{path, wire, "unsupported", 3},
 	} {
 		var stdout, stderr bytes.Buffer

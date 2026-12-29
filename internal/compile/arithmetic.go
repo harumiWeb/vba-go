@@ -228,13 +228,18 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 		e.typ = "Boolean"
 	case syntax.NameExpression:
 		if mode.isDouble() {
-			formal, ok := doubleFormal(proc, expr.Site)
-			if !ok {
-				r.gapWithReason(diagnostic.Unverified, "compile.name-lookup-unverified", expr.Site.Span, "Operand has no unique Double formal binding")
-				return nil
+			if formal, ok := doubleFormal(proc, expr.Site); ok {
+				e.typ, e.declaration = "Double", formal.Name
+				return e
 			}
-			e.typ, e.declaration = "Double", formal.Name
-			return e
+			if r.runtimeVariantSubtotal {
+				if local, ok := precedingDoubleLocal(proc, item, expr.Site.Text); ok {
+					e.typ, e.declaration = "Double", local.Name
+					return e
+				}
+			}
+			r.gapWithReason(diagnostic.Unverified, "compile.name-lookup-unverified", expr.Site.Span, "Operand has no unique Double binding")
+			return nil
 		}
 		if (mode == resultOperand || mode == stringResultLeaf) && strings.EqualFold(proc.Name.Text, expr.Site.Text) {
 			// MS-VBAL 5.6.10, 5.6.2.1: implicit local, no argument list.

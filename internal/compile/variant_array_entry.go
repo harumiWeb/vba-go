@@ -39,6 +39,11 @@ func variantSubtotalDeclaration(module syntax.Module) *syntax.Item {
 	return externalArrayDeclaration(module, true)
 }
 
+func mixedVariantFormals(proc syntax.Item) bool {
+	return len(proc.Parameters) == 2 && strings.EqualFold(proc.Parameters[0].Type.Text, "Variant") &&
+		strings.EqualFold(proc.Parameters[1].Type.Text, "Double")
+}
+
 func externalArrayDeclaration(module syntax.Module, subtotal bool) *syntax.Item {
 	if len(module.Items) != 2 || !module.TokenInventoryComplete ||
 		len(module.Recovery) != 0 || len(module.MissingLetExpressions) != 0 {
@@ -51,9 +56,13 @@ func externalArrayDeclaration(module syntax.Module, subtotal bool) *syntax.Item 
 	procShape := *proc
 	procShape.Parameters, procShape.Body = nil, nil
 	resultIntrinsic, _ := indexedVariantResult(proc.Type.Text)
-	formals := 2
+	mixed := subtotal && mixedVariantFormals(*proc)
+	types := []string{"Variant", "Long"}
 	if subtotal {
-		formals = 1
+		types = types[:1]
+		if mixed {
+			types = append(types, "Double")
+		}
 		if resultIntrinsic != intrinsic.CDbl {
 			return nil
 		}
@@ -64,7 +73,7 @@ func externalArrayDeclaration(module syntax.Module, subtotal bool) *syntax.Item 
 		!variantTrivia(strings.TrimPrefix(src.Text()[:os], "\ufeff")) || !variantLineGap(src.Text()[oe:ps]) ||
 		!variantTrivia(src.Text()[pe:]) ||
 		!strings.EqualFold(strings.Join(strings.Fields(src.Text()[os:oe]), " "), "Option Explicit") ||
-		proc.Kind != syntax.Function || proc.Private || !scalarDeclaration(*proc) || len(proc.Parameters) != formals ||
+		proc.Kind != syntax.Function || proc.Private || !scalarDeclaration(*proc) || len(proc.Parameters) != len(types) ||
 		resultIntrinsic == intrinsic.Invalid {
 		return nil
 	}
@@ -72,34 +81,59 @@ func externalArrayDeclaration(module syntax.Module, subtotal bool) *syntax.Item 
 	ts, te := proc.Type.Span.Bounds()
 	if !longLocalToken(src, proc.Name, ps, pe) || !longLocalToken(src, proc.Type, ne, pe) ||
 		!strings.EqualFold(strings.Join(strings.Fields(src.Text()[ps:ns]), " "), "Public Function") ||
-		strings.ContainsAny(src.Text()[ps:te], "\r\n") {
+		!mixed && strings.ContainsAny(src.Text()[ps:te], "\r\n") ||
+		mixed && !strings.EqualFold(horizontalWords(src.Text()[ps:ns]), "Public Function") {
 		return nil
 	}
 	previous, separator := ne, "("
 	for i, param := range proc.Parameters {
 		lo, hi := param.Span.Bounds()
-		_, afterPassing := param.Passing.Span.Bounds()
+		passingStart, afterPassing := param.Passing.Span.Bounds()
 		nameStart, nameEnd := param.Name.Span.Bounds()
 		typeStart, typeEnd := param.Type.Span.Bounds()
 		if param.Kind != syntax.Local || !requiredScalarByVal(param) || param.Span.Source() != src ||
 			!reflect.DeepEqual(param, syntax.Item{Kind: syntax.Local, Span: param.Span, Name: param.Name, Type: param.Type, Passing: param.Passing, PassingMode: syntax.ByVal}) ||
-			lo < previous || hi > ts || !strings.EqualFold(param.Type.Text, [2]string{"Variant", "Long"}[i]) ||
+			lo < previous || hi > ts || !strings.EqualFold(param.Type.Text, types[i]) ||
 			!longLocalToken(src, param.Passing, lo, nameStart) || !longLocalToken(src, param.Name, afterPassing, hi) ||
 			!longLocalToken(src, param.Type, nameEnd, hi) ||
-			strings.TrimSpace(src.Text()[previous:lo]) != separator ||
+			!variantParameterSeparator(src.Text()[previous:lo], separator, mixed) ||
 			strings.TrimSpace(src.Text()[lo:afterPassing]) != param.Passing.Text ||
 			strings.TrimSpace(src.Text()[afterPassing:nameStart]) != "" ||
 			!strings.EqualFold(strings.TrimSpace(src.Text()[nameEnd:typeStart]), "As") ||
 			strings.TrimSpace(src.Text()[typeEnd:hi]) != "" {
 			return nil
 		}
+		if mixed && (lo != passingStart || hi != typeEnd ||
+			!strings.EqualFold(horizontalWords(src.Text()[nameEnd:typeStart]), "As") ||
+			strings.Trim(src.Text()[afterPassing:nameStart], " \t") != "") {
+			return nil
+		}
 		previous, separator = hi, ","
+	}
+	if mixed {
+		gap, after, ok := strings.Cut(src.Text()[previous:ts], ")")
+		if !ok || !syntax.ParameterGap(gap) || !strings.EqualFold(horizontalWords(after), "As") {
+			return nil
+		}
+		return proc
 	}
 	close, ok := strings.CutPrefix(strings.TrimSpace(src.Text()[previous:ts]), ")")
 	if !ok || !strings.EqualFold(strings.TrimSpace(close), "As") {
 		return nil
 	}
 	return proc
+}
+
+func horizontalWords(text string) string {
+	return strings.Join(strings.FieldsFunc(text, func(r rune) bool { return r == ' ' || r == '\t' }), " ")
+}
+
+func variantParameterSeparator(text, separator string, continued bool) bool {
+	if !continued {
+		return strings.TrimSpace(text) == separator
+	}
+	rest, ok := strings.CutPrefix(strings.TrimLeft(text, " \t"), separator)
+	return ok && syntax.ParameterGap(rest)
 }
 
 // rawVariantRead proves the only two call-shaped nodes by their own source

@@ -397,12 +397,13 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 			locals[key] = parameter
 		}
 	}
-	if hasDoubleFormals(proc) {
+	mixedSubtotal := mixedVariantFormals(proc)
+	if hasDoubleFormals(proc) && !mixedSubtotal {
 		checkDoubleEntryBody(r, proc)
 		return
 	}
 	if hasScalarVariantFormal(proc) {
-		if len(proc.Parameters) != 1 {
+		if len(proc.Parameters) != 1 && !mixedSubtotal {
 			checkVariantArrayBody(r, proc)
 			return
 		}
@@ -442,6 +443,11 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 			}
 			if parent == syntax.SingleCase && !caseScalarRHS(proc, item) {
 				r.gapWithReason(diagnostic.Unsupported, bodyGap, item.Span, "Case assignment requires scalar operands")
+				continue
+			}
+			if mixedSubtotal && parent == syntax.Unknown && strings.EqualFold(item.Name.Text, proc.Name.Text) {
+				item.Arithmetic = doubleResultRHS(proc, item)
+				checkArithmeticAssignment(r, proc, item, position, path, true)
 				continue
 			}
 			if r.runtimeVariantSubtotal && item.Kind == syntax.Assignment {

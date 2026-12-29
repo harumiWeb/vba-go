@@ -187,17 +187,27 @@ func (v *interpreter) enterExternalVariant(p Procedure, args []Value, order []ui
 		!reflect.DeepEqual(p.Slots[p.Result], Value{Kind: resultKind}) {
 		return unsupported("external Variant array entry storage or bytecode is invalid", span)
 	}
+	indexed := count == 2 && p.Slots[p.Parameters[1]].Kind == ValueKindLong
 	if count == 2 {
-		index := p.Parameters[1]
-		if len(p.Slots) != 3 || p.ByRef[1] || order[1] != 1 || index == array || index == p.Result ||
-			!reflect.DeepEqual(p.Slots[index], Value{Kind: ValueKindLong}) ||
-			!externalVariantCode(p.Code, array, index, p.Result, resultKind) {
+		second := p.Parameters[1]
+		kind := p.Slots[second].Kind
+		if p.ByRef[1] || order[1] != 1 || second == array || second == p.Result ||
+			(kind != ValueKindLong && kind != ValueKindDouble) {
 			return unsupported("external Variant array entry storage or bytecode is invalid", span)
 		}
-		if args[1].Kind != ValueKindLong {
-			return unsupported("external Variant array entry requires an array and Long index", span)
+		if indexed {
+			if len(p.Slots) != 3 || !reflect.DeepEqual(p.Slots[second], Value{Kind: ValueKindLong}) ||
+				!externalVariantCode(p.Code, array, second, p.Result, resultKind) {
+				return unsupported("external Variant array entry storage or bytecode is invalid", span)
+			}
+			if args[1].Kind != ValueKindLong {
+				return unsupported("external Variant array entry requires an array and Long index", span)
+			}
+		} else if args[1].Kind != ValueKindDouble || math.IsInf(args[1].Double, 0) || math.IsNaN(args[1].Double) {
+			return invalidVariantArray("external Variant total requires a finite Double rate")
 		}
-	} else if !validExternalSubtotal(p, array) {
+	}
+	if !indexed && !validExternalSubtotal(p, array) {
 		return unsupported("external Variant subtotal storage or bytecode is invalid", span)
 	}
 	if args[0].Kind != ValueKindArray {
@@ -208,7 +218,7 @@ func (v *interpreter) enterExternalVariant(p Procedure, args []Value, order []ui
 	}
 	a := args[0].Array
 	if !a.isExternal() || a.Lower != 0 || a.Values != nil ||
-		count == 2 && (args[1].Number < math.MinInt32 || args[1].Number > math.MaxInt32) {
+		indexed && (args[1].Number < math.MinInt32 || args[1].Number > math.MaxInt32) {
 		return invalidVariantArray("external Variant array or Long index is invalid")
 	}
 	n := len(a.external.values)

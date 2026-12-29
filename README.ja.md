@@ -76,7 +76,21 @@ JSON は 262,144 バイト、コンテナーの深さは4までです。実行�
 `LBound` から `UBound` まで反復し、`IsNumeric` が真の要素を `CDbl` で変換して
 `Double` の局所変数に加算できます。数値文字列には既存の制限が適用されます。
 
-必須のスカラー `ByVal Double` 引数を二つ取り Double を返す実行入口では、
+必須のスカラー `ByVal Variant` と `ByVal Double` をこの順に取り、Double を返す
+Public Function では、上記の小計処理を最上位の結果式と組み合わせられます。
+結果式では Double の局所変数と率を読み取り、括弧・加算・乗算・`Round(D, 2)`
+を使えます。この署名では `(` の直後、仮引数間のカンマの直後、`)` の直前に
+明示的な行継続を一つずつ置けます。率にはタグ付き Double オブジェクトを渡します。
+タグのない JSON 整数は従来どおり Long の添字として扱います。
+
+たとえば、数値行を `total` に合計し、結果に `Round(total * (1 + rate), 2)`
+を代入する `CalculateTotal` は、次の入力で `33` を出力します。
+
+```sh
+vba run CalculateTotal.bas --entry CalculateTotal --args '[{"type":"Variant","subtype":"Variant()","lower":0,"values":[{"type":"Long","value":10},{"type":"String","value":"20"},{"type":"String","value":"x"}]},{"type":"Double","value":0.1}]'
+```
+
+Double 引数が二つの実行入口と上記の Variant/Double の結果式では、
 修飾されず同名宣言に隠されていない `Round(D, 2)` を Double のオペランドとして使えます。第1引数は別の `Round` を含まない
 Double の式で、第2引数はリテラルトークン `2` です。有限の binary64 値を
 厳密に最寄りの百分の一へ中点偶数丸めし、Double に戻します。ゼロの符号も

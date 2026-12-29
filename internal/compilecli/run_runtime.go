@@ -22,7 +22,7 @@ const runInstructionBudget = 1_000_000
 
 func runLong(args []string, out, errOut io.Writer) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-help" || args[0] == "help") {
-		if _, err := fmt.Fprintln(out, "usage: vba run <module.bas> --entry NAME --args '[]' | '[LONG]' | '[\"STRING\"]' | '[\"STRING\", LONG]' | '[LONG,LONG]' | '[LONG,LONG,LONG]' | '[{\"type\":\"Double\",\"value\":80},{\"type\":\"Double\",\"value\":0.125}]' | '[{\"type\":\"Variant\",\"subtype\":\"Variant()\",\"lower\":-1,\"values\":[{\"type\":\"String\",\"value\":\"20\"}]},-1]'"); err != nil {
+		if _, err := fmt.Fprintln(out, "usage: vba run <module.bas> --entry NAME --args '[]' | '[LONG]' | '[\"STRING\"]' | '[\"STRING\", LONG]' | '[LONG,LONG]' | '[LONG,LONG,LONG]' | '[{\"type\":\"Double\",\"value\":80},{\"type\":\"Double\",\"value\":0.125}]' | '[{\"type\":\"Variant\",\"subtype\":\"Variant()\",\"lower\":-1,\"values\":[{\"type\":\"String\",\"value\":\"20\"}]},-1]' | '[{\"type\":\"Variant\",\"subtype\":\"Variant()\",\"lower\":0,\"values\":[{\"type\":\"Long\",\"value\":10}]},{\"type\":\"Double\",\"value\":0.1}]'"); err != nil {
 			fmt.Fprintf(errOut, "output-error: %v\n", err)
 			return 7
 		}
@@ -275,6 +275,11 @@ func parseTaggedDouble(raw json.RawMessage) (float64, error) {
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
 	decoder.UseNumber()
 	_, _ = decoder.Token() // Opening object delimiter.
+	return readTaggedDouble(decoder)
+}
+
+// The caller has consumed the opening object delimiter.
+func readTaggedDouble(decoder *json.Decoder) (float64, error) {
 	var seenType, seenValue bool
 	var result float64
 	for decoder.More() {
@@ -305,7 +310,7 @@ func parseTaggedDouble(raw json.RawMessage) (float64, error) {
 			return 0, fmt.Errorf("unknown Double argument key %q", key)
 		}
 	}
-	if !seenType || !seenValue {
+	if close, err := decoder.Token(); err != nil || close != json.Delim('}') || !seenType || !seenValue {
 		return 0, errors.New("Double arguments require type and value keys")
 	}
 	return result, nil

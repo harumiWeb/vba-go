@@ -11,6 +11,7 @@ import (
 type externalSubtotalFrame struct {
 	slots         Storage
 	array, result Location
+	rate          *Location
 	active        map[*Instruction]bool
 }
 
@@ -26,14 +27,17 @@ func validExternalSubtotal(p Procedure, array Location) bool {
 			return false
 		}
 	}
-	f := externalSubtotalFrame{p.Slots, array, p.Result, make(map[*Instruction]bool)}
+	f := externalSubtotalFrame{slots: p.Slots, array: array, result: p.Result, active: make(map[*Instruction]bool)}
+	if len(p.Parameters) == 2 {
+		f.rate = &p.Parameters[1]
+	}
 	return f.statements(p.Code, nil, false)
 }
 
 // Validate typed child programs before the shared interpreter can enter any
 // of them, including an unselected branch.
 func (f externalSubtotalFrame) statements(code []Instruction, counter *Location, conditional bool) bool {
-	copied := false
+	assigned := false
 	for i := range code {
 		node := &code[i]
 		if f.active[node] {
@@ -66,9 +70,12 @@ func (f externalSubtotalFrame) statements(code []Instruction, counter *Location,
 			}
 			if in.Location == f.result {
 				valid = counter == nil && len(rhs) == 1 && f.doubleLoad(rhs[0])
-				copied = copied || valid
+				if f.rate != nil {
+					valid = counter == nil && f.resultExpression(rhs)
+				}
+				assigned = assigned || valid
 			} else {
-				valid = f.expression(rhs, counter, subtotalSum)
+				valid = (f.rate == nil || in.Location != *f.rate) && f.expression(rhs, counter, subtotalSum)
 			}
 		}
 		delete(f.active, node)
@@ -76,7 +83,7 @@ func (f externalSubtotalFrame) statements(code []Instruction, counter *Location,
 			return false
 		}
 	}
-	return counter != nil || copied
+	return counter != nil || assigned
 }
 
 func subtotalLeafCode(code []Instruction, expected Instruction) bool {
@@ -114,7 +121,7 @@ func (f externalSubtotalFrame) expression(code []Instruction, counter *Location,
 		top := len(stack) - 1
 		switch in.Op {
 		case LoadDouble:
-			if !f.doubleLoad(in) {
+			if (f.rate != nil && in.Location == *f.rate) || !f.doubleLoad(in) {
 				return false
 			}
 			stack = append(stack, subtotalDouble)

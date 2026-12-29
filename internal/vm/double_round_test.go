@@ -63,7 +63,7 @@ func TestDoubleRoundBytecode(t *testing.T) {
 func TestDoubleRoundTickAndProfile(t *testing.T) {
 	args := []Value{{Kind: ValueKindDouble, Double: 10.125}, {Kind: ValueKindLong, Number: 2}}
 	instruction := Instruction{Op: CallIntrinsic, Intrinsic: intrinsic.RoundDoubleTwoPlaces}
-	for _, frame := range []interpreter{{depth: 1}, {depth: 2, doubleEntry: true}} {
+	for _, frame := range []interpreter{{depth: 1}, {depth: 2, roundFrame: true}} {
 		_, err := frame.evaluateIntrinsic(instruction, args)
 		if failure, ok := errors.AsType[*ExecutionError](err); !ok || failure.Code != ErrorUnsupported {
 			t.Fatalf("Round in another frame: %v", err)
@@ -71,7 +71,7 @@ func TestDoubleRoundTickAndProfile(t *testing.T) {
 	}
 	for _, x := range []float64{math.Inf(1), math.Inf(-1), math.NaN()} {
 		args[0].Double = x
-		frame := interpreter{depth: 1, doubleEntry: true}
+		frame := interpreter{depth: 1, roundFrame: true}
 		_, err := frame.evaluateIntrinsic(instruction, args)
 		if failure, ok := errors.AsType[*ExecutionError](err); !ok || failure.Code != ErrorUnsupported {
 			t.Fatalf("Round accepted nonfinite operand %v: %v", x, err)
@@ -86,7 +86,7 @@ func TestDoubleRoundTickAndProfile(t *testing.T) {
 		{t.Context(), ErrorBudget},
 		{cancelled, ErrorCancelled},
 	} {
-		runner := interpreter{ctx: tc.ctx, budget: 1, used: 1, depth: 1, doubleEntry: true}
+		runner := interpreter{ctx: tc.ctx, budget: 1, used: 1, depth: 1, roundFrame: true}
 		_, err := runner.evaluate([]Instruction{instruction})
 		if failure, ok := errors.AsType[*ExecutionError](err); !ok || failure.Code != tc.want || runner.used != 1 {
 			t.Fatalf("Round at exhausted tick: %v, used=%d", err, runner.used)

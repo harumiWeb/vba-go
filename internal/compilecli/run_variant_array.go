@@ -193,7 +193,7 @@ func skipWireNumber(text string) (string, bool) {
 	return text, true
 }
 
-var errVariantArrayJSON = errors.New("expected a Variant array descriptor with an optional signed 32-bit integer index")
+var errVariantArrayJSON = errors.New("expected a Variant array descriptor with an optional Long index or tagged Double rate")
 var errVariantArrayWireLimit = errors.New("Variant array JSON exceeds its byte or nesting limit")
 
 func parseVariantArrayArguments(text string, depth int) ([]runArgument, error) {
@@ -237,11 +237,21 @@ func parseVariantArrayArguments(text string, depth int) ([]runArgument, error) {
 	}
 	args := []runArgument{{array: &array}}
 	if d.More() {
-		index, err := variantJSONLong(d)
+		token, err := d.Token()
 		if err != nil {
 			return nil, err
 		}
-		args = append(args, runArgument{integer: index})
+		var second runArgument
+		if token == json.Delim('{') {
+			second.double, err = readTaggedDouble(d)
+			second.isDouble = true
+		} else {
+			second.integer, err = variantLong(token)
+		}
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, second)
 	}
 	if token, err := d.Token(); err != nil || token != json.Delim(']') {
 		return nil, errVariantArrayJSON

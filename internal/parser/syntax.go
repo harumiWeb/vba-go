@@ -251,6 +251,7 @@ func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants ma
 		if !strings.EqualFold(strings.Join(strings.Fields(atom(end, s).Text), " "), "End "+procedureWord) {
 			return out
 		}
+		publicDouble := strings.EqualFold(words, "Public Function") && strings.EqualFold(out.Type.Text, "Double")
 		for _, c := range named(n) {
 			switch c.Kind() {
 			case "identifier", "block", "end_sub_statement", "end_function_statement":
@@ -263,7 +264,7 @@ func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants ma
 					return out
 				}
 			case "parameter_list":
-				parameters, ok := normalizeParameters(c, s)
+				parameters, ok := normalizeParameters(c, s, publicDouble)
 				if !ok {
 					return out
 				}
@@ -272,7 +273,9 @@ func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants ma
 				return out
 			}
 		}
-		doubleEntry := strings.EqualFold(words, "Public Function") && strings.EqualFold(out.Type.Text, "Double") && len(out.Parameters) == 2
+		doubleEntry := publicDouble && len(out.Parameters) == 2
+		mixedEntry := doubleEntry && strings.EqualFold(out.Parameters[0].Type.Text, "Variant") &&
+			strings.EqualFold(out.Parameters[1].Type.Text, "Double")
 		variantEntry := strings.EqualFold(words, "Public Function") &&
 			(strings.EqualFold(out.Type.Text, "Long") || strings.EqualFold(out.Type.Text, "Double")) &&
 			len(out.Parameters) == 2 && strings.EqualFold(out.Parameters[0].Type.Text, "Variant") && strings.EqualFold(out.Parameters[1].Type.Text, "Long")
@@ -281,14 +284,16 @@ func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants ma
 		for _, parameter := range out.Parameters {
 			doubleEntry = doubleEntry && strings.EqualFold(parameter.Type.Text, "Double") && parameter.PassingMode == syntax.ByVal &&
 				parameter.Optional.Text == "" && parameter.ParamArray.Text == "" && parameter.ArrayBounds.Text == ""
+			mixedEntry = mixedEntry && parameter.PassingMode == syntax.ByVal && parameter.Optional.Text == "" &&
+				parameter.ParamArray.Text == "" && parameter.ArrayBounds.Text == ""
 			variantEntry = variantEntry && parameter.PassingMode == syntax.ByVal && parameter.Optional.Text == "" &&
 				parameter.ParamArray.Text == "" && parameter.ArrayBounds.Text == ""
 		}
 		for i, parameter := range out.Parameters {
-			if strings.EqualFold(parameter.Type.Text, "Double") && !doubleEntry {
+			if strings.EqualFold(parameter.Type.Text, "Double") && !doubleEntry && !mixedEntry {
 				return syntax.Item{Span: out.Span, Grammar: n.Kind()}
 			}
-			if strings.EqualFold(parameter.Type.Text, "Variant") && parameter.ParamArray.Text == "" && !variantEntry {
+			if strings.EqualFold(parameter.Type.Text, "Variant") && parameter.ParamArray.Text == "" && !variantEntry && !mixedEntry {
 				return syntax.Item{Span: out.Span, Grammar: n.Kind()}
 			}
 			stringEntry := strings.EqualFold(words, "Public Function") && len(out.Parameters) == 1 && i == 0
@@ -322,6 +327,10 @@ func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants ma
 		}
 		out.Private = strings.EqualFold(words, "Private "+procedureWord)
 		out.Name = atom(name, s)
+		headerEnd := int(name.EndByte())
+		if mixedEntry {
+			_, headerEnd = out.Type.Span.Bounds()
+		}
 		if body := n.ChildByFieldName("body"); body != nil {
 			// Header/body/end must have physical-line boundaries in this slice.
 			bodyChildren := named(body)
@@ -329,13 +338,13 @@ func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants ma
 			if len(bodyChildren) > 0 {
 				last = bodyChildren[len(bodyChildren)-1].EndByte()
 			}
-			if !strings.Contains(s.Text()[name.EndByte():body.StartByte()], "\n") || !strings.Contains(s.Text()[last:end.StartByte()], "\n") {
+			if !strings.Contains(s.Text()[headerEnd:body.StartByte()], "\n") || !strings.Contains(s.Text()[last:end.StartByte()], "\n") {
 				out.Kind = syntax.Unknown
 				return out
 			}
 			out.Body = normalizeList(body, s, constants)
 			normalizeProcedureCases(body, out.Body, s)
-		} else if !strings.Contains(s.Text()[name.EndByte():end.StartByte()], "\n") {
+		} else if !strings.Contains(s.Text()[headerEnd:end.StartByte()], "\n") {
 			out.Kind = syntax.Unknown
 		}
 	case "call_statement":

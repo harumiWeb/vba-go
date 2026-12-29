@@ -64,9 +64,14 @@ func TestIndexedVariantArrayBudgetAndPrecedence(t *testing.T) {
 	_, err = run(ctx, variantArraySource, 100, ExecutionCheckRuntime)
 	requireVariantExecutionCode(t, err, ExecutionInvalidInput)
 	args = variantArrayArgs()
-	args[1] = ExecutionArgument{Kind: ExecutionArgumentDouble, Double: 0.1}
+	args[1] = ExecutionArgument{Kind: ExecutionArgumentDouble, Double: math.Inf(1)}
 	_, err = run(t.Context(), "invalid source", 100, ExecutionCheckRuntime)
 	requireVariantExecutionCode(t, err, ExecutionInvalidInput)
+	args[1].Double = 0.1
+	_, err = run(t.Context(), "invalid source", 100, ExecutionCheckRuntime)
+	requireVariantExecutionCode(t, err, ExecutionUnsupported)
+	_, err = run(t.Context(), variantArraySource, 100, ExecutionCheckRuntime)
+	requireVariantExecutionCode(t, err, ExecutionUnsupported)
 }
 
 func TestIndexedVariantArrayClosedSource(t *testing.T) {

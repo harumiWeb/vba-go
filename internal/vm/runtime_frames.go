@@ -25,11 +25,13 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 		procedure.Slots[procedure.Parameters[1]].Kind == ValueKindDouble &&
 		procedure.Parameters[0] != procedure.Parameters[1] &&
 		!slices.Contains(procedure.Parameters, procedure.Result) && !slices.Contains(procedure.ByRef, true)
+	mixedEntry := false
 	externalEntry := len(procedure.Parameters) != 0 && procedure.Slots[procedure.Parameters[0]].Kind == ValueKindArray
 	if externalEntry {
 		if err := v.enterExternalVariant(procedure, arguments, parameterOrder, callSpan, depth); err != nil {
 			return Value{}, err
 		}
+		mixedEntry = len(procedure.Parameters) == 2 && procedure.Slots[procedure.Parameters[1]].Kind == ValueKindDouble
 	}
 	formalArguments := make([]Value, len(procedure.Parameters))
 	mapped := make([]bool, len(procedure.Parameters))
@@ -62,7 +64,8 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 	}
 	parentSlots := v.slots
 	parentCells := v.cells
-	parentDepth, parentDoubleEntry := v.depth, v.doubleEntry
+	parentDepth, parentRoundFrame := v.depth, v.roundFrame
+	parentExternalEntry := v.externalVariantFrame
 	parentArrays := v.arrays
 	parentDynamicArrays := v.dynamicArrays
 	parentResult, parentHasResult, parentResultSpan := v.result, v.hasResult, v.resultSpan
@@ -88,12 +91,12 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 	v.dynamicArrays = makeDynamicArrays(procedure.DynamicArrays)
 	v.cells = makeCells(frame)
 	v.depth = depth + 1
-	v.doubleEntry = doubleEntry && len(frame) == 3 && len(procedure.Arrays) == 0 &&
+	v.roundFrame = mixedEntry || doubleEntry && len(frame) == 3 && len(procedure.Arrays) == 0 &&
 		len(procedure.DynamicArrays) == 0 && (len(procedure.ByRef) == 0 || len(procedure.ByRef) == 2)
 	v.result, v.hasResult, v.resultSpan = procedure.Result, true, source.Span{}
 	v.externalVariantFrame = externalEntry
 	exit, err := v.execute(procedure.Code)
-	v.externalVariantFrame = false
+	v.externalVariantFrame = parentExternalEntry
 	result, resultOK := v.readSlot(procedure.Result)
 	resultSpan := v.resultSpan
 	if depth == 0 {
@@ -103,7 +106,7 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 	v.arrays = parentArrays
 	v.dynamicArrays = parentDynamicArrays
 	v.cells = parentCells
-	v.depth, v.doubleEntry = parentDepth, parentDoubleEntry
+	v.depth, v.roundFrame = parentDepth, parentRoundFrame
 	v.result, v.hasResult, v.resultSpan = parentResult, parentHasResult, parentResultSpan
 	if err != nil {
 		return Value{}, err

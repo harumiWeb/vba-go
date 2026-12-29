@@ -583,7 +583,7 @@ func assembleBoundModule(module syntax.Module, r *Result, symbols map[boundID]bo
 	}
 	// The second result marks a successful single String result concat.
 	bindValue := func(owner *boundProcedure, proc, item *syntax.Item, a *ValueAssignment, arithmetic *resultArithmeticSource) (*boundAssignment, bool) {
-		if hasDoubleFormals(*proc) && (doubleEntry == nil || doubleEntry.Span != proc.Span || !matchesDoubleAssignment(*doubleEntry, *item, a, nil)) {
+		if hasDoubleFormals(*proc) && !mixedVariantFormals(*proc) && (doubleEntry == nil || doubleEntry.Span != proc.Span || !matchesDoubleAssignment(*doubleEntry, *item, a, nil)) {
 			return nil, false
 		}
 		if m.original != nil {

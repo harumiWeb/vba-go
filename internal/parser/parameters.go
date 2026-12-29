@@ -8,8 +8,9 @@ import (
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
-func normalizeParameters(n *sitter.Node, s source.Snapshot) ([]syntax.Item, bool) {
-	if strings.ContainsAny(atom(n, s).Text, "\r\n") {
+func normalizeParameters(n *sitter.Node, s source.Snapshot, mixedCandidate bool) ([]syntax.Item, bool) {
+	multiline := strings.ContainsAny(atom(n, s).Text, "\r\n")
+	if multiline && !mixedCandidate {
 		return nil, false
 	}
 	children := named(n)
@@ -39,6 +40,9 @@ func normalizeParameters(n *sitter.Node, s source.Snapshot) ([]syntax.Item, bool
 			}
 			result = append(result, syntax.Item{Kind: syntax.Local, Span: atom(p, s).Span, Name: atom(name, s), Type: atom(t, s), ParamArray: atom(modifier, s), ArrayBounds: atom(bounds, s)})
 			continue
+		}
+		if strings.ContainsAny(atom(p, s).Text, "\r\n") {
+			return nil, false
 		}
 		passingMode := syntax.ByRef // MS-VBAL 5.3.1.5: omitted mechanism is ByRef.
 		var passing syntax.Atom
@@ -82,7 +86,53 @@ func normalizeParameters(n *sitter.Node, s source.Snapshot) ([]syntax.Item, bool
 		}
 		result = append(result, syntax.Item{Kind: syntax.Local, Span: atom(p, s).Span, Name: atom(name, s), Type: atom(t, s), PassingMode: passingMode, Passing: passing, Optional: optional, Value: value})
 	}
+	mixed := mixedCandidate && len(result) == 2 && strings.EqualFold(result[0].Type.Text, "Variant") &&
+		strings.EqualFold(result[1].Type.Text, "Double")
+	if multiline && !mixed || mixed && !validMixedParameterList(n, s, result) {
+		return nil, false
+	}
 	return result, true
+}
+
+// Both delimiters and continuations must be real direct CST children. Only
+// the three documented boundaries can contain a continuation.
+func validMixedParameterList(n *sitter.Node, s source.Snapshot, parameters []syntax.Item) bool {
+	want := [...]string{"(", "parameter", ",", "parameter", ")"}
+	i := 0
+	at := n.StartByte()
+	gapStart := at
+	continued := false
+	text := s.Text()
+	for j := range n.ChildCount() {
+		c := n.Child(j)
+		start, end := c.StartByte(), c.EndByte()
+		if i == len(want) || c.HasError() || c.IsMissing() || start < at || end <= start ||
+			strings.Trim(text[at:start], " \t") != "" {
+			return false
+		}
+		canContinue := i == 1 || i == 3 || i == 4
+		if c.Kind() == "line_continuation" {
+			if !canContinue || continued || !c.IsExtra() || (text[start:end] != "_\n" && text[start:end] != "_\r\n") {
+				return false
+			}
+			continued, at = true, end
+			continue
+		}
+		if c.Kind() != want[i] || c.IsExtra() || !syntax.ParameterGap(text[gapStart:start]) {
+			return false
+		}
+		if c.Kind() == "parameter" {
+			p := parameters[(i-1)/2]
+			if atom(c, s).Span != p.Span || p.PassingMode != syntax.ByVal || p.Optional.Text != "" ||
+				p.ParamArray.Text != "" || p.ArrayBounds.Text != "" {
+				return false
+			}
+		} else if text[start:end] != want[i] {
+			return false
+		}
+		i, at, gapStart, continued = i+1, end, end, false
+	}
+	return i == len(want) && at == n.EndByte()
 }
 
 // Validate separators from CST children, never reconstruct omitted positions

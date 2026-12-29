@@ -103,14 +103,13 @@ func checkDoubleEntryBody(r *Result, proc syntax.Item) {
 	}
 }
 
-// The caller has established the closed body and unique formals. Raw source
-// and the expression checker both resolve each read against only those two
-// declarations, without scanning the body.
+// The caller has established a closed runtime entry and unique formals.
 func doubleFormal(proc syntax.Item, use syntax.Atom) (syntax.Item, bool) {
 	start, _ := use.Span.Bounds()
 	for _, formal := range proc.Parameters {
 		_, end := formal.Span.Bounds()
-		if strings.EqualFold(formal.Name.Text, use.Text) && formal.Name.Span.Source() == use.Span.Source() && end <= start {
+		if strings.EqualFold(formal.Type.Text, "Double") && strings.EqualFold(formal.Name.Text, use.Text) &&
+			formal.Name.Span.Source() == use.Span.Source() && end <= start {
 			return formal, true
 		}
 	}
@@ -173,7 +172,8 @@ func matchesDoubleAssignment(proc, stmt syntax.Item, fact *ValueAssignment, actu
 		}
 		value = &actual.value
 	}
-	return sourceDoubleExpressionType(proc, raw, fact.expression, value, start, end, stmt.Expression != nil, true) == "Double"
+	scope := doubleSourceScope{procedure: proc}
+	return scope.expressionType(raw, fact.expression, value, start, end, stmt.Expression != nil, true) == "Double"
 }
 
 // The runtime entry uses the Integer/Double portion of MS-VBAL 5.6.9.3
@@ -189,11 +189,30 @@ func doubleEntryBinaryType(operator, left, right string) string {
 	return "Integer"
 }
 
+type doubleSourceScope struct {
+	procedure syntax.Item
+	names     map[string]longLocalDeclaration // Source declarations of a validated subtotal.
+}
+
+func (s doubleSourceScope) declaration(site syntax.Atom) longLocalDeclaration {
+	if s.names != nil {
+		d := s.names[strings.ToLower(site.Text)]
+		if strings.EqualFold(d.typ.Text, "Double") && (d.id.role == boundParameterRole || d.id.role == boundLocalRole) {
+			return d
+		}
+		return longLocalDeclaration{}
+	}
+	if formal, ok := doubleFormal(s.procedure, site); ok {
+		return subtotalDeclaration(formal, boundParameterRole)
+	}
+	return longLocalDeclaration{}
+}
+
 // Derive each type and conversion from raw syntax in postorder. Every
 // recursive edge must fit a strictly smaller source range, so checked or
 // Bound cycles fail before conversion to Bound or lowering can follow them.
-func sourceDoubleExpressionType(proc syntax.Item, r *syntax.Expression, c *checkedExpression, v *boundValue, start, end int, directCall, allowRound bool) string {
-	src := proc.Span.Source()
+func (s doubleSourceScope) expressionType(r *syntax.Expression, c *checkedExpression, v *boundValue, start, end int, directCall, allowRound bool) string {
+	src := s.procedure.Span.Source()
 	if r == nil || c == nil || !longLocalToken(src, r.Site, start, end) ||
 		r.Qualifier != (syntax.Atom{}) || r.Member != (syntax.Atom{}) ||
 		c.kind != r.Kind || c.site != r.Site || c.operator != r.Operator ||
@@ -212,7 +231,7 @@ func sourceDoubleExpressionType(proc syntax.Item, r *syntax.Expression, c *check
 		return ""
 	}
 	if r.Kind == syntax.FunctionCallExpression && allowRound {
-		return sourceDoubleRoundType(proc, r, c, v, directCall)
+		return s.roundType(r, c, v, directCall)
 	}
 	if !validDoubleRawOperand(r) || c.intrinsic != intrinsic.Invalid || c.arguments != nil ||
 		v != nil && (v.intrinsic != intrinsic.Invalid || v.arguments != nil) {
@@ -227,12 +246,11 @@ func sourceDoubleExpressionType(proc syntax.Item, r *syntax.Expression, c *check
 			return ""
 		}
 		if r.Kind == syntax.NameExpression {
-			formal, ok := doubleFormal(proc, r.Site)
-			if !ok {
+			decl := s.declaration(r.Site)
+			if decl.id == (boundID{}) {
 				return ""
 			}
-			declaration = formal.Name
-			id = boundID{formal.Name.Span, boundParameterRole}
+			declaration, id = decl.name, decl.id
 			typ = "Double"
 		} else {
 			if _, ok := smallInteger(r.Site.Text); !ok {
@@ -248,7 +266,7 @@ func sourceDoubleExpressionType(proc syntax.Item, r *syntax.Expression, c *check
 		if v != nil {
 			child = v.group
 		}
-		typ = sourceDoubleExpressionType(proc, r.Left, c.left, child, lo+1, hi-1, false, allowRound)
+		typ = s.expressionType(r.Left, c.left, child, lo+1, hi-1, false, allowRound)
 	case syntax.BinaryExpression:
 		var left, right *boundValue
 		if v != nil {
@@ -258,8 +276,8 @@ func sourceDoubleExpressionType(proc syntax.Item, r *syntax.Expression, c *check
 			left, right = &v.binary.left, &v.binary.right
 		}
 		opStart, opEnd := r.Operator.Span.Bounds()
-		leftType := sourceDoubleExpressionType(proc, r.Left, c.left, left, lo, opStart, false, allowRound)
-		rightType := sourceDoubleExpressionType(proc, r.Right, c.right, right, opEnd, hi, false, allowRound)
+		leftType := s.expressionType(r.Left, c.left, left, lo, opStart, false, allowRound)
+		rightType := s.expressionType(r.Right, c.right, right, opEnd, hi, false, allowRound)
 		typ = doubleEntryBinaryType(r.Operator.Text, leftType, rightType)
 		if v != nil && (v.binary.leftConversion != (letConversion{leftType, typ}) ||
 			v.binary.rightConversion != (letConversion{rightType, typ})) {
@@ -316,8 +334,12 @@ func (m *boundModule) validateDoubleEntry(proc *boundProcedure, isCallee bool) (
 	for _, id := range proc.parameters {
 		hasDouble = hasDouble || strings.EqualFold(m.symbols[id].typ.Text, "Double")
 	}
-	if raw == nil && !hasDouble {
-		return false, nil
+	if raw == nil {
+		// A mixed entry is verified by the independent Variant subtotal
+		// validator before generic traversal of its Bound operations.
+		if !hasDouble || m.hasVariantSubtotalSource() {
+			return false, nil
+		}
 	}
 	reject := unsupported("Double entry does not match its checked source", proc.span)
 	if raw == nil || isCallee || !m.original.checks.runtimeVariantSlice || m.original.module.Source != m.source ||

@@ -13,11 +13,16 @@ type subtotalScope struct {
 	array  string
 	result string
 	names  map[string]string
+	mixed  bool
 }
 
 func validSubtotalBody(proc syntax.Item) bool {
-	scope := subtotalScope{proc.Span.Source(), proc.Parameters[0].Name.Text, proc.Name.Text, map[string]string{}}
-	for _, name := range []string{scope.array, scope.result} {
+	scope := subtotalScope{proc.Span.Source(), proc.Parameters[0].Name.Text, proc.Name.Text, map[string]string{}, mixedVariantFormals(proc)}
+	reserved := []string{scope.array, scope.result}
+	if scope.mixed {
+		reserved = append(reserved, proc.Parameters[1].Name.Text)
+	}
+	for _, name := range reserved {
 		key := strings.ToLower(name)
 		if !syntax.IsPlainIdentifier(name) || scope.names[key] != "" {
 			return false
@@ -48,11 +53,12 @@ func validSubtotalBody(proc syntax.Item) bool {
 		scope.names[key] = typ
 		header, body = hi, body[1:]
 	}
-	copied := false
+	resultAssigned := false
 	for _, item := range body {
-		copied = copied || item.Kind == syntax.Assignment
+		resultAssigned = resultAssigned || strings.EqualFold(item.Name.Text, proc.Name.Text) &&
+			(scope.mixed && doubleResultRHS(proc, item) != nil || !scope.mixed && item.Kind == syntax.Assignment)
 	}
-	return copied && scope.statements(body, header, tail, "", false)
+	return resultAssigned && scope.statements(body, header, tail, "", false)
 }
 
 func subtotalWords(text, words string) bool {
@@ -76,7 +82,7 @@ func (s subtotalScope) statements(items []syntax.Item, from, to int, counter str
 			if counter == "" || conditional || !s.branch(item, lo, hi, counter) {
 				return false
 			}
-		case syntax.Assignment, syntax.ArithmeticAssignment:
+		case syntax.Assignment, syntax.ArithmeticAssignment, syntax.ValueAssignment:
 			if !s.assignment(item, lo, hi, counter) {
 				return false
 			}
@@ -151,11 +157,17 @@ func (s subtotalScope) assignment(item syntax.Item, lo, hi int, counter string) 
 		!subtotalWords(text[lo:ns], variantLetPrefix(item.Grammar)) || strings.TrimSpace(text[ne:vs]) != "=" {
 		return false
 	}
-	if item.Kind == syntax.Assignment {
-		return counter == "" && strings.EqualFold(item.Name.Text, s.result) &&
-			s.names[strings.ToLower(item.Value.Text)] == "Double"
+	if strings.EqualFold(item.Name.Text, s.result) {
+		if counter != "" {
+			return false
+		}
+		if s.mixed {
+			// The common Double checker and source verifier own result operands.
+			return item.Kind == syntax.Assignment || item.Kind == syntax.ArithmeticAssignment || item.Kind == syntax.ValueAssignment
+		}
+		return item.Kind == syntax.Assignment && s.names[strings.ToLower(item.Value.Text)] == "Double"
 	}
-	return s.names[strings.ToLower(item.Name.Text)] == "Double" && item.Arithmetic != nil &&
+	return item.Kind == syntax.ArithmeticAssignment && s.names[strings.ToLower(item.Name.Text)] == "Double" && item.Arithmetic != nil &&
 		item.Arithmetic.Site == item.Value && s.doubleExpression(item.Arithmetic, vs-1, ve+1, counter, true)
 }
 

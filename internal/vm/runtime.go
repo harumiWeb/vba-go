@@ -78,7 +78,7 @@ type interpreter struct {
 	procedures      map[uint32]Procedure
 	maxDepth        uint32
 	depth           uint32
-	doubleEntry     bool
+	roundFrame      bool
 	arrays          map[Location][]Value
 	dynamicArrays   map[Location]dynamicArray
 	result          Location

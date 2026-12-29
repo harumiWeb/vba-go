@@ -367,6 +367,7 @@ func prepareFunctionWithVerifiedSubtotal(m *boundModule, functionName string, ca
 		// The common formal check below permits only required scalar ByVal
 		// Long parameters at this arity for both entries and Private callees.
 	}
+	mixedSubtotal := variantEntry && len(proc.parameters) == 2 && strings.EqualFold(m.symbols[proc.parameters[1]].typ.Text, "Double")
 	stringLongEntry := !isCallee && stringLongParameters(m, proc)
 	result := m.symbols[proc.result]
 	privateStringLongCall := isCallee && procedureSymbol.private && stringLongParameters(m, proc) &&
@@ -400,7 +401,7 @@ func prepareFunctionWithVerifiedSubtotal(m *boundModule, functionName string, ca
 		allowedString := !isCallee && (isResult && strings.EqualFold(symbolType, "String") || !isResult && strings.EqualFold(symbolType, "String") && (len(proc.parameters) == 1 || stringLongEntry && id == proc.parameters[0])) || isCallee && !isResult && stringParameter && id == proc.parameters[0] && strings.EqualFold(symbolType, "String")
 		allowedString = allowedString || privateStringCall && isResult && strings.EqualFold(symbolType, "String")
 		allowedString = allowedString || privateStringLongCall && !isResult && id == proc.parameters[0]
-		allowedDouble := doubleEntry || !isCallee && isResult && strings.EqualFold(symbolType, "Double") &&
+		allowedDouble := doubleEntry || mixedSubtotal && id == proc.parameters[1] || !isCallee && isResult && strings.EqualFold(symbolType, "Double") &&
 			(variantEntry || len(proc.parameters) == 1 && strings.EqualFold(m.symbols[proc.parameters[0]].typ.Text, "String"))
 		allowedBooleanResult := isResult && strings.EqualFold(symbolType, "Boolean") && (!isCallee && len(proc.parameters) == 0 || privateBooleanLongCall || privateBooleanStringCall)
 		allowedDoubleLocal := id.role == boundLocalRole && strings.EqualFold(symbolType, "Double")
@@ -413,7 +414,7 @@ func prepareFunctionWithVerifiedSubtotal(m *boundModule, functionName string, ca
 	for index, id := range proc.parameters {
 		formal := m.symbols[id]
 		validType := strings.EqualFold(formal.typ.Text, "Long") || !isCallee && strings.EqualFold(formal.typ.Text, "String") && (len(proc.parameters) == 1 || stringLongEntry && id == proc.parameters[0]) || isCallee && stringParameter && id == proc.parameters[0] && strings.EqualFold(formal.typ.Text, "String")
-		validType = validType || doubleEntry || (privateStringLongCall || variantEntry) && index == 0
+		validType = validType || doubleEntry || mixedSubtotal && index == 1 || (privateStringLongCall || variantEntry) && index == 0
 		validOptional := isCallee && !privateStringLongCall && len(proc.parameters) == 2 && index == 1 && supportedOptionalLongDefault(formal)
 		if privateStringLongCall && (!strings.EqualFold(formal.passing.Text, "ByVal") || !formal.passing.Span.HasLocation() ||
 			formal.defaultValue.Text != "" || formal.dynamicArray || len(formal.arrayDimensions) != 0) {

@@ -30,7 +30,7 @@ func (v *interpreter) evaluateIntrinsic(instruction Instruction, stack []Value) 
 	switch definition.ID {
 	case intrinsic.RoundDoubleTwoPlaces:
 		number, places := arguments[0], arguments[1]
-		if !v.doubleEntry || v.depth != 1 || number.Kind != ValueKindDouble ||
+		if !v.roundFrame || v.depth != 1 || number.Kind != ValueKindDouble ||
 			math.IsNaN(number.Double) || math.IsInf(number.Double, 0) || places.Kind != ValueKindLong || places.Number != 2 {
 			return nil, unsupported("Round requires a Double entry frame and finite Double and Long 2 arguments", instruction.Span)
 		}

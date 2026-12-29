@@ -84,9 +84,26 @@ A `Public Function` with one required `ByVal Variant` parameter and a
 Use `IsNumeric` before adding `CDbl` of the indexed element to a `Double`
 local. The existing numeric String restrictions apply.
 
-For an entry with two required scalar `ByVal Double` parameters and a Double
-result, an unqualified and unshadowed `Round(D, 2)` can appear anywhere a
-Double operand is allowed. The first argument is a Double
+A Public Function with required scalar `ByVal Variant` and `ByVal Double`
+parameters and a Double result can combine the subtotal statements above with
+a top-level result expression. That expression can read Double locals and the
+rate, group operands, use addition and multiplication, and call `Round(D, 2)`.
+Only the gaps after `(`, after the parameter comma, and before `)` allow a
+single explicit line continuation in this signature. Pass the rate as a
+tagged Double object. A bare JSON integer still represents a Long index.
+
+For example, call a `CalculateTotal` Function that sums the numeric rows into
+`total` and assigns `Round(total * (1 + rate), 2)` to the result.
+
+```sh
+vba run CalculateTotal.bas --entry CalculateTotal --args '[{"type":"Variant","subtype":"Variant()","lower":0,"values":[{"type":"Long","value":10},{"type":"String","value":"20"},{"type":"String","value":"x"}]},{"type":"Double","value":0.1}]'
+```
+
+This prints `33`.
+
+In a two-Double entry or the Variant/Double result expression above, an
+unqualified and unshadowed `Round(D, 2)` can appear anywhere a Double operand
+is allowed. The first argument is a Double
 expression without another `Round` inside it. The second argument is the
 literal token `2`. The runtime rounds the exact finite binary64 value to the
 nearest cent, uses ties to even, converts the result to Double, and preserves
