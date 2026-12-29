@@ -50,6 +50,8 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 		runtimeVariantSlice: r.runtimeVariantSlice,
 		ValueAssignments:    slices.Clone(r.ValueAssignments),
 		Assignments:         slices.Clone(r.Assignments),
+
+		runtimeVariantArrayEntry: r.runtimeVariantArrayEntry,
 	}}
 	proof.checks.moduleNames.literalCandidates = slices.Clone(r.moduleNames.literalCandidates)
 	proof.checks.moduleNames.stringTokens = slices.Clone(r.moduleNames.stringTokens)

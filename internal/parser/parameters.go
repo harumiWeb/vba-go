@@ -75,7 +75,9 @@ func normalizeParameters(n *sitter.Node, s source.Snapshot) ([]syntax.Item, bool
 			return nil, false
 		}
 		t := typ.ChildByFieldName("type")
-		if t == nil || t.Kind() != "type_expression" || len(named(typ)) != 1 || !keywordPrefix(s.Text()[typ.StartByte():t.StartByte()], "As") || !strings.EqualFold(atom(t, s).Text, "Long") && !strings.EqualFold(atom(t, s).Text, "String") && !strings.EqualFold(atom(t, s).Text, "Double") {
+		if t == nil || t.Kind() != "type_expression" || len(named(typ)) != 1 || !keywordPrefix(s.Text()[typ.StartByte():t.StartByte()], "As") ||
+			!strings.EqualFold(atom(t, s).Text, "Long") && !strings.EqualFold(atom(t, s).Text, "String") &&
+				!strings.EqualFold(atom(t, s).Text, "Double") && !strings.EqualFold(atom(t, s).Text, "Variant") {
 			return nil, false
 		}
 		result = append(result, syntax.Item{Kind: syntax.Local, Span: atom(p, s).Span, Name: atom(name, s), Type: atom(t, s), PassingMode: passingMode, Passing: passing, Optional: optional, Value: value})

@@ -51,6 +51,30 @@ a Double expression. Integer-only operations use Integer arithmetic and can
 overflow. A mixed operation widens the completed Integer operand to Double.
 The CLI writes the Double result as a number.
 
+An explicit Public Function in an `Option Explicit` standard module can take
+a caller-supplied Variant array and a Long index to inspect an element's type.
+Both parameters are required scalar `ByVal` formals, and the only statement
+assigns `VarType(array(index))` directly to the Long result.
+
+```vb
+Option Explicit
+Public Function ItemKind(ByVal prices As Variant, ByVal i As Long) As Long
+    ItemKind = VarType(prices(i))
+End Function
+```
+
+```sh
+vba run ItemKind.bas --entry ItemKind --args '[{"type":"Variant","subtype":"Variant()","lower":-1,"values":[{"type":"Long","value":10},{"type":"String","value":"20"}]},0]'
+```
+
+This prints `8`. The descriptor supplies the array's actual lower bound.
+Elements may hold Long, finite Double or valid Unicode String values. The
+descriptor and element objects require exactly the case-sensitive keys shown.
+An out-of-range index reports VBA error 9. The input limits are 1–4096
+elements, 65,536 UTF-8 bytes and 32,768 UTF-16 units across String elements,
+and 262,144 bytes and four container levels for the JSON. The execution
+budget charges one unit per element and per UTF-16 unit at entry.
+
 ## Scope and evidence
 
 Ordinary compile output retains a project verdict of `indeterminate` whenever

@@ -19,7 +19,9 @@ func lowerExpression(expression boundValue, locations map[boundID]vm.Location, c
 			return nil, unsupported("array expression references unavailable storage", expression.site.Span)
 		}
 		op := vm.LoadArrayLong
-		if expression.array.variant {
+		if expression.array.external {
+			op = vm.LoadArrayValueVariant
+		} else if expression.array.variant {
 			op = vm.LoadArrayValueString
 		} else if expression.array.dynamic {
 			op = vm.LoadArrayString

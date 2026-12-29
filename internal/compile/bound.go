@@ -143,6 +143,7 @@ type boundArrayElement struct {
 	span         source.Span
 	dynamic      bool
 	variant      bool
+	external     bool
 }
 
 // boundByRefArgument links a direct Long local use to a required Long formal.
@@ -491,6 +492,19 @@ func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment)
 }
 
 func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, project ...syntax.Module) *boundModule {
+	var variantEntry *syntax.Item
+	if r.runtimeVariantArrayEntry {
+		variantEntry = variantArrayDeclaration(module)
+		if variantEntry == nil || !matchesVariantArrayFacts(*variantEntry, r) {
+			var span source.Span
+			if variantEntry != nil {
+				span = variantEntry.Span
+			}
+			return &boundModule{source: module.Source, coverage: boundCoverage{
+				gaps: slices.Clone(r.Gaps), violations: slices.Clone(r.Violations), holes: []source.Span{span},
+			}}
+		}
+	}
 	m := &boundModule{
 		source:    module.Source,
 		original:  retainBoundSourceEvidence(module, r),
@@ -550,7 +564,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	var doubleEntry *syntax.Item
 	if r.runtimeVariantSlice {
 		doubleEntry = doubleEntrySource(module)
-		if doubleEntry != nil && (!uniqueDoubleFormalNames(*doubleEntry) || firstInvalidDoubleStatement(*doubleEntry) != nil) {
+		if doubleEntry != nil && (!uniquePairFormalNames(*doubleEntry) || firstInvalidDoubleStatement(*doubleEntry) != nil) {
 			doubleEntry = nil
 		}
 	}
@@ -971,7 +985,15 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			m.coverage.holes = append(m.coverage.holes, span)
 		}
 	}
+	if variantEntry != nil && (len(m.procedures) != 1 || !validAssembledVariantEntry(m)) {
+		m.coverage.holes = append(m.coverage.holes, variantEntry.Span)
+	}
 	return m
+}
+
+func validAssembledVariantEntry(m *boundModule) bool {
+	ok, err := m.validateVariantArrayEntry(&m.procedures[0], false)
+	return ok && err == nil
 }
 
 func supportedPrivateBooleanIfCall(call *boundCall, symbols map[boundID]boundSymbol) bool {

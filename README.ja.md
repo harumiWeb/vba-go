@@ -46,6 +46,28 @@ Integer 同士の演算は Integer で行い、範囲を超えるとオーバー
 混在演算では、Integer 側の計算を終えてから Double に拡張します。
 CLI は Double の結果を数値として出力します。
 
+`Option Explicit` のある標準モジュールの明示的な Public Function に、
+呼び出し元の Variant 配列と Long の添字を渡せます。仮引数はどちらも必須の
+スカラー `ByVal` です。本体は `VarType(配列(添字))` を Long の関数結果に直接代入する一文です。
+
+```vb
+Option Explicit
+Public Function ItemKind(ByVal prices As Variant, ByVal i As Long) As Long
+    ItemKind = VarType(prices(i))
+End Function
+```
+
+```sh
+vba run ItemKind.bas --entry ItemKind --args '[{"type":"Variant","subtype":"Variant()","lower":-1,"values":[{"type":"Long","value":10},{"type":"String","value":"20"}]},0]'
+```
+
+この例は `8` を出力します。記述子の `lower` が配列の下限になります。要素に指定できるのは
+Long、有限な Double、有効な Unicode の String です。記述子と要素のキーは例にあるものだけを、
+大小文字も含めて正確に指定します。範囲外の添字は VBA エラー 9 になります。要素数は
+1～4096、全 String 要素の合計は UTF-8 で 65,536 バイト、UTF-16 で 32,768 コード単位までです。
+JSON は 262,144 バイト、コンテナーの深さは4までです。実行入口で要素数と UTF-16 コード単位数の
+合計を命令予算から差し引きます。
+
 ## 対応範囲と証拠
 
 通常compileはproject/referenceの証拠不足があれば`indeterminate`を残します。

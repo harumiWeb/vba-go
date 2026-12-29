@@ -1,0 +1,250 @@
+package compile
+
+import (
+	"context"
+	"errors"
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/harumiWeb/vba-go/internal/source"
+	"github.com/harumiWeb/vba-go/internal/syntax"
+)
+
+const variantArraySource = "Option Explicit\nPublic Function ItemKind(ByVal prices As Variant, ByVal i As Long) As Long\n    ItemKind = VarType(prices(i))\nEnd Function\n"
+
+func variantArrayArgs() []ExecutionArgument {
+	return []ExecutionArgument{{Kind: ExecutionArgumentVariantArray, VariantArray: &ExecutionVariantArray{
+		Lower: -1, Values: []ExecutionVariantElement{
+			{Kind: ExecutionArgumentLong, Long: 10, Double: math.NaN(), String: "\xff"},
+			{Kind: ExecutionArgumentString, String: "20"},
+			{Kind: ExecutionArgumentString, String: "x"},
+			{Kind: ExecutionArgumentDouble, Double: 1.25},
+		},
+	}}, {Kind: ExecutionArgumentLong}}
+}
+
+func requireVariantExecutionCode(t *testing.T, err error, code ExecutionErrorCode) *ExecutionError {
+	t.Helper()
+	got, ok := errors.AsType[*ExecutionError](err)
+	if !ok || got.Code != code {
+		t.Fatalf("error = %v, want %s", err, code)
+	}
+	return got
+}
+
+func TestIndexedVariantArrayBudgetAndPrecedence(t *testing.T) {
+	args := variantArrayArgs()
+	run := func(ctx context.Context, text string, budget uint64, mode ExecutionCheckMode) (ExecutionResult, error) {
+		return ExecuteFunction(ctx, doubleInput(text), "ItemKind", args, budget, mode)
+	}
+	for _, budget := range []uint64{7, 10} {
+		_, err := run(t.Context(), variantArraySource, budget, ExecutionCheckRuntime)
+		requireVariantExecutionCode(t, err, ExecutionBudget)
+	}
+	got, err := run(t.Context(), variantArraySource, 11, ExecutionCheckRuntime)
+	if err != nil || got.Value.Type != "Long" || got.Value.Long != 8 || got.Instructions != 11 {
+		t.Fatalf("result = %+v, %v", got, err)
+	}
+	_, err = run(t.Context(), variantArraySource, 0, ExecutionCheckRuntime)
+	requireVariantExecutionCode(t, err, ExecutionInvalidInput)
+	_, err = run(t.Context(), variantArraySource, 11, ExecutionCheckBasic)
+	requireVariantExecutionCode(t, err, ExecutionInvalidInput)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = run(ctx, "invalid source", 1, ExecutionCheckRuntime)
+	requireVariantExecutionCode(t, err, ExecutionCancelled)
+	args[0].VariantArray.Values[3].Double = math.Inf(1)
+	_, err = run(t.Context(), "invalid source", 1, ExecutionCheckRuntime)
+	requireVariantExecutionCode(t, err, ExecutionInvalidInput)
+	args[0].VariantArray = nil
+	_, err = run(ctx, variantArraySource, 100, ExecutionCheckRuntime)
+	requireVariantExecutionCode(t, err, ExecutionInvalidInput)
+	args = variantArrayArgs()
+	args[1] = ExecutionArgument{Kind: ExecutionArgumentDouble, Double: 0.1}
+	_, err = run(t.Context(), "invalid source", 100, ExecutionCheckRuntime)
+	requireVariantExecutionCode(t, err, ExecutionInvalidInput)
+}
+
+func TestIndexedVariantArrayClosedSource(t *testing.T) {
+	for _, tc := range []struct{ old, new string }{
+		{"Option Explicit\n", ""},
+		{"Public Function", "Private Function"},
+		{"Public Function", "Function"},
+		{"ByVal prices", "ByRef prices"},
+		{"ByVal prices", "prices"},
+		{"prices As Variant", "prices() As Variant"},
+		{"ByVal i As Long", "Optional ByVal i As Long = 0"},
+		{"ByVal i As Long", "ParamArray i() As Variant"},
+		{"ByVal i As Long", "ByVal i As Double"},
+		{"Variant, ByVal", "Variant, _\nByVal"},
+		{"As Long) As Long", "As Long) As Double"},
+		{"VarType(prices(i))", "VarType(prices)"},
+		{"prices(i)", "prices()"},
+		{"prices(i)", "prices(i, i)"},
+		{"prices(i)", "prices(i + 1)"},
+		{"prices(i)", "prices(i := i)"},
+		{"prices(i)", "prices((i))"},
+		{"prices(i)", "Other.prices(i)"},
+		{"prices(i)", "prices(0)"},
+		{"    ItemKind =", "    prices = i\n    ItemKind ="},
+		{"    ItemKind =", "    prices(i) = i\n    ItemKind ="},
+		{"    ItemKind =", "    ReDim prices(5)\n    ItemKind ="},
+		{"ByVal i As Long", "ByVal VarType As Long"},
+		{"End Function\n", "End Function\nPublic Sub Ping()\nEnd Sub\n"},
+	} {
+		t.Run(tc.new, func(t *testing.T) {
+			text := strings.Replace(variantArraySource, tc.old, tc.new, 1)
+			_, err := ExecuteFunction(t.Context(), doubleInput(text), "ItemKind", variantArrayArgs(), 100, ExecutionCheckRuntime)
+			requireVariantExecutionCode(t, err, ExecutionUnsupported)
+		})
+	}
+}
+
+func TestIndexedVariantArrayRejectsMutationsBeforeTraversal(t *testing.T) {
+	for name, mutate := range map[string]func(*boundModule){
+		"index-arguments": func(m *boundModule) {
+			inner := m.original.module.Items[1].Body[0].Expression.Arguments[0].Expression
+			inner.Call.Arguments[0].Value = inner.Call.Name
+		},
+		"index-cst-cycle": func(m *boundModule) {
+			inner := m.original.module.Items[1].Body[0].Expression.Arguments[0].Expression
+			inner.ArrayIndices[0] = inner
+		},
+		"index-snapshot": func(m *boundModule) {
+			leaf := &m.procedures[0].operations[0].assignment.value.arguments[0].array.index
+			copy, _ := source.NewSnapshot(m.source.Text())
+			start, end := leaf.site.Span.Bounds()
+			leaf.site.Span, _ = copy.Span(start, end)
+		},
+		"byval-snapshot": func(m *boundModule) {
+			id := m.procedures[0].parameters[0]
+			s := m.symbols[id]
+			copy, _ := source.NewSnapshot(m.source.Text())
+			start, end := s.passing.Span.Bounds()
+			s.passing.Span, _ = copy.Span(start, end)
+			m.symbols[id] = s
+		},
+		"formal-order": func(m *boundModule) {
+			p := m.procedures[0].parameters
+			p[0], p[1] = p[1], p[0]
+		},
+		"formal-owner": func(m *boundModule) {
+			id := m.procedures[0].parameters[0]
+			s := m.symbols[id]
+			s.owner = m.procedures[0].result
+			m.symbols[id] = s
+		},
+		"extra-symbol": func(m *boundModule) {
+			m.symbols[boundID{}] = boundSymbol{}
+		},
+		"extra-operation": func(m *boundModule) {
+			p := &m.procedures[0]
+			p.operations = append(p.operations, p.operations[0])
+		},
+		"checked-cycle": func(m *boundModule) {
+			root := m.original.checks.ValueAssignments[0].expression
+			root.arguments[0].array.index = root
+		},
+		"hidden-checked-call": func(m *boundModule) {
+			m.original.checks.ValueAssignments[0].expression.arguments[0].call = &Call{}
+		},
+		"bound-cycle": func(m *boundModule) {
+			a := m.procedures[0].operations[0].assignment
+			a.value.arguments[0].array.index.group = &a.value
+		},
+		"result-transfer": func(m *boundModule) {
+			m.procedures[0].operations[0].assignment.target.id = m.procedures[0].parameters[1]
+		},
+		"conversion-drop": func(m *boundModule) {
+			m.procedures[0].operations[0].assignment.conversion = letConversion{}
+		},
+		"split-agreement": func(m *boundModule) {
+			raw := m.original.checks.ValueAssignments[0].expression.arguments[0].array
+			bound := m.procedures[0].operations[0].assignment.value.arguments[0].array
+			raw.external, bound.external = false, false
+			raw.variant, bound.variant = true, true
+		},
+		"fixed-agreement": func(m *boundModule) {
+			m.original.checks.ValueAssignments[0].expression.arguments[0].array.lower = -1
+			m.procedures[0].operations[0].assignment.value.arguments[0].array.lower = -1
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, callable := range []bool{false, true} {
+				r, err := checkRuntime(doubleInput(variantArraySource))
+				if err != nil || !r.ir.coverage.complete() {
+					t.Fatalf("fixture: %v / %+v", err, r.Gaps)
+				}
+				mutate(r.ir)
+				if callable {
+					_, _, err = prepareCallableModule(r.ir, "ItemKind")
+				} else {
+					_, _, _, err = prepareLongFunction(r.ir, "ItemKind")
+				}
+				requireVariantExecutionCode(t, err, ExecutionUnsupported)
+			}
+		})
+	}
+	r, err := checkRuntime(doubleInput(variantArraySource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ValueAssignments[0].expression.arguments[0].array.index = r.ValueAssignments[0].expression
+	m := buildBoundModule(r.sourceModule, &r, r.ir.symbols)
+	if m.coverage.complete() || len(m.procedures) != 0 {
+		t.Fatal("cyclic checked tree reached Bound construction")
+	}
+}
+
+func TestIndexedVariantArrayStaysOutsideStaticCatalog(t *testing.T) {
+	const ping = "Public Sub Ping(ByVal n As Long)\nEnd Sub\n"
+	for _, tc := range []struct {
+		provider, call string
+		complete       bool
+	}{
+		{variantArraySource, "ItemKind(1)", false},
+		{variantArraySource, "ItemKind(1,2)", false},
+		{variantArraySource + ping, "Ping(1)", false},
+		{"Option Explicit\n" + ping, "Ping(1)", true},
+	} {
+		t.Run(tc.call, func(t *testing.T) {
+			project, err := NewProjectWithReferenceNames("ReviewProject", []ModuleInput{
+				{Name: "Provider", Text: tc.provider, AttributesKnownEmpty: true},
+				{Name: "Consumer", Text: "Option Explicit\nSub Entry()\nCall Provider." + tc.call + "\nEnd Sub\n", AttributesKnownEmpty: true},
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checked, err := CheckProject(project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			local, err := Check(doubleInput(tc.provider))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, provider := range []Result{local, checked.Modules[0].Result} {
+				if provider.moduleNames.complete != tc.complete || len(provider.moduleNames.procedures["itemkind"]) != 0 {
+					t.Fatalf("unexpected catalog: %+v", provider.moduleNames)
+				}
+				for _, s := range provider.ir.symbols {
+					if s.name.Text == "ItemKind" || s.kind == syntax.Function {
+						t.Fatalf("unexpected static Bound symbol: %+v", s)
+					}
+				}
+			}
+			got := checked.Modules[1].Result
+			if len(got.Violations) != 0 {
+				t.Fatalf("unexpected call violations: %+v", got.Violations)
+			}
+			if tc.complete {
+				if len(got.Calls) != 1 || len(got.Gaps) != 0 || got.Calls[0].Declaration.Text != "Ping" {
+					t.Fatalf("Ping did not resolve: %v / %v", got.Calls, got.Gaps)
+				}
+			} else if len(got.Calls) != 0 || len(got.Gaps) != 1 || got.Gaps[0].Code != "compile.call-lookup-unverified" {
+				t.Fatalf("incomplete catalog: %v / %v", got.Calls, got.Gaps)
+			}
+		})
+	}
+}

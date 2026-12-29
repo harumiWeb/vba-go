@@ -168,6 +168,8 @@ type Result struct {
 	Gaps                    []diagnostic.Diagnostic
 	ValueAssignments        []ValueAssignment
 	runtimeVariantSlice     bool
+
+	runtimeVariantArrayEntry bool
 }
 
 // Check parses actual source, copies syntax, closes the CST, then checks only
@@ -396,6 +398,10 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 	}
 	if hasDoubleFormals(proc) {
 		checkDoubleEntryBody(r, proc)
+		return
+	}
+	if hasScalarVariantFormal(proc) {
+		checkVariantArrayBody(r, proc)
 		return
 	}
 	for _, item := range proc.Body {

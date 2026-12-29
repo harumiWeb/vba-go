@@ -42,6 +42,7 @@ type checkedArrayElement struct {
 	span         source.Span
 	dynamic      bool
 	variant      bool
+	external     bool
 }
 
 func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position directStatementPosition, path []resultArithmeticBranch, doubleEntry bool) {
@@ -757,7 +758,7 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 		if !ok {
 			return boundValue{}, false
 		}
-		v.array = &boundArrayElement{index: index, lower: e.array.lower, upper: e.array.upper, span: e.array.span, dynamic: e.array.dynamic, variant: e.array.variant}
+		v.array = &boundArrayElement{index: index, lower: e.array.lower, upper: e.array.upper, span: e.array.span, dynamic: e.array.dynamic, variant: e.array.variant, external: e.array.external}
 		v.declaration = boundStorage(symbols, e.array.declaration)
 		return v, v.declaration != (boundID{})
 	}

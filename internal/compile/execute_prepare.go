@@ -68,6 +68,9 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 		if _, err := m.validateDoubleEntry(procedure, procedure.id != entry.id); err != nil {
 			return err
 		}
+		if _, err := m.validateVariantArrayEntry(procedure, procedure.id != entry.id); err != nil {
+			return err
+		}
 		if err := m.validateDeclaredStringOperations(procedure); err != nil {
 			return err
 		}
@@ -185,7 +188,9 @@ func prepareCallableModuleForKind(m *boundModule, entryName string, entryKind sy
 			}
 			typ := executionTypeName(m.symbols[declaration].typ.Text)
 			kind, ok := vm.KindForName(typ)
-			if typ == "Variant" {
+			if typ == "Variant" && declaration.role == boundParameterRole {
+				kind, ok = vm.ValueKindArray, true
+			} else if typ == "Variant" {
 				kind, ok = vm.ValueKindEmpty, true
 			}
 			if !ok {
@@ -304,6 +309,10 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	variantEntry, err := m.validateVariantArrayEntry(proc, isCallee)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	if err := m.validateDeclaredStringOperations(proc); err != nil {
 		return nil, nil, nil, err
 	}
@@ -357,7 +366,7 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 	if isCallee && stringParameter && !strings.EqualFold(m.symbols[proc.result].typ.Text, "Long") && !privateBooleanStringCall && !privateStringCall {
 		return nil, nil, nil, unsupported("called String-parameter Functions require Long or a supported Private result", m.symbols[proc.result].typ.Span)
 	}
-	if !isCallee && len(proc.parameters) == 2 && !stringLongEntry && !longLongEntry && !doubleEntry {
+	if !isCallee && len(proc.parameters) == 2 && !stringLongEntry && !longLongEntry && !doubleEntry && !variantEntry {
 		return nil, nil, nil, unsupported("two-argument entries require ByVal String followed by ByVal Long or two ByVal Long parameters", proc.span)
 	}
 	if stringLongEntry && !strings.EqualFold(m.symbols[proc.result].typ.Text, "Long") {
@@ -378,14 +387,15 @@ func prepareFunctionWithTargets(m *boundModule, functionName string, callTargets
 		allowedBooleanResult := isResult && strings.EqualFold(symbolType, "Boolean") && (!isCallee && len(proc.parameters) == 0 || privateBooleanLongCall || privateBooleanStringCall)
 		allowedDoubleLocal := id.role == boundLocalRole && strings.EqualFold(symbolType, "Double")
 		allowedVariantLocal := id.role == boundLocalRole && strings.EqualFold(symbolType, "Variant")
-		if !strings.EqualFold(symbolType, "Long") && !allowedString && !allowedDouble && !allowedBooleanResult && !allowedDoubleLocal && !allowedVariantLocal {
+		allowedVariantFormal := variantEntry && id == proc.parameters[0]
+		if !strings.EqualFold(symbolType, "Long") && !allowedString && !allowedDouble && !allowedBooleanResult && !allowedDoubleLocal && !allowedVariantLocal && !allowedVariantFormal {
 			return nil, nil, nil, unsupported("Function result type is outside the selected entry or private helper signature", m.symbols[id].typ.Span)
 		}
 	}
 	for index, id := range proc.parameters {
 		formal := m.symbols[id]
 		validType := strings.EqualFold(formal.typ.Text, "Long") || !isCallee && strings.EqualFold(formal.typ.Text, "String") && (len(proc.parameters) == 1 || stringLongEntry && id == proc.parameters[0]) || isCallee && stringParameter && id == proc.parameters[0] && strings.EqualFold(formal.typ.Text, "String")
-		validType = validType || doubleEntry || privateStringLongCall && index == 0
+		validType = validType || doubleEntry || (privateStringLongCall || variantEntry) && index == 0
 		validOptional := isCallee && !privateStringLongCall && len(proc.parameters) == 2 && index == 1 && supportedOptionalLongDefault(formal)
 		if privateStringLongCall && (!strings.EqualFold(formal.passing.Text, "ByVal") || !formal.passing.Span.HasLocation() ||
 			formal.defaultValue.Text != "" || formal.dynamicArray || len(formal.arrayDimensions) != 0) {
@@ -524,7 +534,7 @@ func procedureLocationsWithStringReads(m *boundModule, proc *boundProcedure, str
 	ids := make([]boundID, 0)
 	for id, symbol := range m.symbols {
 		if symbol.owner == proc.id && (id.role == boundLocalRole || id.role == boundResultRole || id.role == boundParameterRole) {
-			if !strings.EqualFold(symbol.typ.Text, "Long") && !strings.EqualFold(symbol.typ.Text, "String") && !strings.EqualFold(symbol.typ.Text, "Double") && !(id.role == boundLocalRole && strings.EqualFold(symbol.typ.Text, "Variant")) && !(id.role == boundResultRole && strings.EqualFold(symbol.typ.Text, "Boolean")) || symbol.paramArray.Text != "" {
+			if !strings.EqualFold(symbol.typ.Text, "Long") && !strings.EqualFold(symbol.typ.Text, "String") && !strings.EqualFold(symbol.typ.Text, "Double") && !((id.role == boundLocalRole || id.role == boundParameterRole) && strings.EqualFold(symbol.typ.Text, "Variant")) && !(id.role == boundResultRole && strings.EqualFold(symbol.typ.Text, "Boolean")) || symbol.paramArray.Text != "" {
 				return nil, unsupported(fmt.Sprintf("unsupported storage type for %s", symbol.name.Text), symbol.typ.Span)
 			}
 			ids = append(ids, id)

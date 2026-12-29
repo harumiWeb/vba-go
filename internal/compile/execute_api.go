@@ -21,11 +21,29 @@ const (
 	ExecutionArgumentLong ExecutionArgumentKind = iota + 1
 	ExecutionArgumentString
 	ExecutionArgumentDouble
+	ExecutionArgumentVariantArray
 )
 
-// ExecutionArgument carries an explicitly typed Long, String, or finite Double.
+// ExecutionArgument carries a Long, String, finite Double, or Variant array.
 // Fields for other kinds are ignored. The API performs no VBA coercion.
 type ExecutionArgument struct {
+	Kind         ExecutionArgumentKind
+	Long         int32
+	String       string
+	Double       float64
+	VariantArray *ExecutionVariantArray
+}
+
+// ExecutionVariantArray describes an allocated rank-one array of Variants.
+// The caller may change it after ExecuteFunction returns.
+type ExecutionVariantArray struct {
+	Lower  int32
+	Values []ExecutionVariantElement
+}
+
+// ExecutionVariantElement carries a Long, String or finite Double. Only the
+// field selected by Kind is used.
+type ExecutionVariantElement struct {
 	Kind   ExecutionArgumentKind
 	Long   int32
 	String string
@@ -48,7 +66,8 @@ const (
 // arguments, or String followed by Long. ExecutionCheckRuntime also supports
 // an explicit Public Function with three required scalar ByVal Long parameters
 // and a Long result, or two required scalar ByVal Double parameters and a
-// Double result. Arguments are in entry-parameter order and retain their
+// Double result, or a Variant array and Long index for an indexed VarType
+// assignment returning Long. Arguments are in entry-parameter order and retain their
 // explicit types; no coercion occurs. String conversion and its validation
 // precede source checking, matching the legacy String entry points.
 func ExecuteFunction(ctx context.Context, input Input, functionName string, arguments []ExecutionArgument, budget uint64, checkMode ExecutionCheckMode) (ExecutionResult, error) {
@@ -61,7 +80,31 @@ func ExecuteFunction(ctx context.Context, input Input, functionName string, argu
 	if len(arguments) == 3 && checkMode != ExecutionCheckRuntime {
 		return ExecutionResult{}, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("three Long arguments require runtime checking")}
 	}
-	values, err := executionArgumentValues(ctx, arguments, budget)
+	var values []vm.Value
+	var err error
+	if len(arguments) == 2 && arguments[0].Kind == ExecutionArgumentVariantArray {
+		if checkMode != ExecutionCheckRuntime || arguments[1].Kind != ExecutionArgumentLong || arguments[0].VariantArray == nil {
+			return ExecutionResult{}, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("Variant array arguments require an allocated descriptor followed by Long in runtime mode")}
+		}
+		descriptor := arguments[0].VariantArray
+		var array vm.Value
+		array, err = vm.NewVariantArray(ctx, budget, descriptor.Lower, len(descriptor.Values), func(i int) (vm.ValueKind, int32, float64, string) {
+			element := &descriptor.Values[i]
+			switch element.Kind {
+			case ExecutionArgumentLong:
+				return vm.ValueKindLong, element.Long, 0, ""
+			case ExecutionArgumentDouble:
+				return vm.ValueKindDouble, 0, element.Double, ""
+			case ExecutionArgumentString:
+				return vm.ValueKindString, 0, 0, element.String
+			default:
+				return 0, 0, 0, ""
+			}
+		})
+		values = []vm.Value{array, {Kind: vm.ValueKindLong, Number: int64(arguments[1].Long)}}
+	} else {
+		values, err = executionArgumentValues(ctx, arguments, budget)
+	}
 	if err != nil {
 		return ExecutionResult{}, err
 	}

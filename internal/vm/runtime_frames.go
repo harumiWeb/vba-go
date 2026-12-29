@@ -25,6 +25,12 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 		procedure.Slots[procedure.Parameters[1]].Kind == ValueKindDouble &&
 		procedure.Parameters[0] != procedure.Parameters[1] &&
 		!slices.Contains(procedure.Parameters, procedure.Result) && !slices.Contains(procedure.ByRef, true)
+	externalEntry := len(procedure.Parameters) != 0 && procedure.Slots[procedure.Parameters[0]].Kind == ValueKindArray
+	if externalEntry {
+		if err := v.enterExternalVariant(procedure, arguments, parameterOrder, callSpan, depth); err != nil {
+			return Value{}, err
+		}
+	}
 	formalArguments := make([]Value, len(procedure.Parameters))
 	mapped := make([]bool, len(procedure.Parameters))
 	for i, argument := range arguments {
@@ -33,7 +39,7 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 			return Value{}, unsupported("call argument does not map uniquely to a formal", callSpan)
 		}
 		formalType := procedure.Slots[procedure.Parameters[index]].Kind
-		if argument.Kind != formalType || formalType != ValueKindLong && formalType != ValueKindString && !doubleEntry {
+		if argument.Kind != formalType || formalType != ValueKindLong && formalType != ValueKindString && !doubleEntry && !externalEntry {
 			return Value{}, unsupported("call argument type does not match the supported formal", callSpan)
 		}
 		if argument.Kind == ValueKindDouble && (math.IsNaN(argument.Double) || math.IsInf(argument.Double, 0)) {
@@ -62,6 +68,9 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 	parentResult, parentHasResult, parentResultSpan := v.result, v.hasResult, v.resultSpan
 	frame := make(Storage, len(procedure.Slots))
 	for location, value := range procedure.Slots {
+		if value.Kind == ValueKindArray && value.Array.isExternal() {
+			return Value{}, unsupported("Function storage prototype contains an external payload", callSpan)
+		}
 		frame[location] = value
 	}
 	arrays, err := v.makeArrays(procedure.Arrays, callSpan)
@@ -80,7 +89,9 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 	v.cells = makeCells(frame)
 	v.depth = depth + 1
 	v.result, v.hasResult, v.resultSpan = procedure.Result, true, source.Span{}
+	v.externalVariantFrame = externalEntry
 	exit, err := v.execute(procedure.Code)
+	v.externalVariantFrame = false
 	result, resultOK := v.readSlot(procedure.Result)
 	resultSpan := v.resultSpan
 	if depth == 0 {
@@ -119,6 +130,9 @@ func (v *interpreter) callSub(instruction Instruction) error {
 	parentResult, parentHasResult, parentResultSpan := v.result, v.hasResult, v.resultSpan
 	frame := make(Storage, len(procedure.Slots))
 	for location, value := range procedure.Slots {
+		if value.Kind == ValueKindArray && value.Array.isExternal() {
+			return unsupported("Sub storage prototype contains an external payload", instruction.Span)
+		}
 		frame[location] = value
 	}
 	arrays, err := v.makeArrays(procedure.Arrays, instruction.Span)

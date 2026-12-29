@@ -86,6 +86,8 @@ type interpreter struct {
 	entryResultSpan source.Span
 	exitFor         bool
 	exitDo          bool
+
+	externalVariantFrame bool
 }
 
 func (v *interpreter) tick(span source.Span) error {
@@ -500,7 +502,7 @@ func (v *interpreter) evaluate(program []Instruction) (Value, error) {
 				return Value{}, engineFailure("Variant array bounds opcode metadata is inconsistent", instruction.Span)
 			}
 			value, ok := v.readSlot(instruction.Location)
-			if !ok || value.Kind != ValueKindArray || value.Array == nil {
+			if !ok || value.Kind != ValueKindArray || value.Array == nil || value.Array.isExternal() {
 				return Value{}, unsupported("bounds of non-array Variant values are outside the supported profile", instruction.Span)
 			}
 			bound := value.Array.Lower
@@ -536,24 +538,26 @@ func (v *interpreter) evaluate(program []Instruction) (Value, error) {
 				return Value{}, err
 			}
 			stack = append(stack, array.Values[position])
-		case LoadArrayValueString:
+		case LoadArrayValueString, LoadArrayValueVariant:
 			value, ok := v.readSlot(instruction.Location)
-			if !ok || value.Kind != ValueKindArray || value.Array == nil {
+			external := instruction.Op == LoadArrayValueVariant
+			if !ok || value.Kind != ValueKindArray || value.Array == nil || external != value.Array.isExternal() ||
+				external && !v.externalVariantFrame {
 				return Value{}, unsupported("array element access requires a Variant-held array value", instruction.Span)
 			}
 			index, err := v.evaluate(instruction.Value)
 			if err != nil {
 				return Value{}, err
 			}
-			idx, err := convertInteger(index.Number, index.Kind.Name(), "Long", instruction.Span)
+			lower, values := value.Array.Lower, value.Array.Values
+			if external {
+				lower, values = value.Array.external.lower, value.Array.external.values
+			}
+			element, err := variantArrayElement(lower, values, index, instruction.Span)
 			if err != nil {
 				return Value{}, err
 			}
-			position := idx - int64(value.Array.Lower)
-			if position < 0 || position >= int64(len(value.Array.Values)) {
-				return Value{}, &ExecutionError{Code: ErrorSubscriptOutOfRange, Err: errors.New("VBA runtime error 9: Subscript out of range"), Span: instruction.Span}
-			}
-			stack = append(stack, value.Array.Values[position])
+			stack = append(stack, element)
 		case Convert:
 			if len(stack) < 1 {
 				return Value{}, engineFailure("bytecode stack underflow at conversion", instruction.Span)

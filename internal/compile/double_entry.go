@@ -23,12 +23,12 @@ func hasDoubleFormals(proc syntax.Item) bool {
 // Outside the single runtime entry, the old unsupported declaration still
 // makes the module's declaration set incomplete.
 func moduleSyntaxForCheck(module syntax.Module, runtime bool) syntax.Module {
-	if runtime && doubleEntrySource(module) != nil {
+	if runtime && (doubleEntrySource(module) != nil || variantArrayDeclaration(module) != nil) {
 		return module
 	}
 	copied := false
 	for i, item := range module.Items {
-		if !hasDoubleFormals(item) {
+		if !hasDoubleFormals(item) && !hasScalarVariantFormal(item) {
 			continue
 		}
 		if !copied {
@@ -73,7 +73,7 @@ func doubleEntrySource(module syntax.Module) *syntax.Item {
 	return proc
 }
 
-func uniqueDoubleFormalNames(proc syntax.Item) bool {
+func uniquePairFormalNames(proc syntax.Item) bool {
 	first, second := proc.Parameters[0].Name.Text, proc.Parameters[1].Name.Text
 	return !strings.EqualFold(first, second) && !strings.EqualFold(first, proc.Name.Text) &&
 		!strings.EqualFold(second, proc.Name.Text)
@@ -90,7 +90,7 @@ func firstInvalidDoubleStatement(proc syntax.Item) *syntax.Item {
 
 func checkDoubleEntryBody(r *Result, proc syntax.Item) {
 	// checkProcedure has already reported duplicate or conflicting formals.
-	if !uniqueDoubleFormalNames(proc) {
+	if !uniquePairFormalNames(proc) {
 		return
 	}
 	if invalid := firstInvalidDoubleStatement(proc); invalid != nil {
@@ -276,7 +276,7 @@ func (m *boundModule) validateDoubleEntry(proc *boundProcedure, isCallee bool) (
 	}
 	reject := unsupported("Double entry does not match its checked source", proc.span)
 	if raw == nil || isCallee || !m.original.checks.runtimeVariantSlice || m.original.module.Source != m.source ||
-		!uniqueDoubleFormalNames(*raw) || firstInvalidDoubleStatement(*raw) != nil ||
+		!uniquePairFormalNames(*raw) || firstInvalidDoubleStatement(*raw) != nil ||
 		len(m.procedures) != 1 || proc.span != raw.Span || proc.id != (boundID{raw.Name.Span, boundProcedureRole}) ||
 		proc.result != (boundID{raw.Name.Span, boundResultRole}) || len(proc.parameters) != len(raw.Parameters) {
 		return false, reject

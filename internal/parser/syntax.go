@@ -273,12 +273,19 @@ func normalize(n *sitter.Node, s source.Snapshot, moduleLevel bool, constants ma
 			}
 		}
 		doubleEntry := strings.EqualFold(words, "Public Function") && strings.EqualFold(out.Type.Text, "Double") && len(out.Parameters) == 2
+		variantEntry := strings.EqualFold(words, "Public Function") && strings.EqualFold(out.Type.Text, "Long") &&
+			len(out.Parameters) == 2 && strings.EqualFold(out.Parameters[0].Type.Text, "Variant") && strings.EqualFold(out.Parameters[1].Type.Text, "Long")
 		for _, parameter := range out.Parameters {
 			doubleEntry = doubleEntry && strings.EqualFold(parameter.Type.Text, "Double") && parameter.PassingMode == syntax.ByVal &&
 				parameter.Optional.Text == "" && parameter.ParamArray.Text == "" && parameter.ArrayBounds.Text == ""
+			variantEntry = variantEntry && parameter.PassingMode == syntax.ByVal && parameter.Optional.Text == "" &&
+				parameter.ParamArray.Text == "" && parameter.ArrayBounds.Text == ""
 		}
 		for i, parameter := range out.Parameters {
 			if strings.EqualFold(parameter.Type.Text, "Double") && !doubleEntry {
+				return syntax.Item{Span: out.Span, Grammar: n.Kind()}
+			}
+			if strings.EqualFold(parameter.Type.Text, "Variant") && parameter.ParamArray.Text == "" && !variantEntry {
 				return syntax.Item{Span: out.Span, Grammar: n.Kind()}
 			}
 			stringEntry := strings.EqualFold(words, "Public Function") && len(out.Parameters) == 1 && i == 0

@@ -51,6 +51,7 @@ const (
 	OrBoolean
 	DoWhile
 	ExitDo
+	LoadArrayValueVariant
 )
 
 // Instruction stores operands and the original source span for one bytecode operation.
