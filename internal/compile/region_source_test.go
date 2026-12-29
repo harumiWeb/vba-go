@@ -84,3 +84,49 @@ func TestRegionCodeSourceObligation(t *testing.T) {
 		}
 	})
 }
+
+func TestDeclaredStringObligationRespectsDirectiveSection(t *testing.T) {
+	const (
+		dim      = "Dim spare As Long\n"
+		explicit = "Option Explicit\n"
+		sum      = "Public Function Sum2(ByVal a As Long, ByVal b As Long) As Long\n    Sum2 = a + b\nEnd Function\n"
+	)
+	legacy := strings.Replace(regionCode, "UCase$(Left$(Trim$(raw), 2))", "Left$(Trim$(raw), 2)", 1)
+	for _, tc := range []struct{ name, text, entry string }{
+		{"declaration first", dim + explicit + sum, "Sum2"},
+		{"interleaved", "' leading\n" + dim + "Dim hold As Long\n" + explicit + "Dim later As Long\n" + sum, "Sum2"},
+		{"option first", explicit + dim + sum, "Sum2"},
+		{"no variable", explicit + sum, "Sum2"},
+		{"legacy string", dim + explicit + legacy, "RegionCode"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, checkInput := range []func(Input) (Result, error){Check, checkRuntime} {
+				r, err := checkInput(declaredStringInput(tc.text))
+				if err != nil || r.ir == nil || !r.moduleNames.explicit || r.declaredString != nil || !r.ir.coverage.complete() {
+					t.Fatalf("expected complete explicit module without closure: %v, gaps=%v", err, r.Gaps)
+				}
+				if _, _, err := prepareCallableModule(r.ir, tc.entry); err != nil {
+					t.Error(err)
+				}
+				if _, _, _, err := prepareLongFunction(r.ir, tc.entry); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	for _, tc := range []struct{ name, text string }{
+		{"after procedure", dim + sum + explicit},
+		{"duplicate", explicit + dim + explicit + sum},
+		{"malformed", dim + explicit + strings.Replace(sum, "a + b", "", 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := checkRuntime(declaredStringInput(tc.text))
+			if err != nil || r.ir == nil || r.ir.coverage.complete() || len(r.Gaps)+len(r.Violations) == 0 {
+				t.Fatalf("expected source rejection: %v, gaps=%v, violations=%v", err, r.Gaps, r.Violations)
+			}
+			if _, _, err := prepareCallableModule(r.ir, "Sum2"); err == nil {
+				t.Error("prepared an incomplete module")
+			}
+		})
+	}
+}

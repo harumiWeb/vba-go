@@ -143,6 +143,23 @@ func groupedStringLiteral(raw *syntax.Expression) bool {
 	return raw != nil && raw.Kind == syntax.StringExpression && longLocalToken(src, raw.Site, lo, hi)
 }
 
+// collectDeclarations and checkWithBindings keep the directive section
+// open across module variables. Check the normalized directive against the
+// declaration index without imposing the single-procedure closure shape.
+func matchesExplicitDirective(module syntax.Module, explicit bool) bool {
+	for i := range module.Items {
+		item := &module.Items[i]
+		if item.Kind == syntax.ModuleVariable {
+			continue
+		}
+		if item.Kind == syntax.Explicit {
+			return explicit && item.Span.Source() == module.Source
+		}
+		break
+	}
+	return !explicit
+}
+
 // Only (nil, true) establishes that no declaration proof is needed. Use the
 // original declaration inventory to distinguish other explicit profiles from
 // a lost procedure or an incomplete token inventory in a possible closure.
@@ -152,8 +169,8 @@ func requiredDeclaredStringScope(module syntax.Module, checked *Result) (*declar
 		return nil, false
 	}
 	// Other explicit profiles have their own source and coverage checks.
-	explicit := len(module.Items) > 0 && module.Items[0].Kind == syntax.Explicit
-	if explicit != names.explicit {
+	explicit := names.explicit
+	if !matchesExplicitDirective(module, explicit) || !matchesExplicitDirective(checked.sourceModule, explicit) {
 		return nil, false
 	}
 	var original *syntax.Item
@@ -176,8 +193,7 @@ func requiredDeclaredStringScope(module syntax.Module, checked *Result) (*declar
 	required := !explicit || extension.HasLocation()
 	for _, inventory := range []syntax.Module{module, checked.sourceModule} {
 		if inventory.Source != src || !completeDeclaredStringSource(inventory) ||
-			!slices.Equal(inventory.StringDateTokens, names.stringTokens) || len(inventory.Items) == 0 ||
-			(inventory.Items[0].Kind == syntax.Explicit) != explicit {
+			!slices.Equal(inventory.StringDateTokens, names.stringTokens) || len(inventory.Items) == 0 {
 			return nil, false
 		}
 		proc, _ := originalProcedureAt(inventory, owner)
