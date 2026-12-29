@@ -495,8 +495,8 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	// Incomplete checking already prevents preparation. For complete
 	// checks, establish the source obligation before walking checked operands.
 	if len(r.Gaps) == 0 && len(r.Violations) == 0 {
-		scope := requiredDeclaredStringScope(module, r.runtimeVariantSlice)
-		if !scope.matchesScope(r.declaredString) {
+		scope, known := requiredDeclaredStringScope(module, r)
+		if !known || !scope.matchesScope(r.declaredString) {
 			span := source.Span{}
 			if scope != nil {
 				span = scope.procedure
@@ -505,7 +505,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		}
 		if scope != nil {
 			proc, _ := declaredStringProcedure(module)
-			if r.sourceModule.Source != module.Source || !scope.matchesCheckedBody(proc, r) {
+			if !scope.matchesCheckedBody(proc, r) {
 				return incompleteBoundAt(module.Source, r, scope.procedure)
 			}
 		}

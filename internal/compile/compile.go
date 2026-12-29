@@ -297,6 +297,12 @@ func checkWithBindings(input Input, module syntax.Module, bind func(*Result, syn
 	whole, _ := module.Source.Span(0, len(module.Source.Text()))
 	identitySupported := syntax.IsLatinName(input.ProjectName) && syntax.IsLatinName(input.ModuleName) && len(input.ModuleName) <= 31 && !strings.EqualFold(input.ProjectName, input.ModuleName)
 	if identitySupported && declarations.complete {
+		// Keep the normalized procedure independent of the source and Bound
+		// slices, including when an explicit body needs no closure proof.
+		if proc, _ := declaredStringProcedure(module); proc != nil {
+			key := strings.ToLower(proc.Name.Text)
+			declarations.procedures[key] = cloneLongLocalItems(declarations.procedures[key])
+		}
 		r.declaredString = findDeclaredStringScope(module, r.stringLocalSites, runtimeVariantSlice)
 	}
 	if identitySupported && input.AttributesKnownEmpty {

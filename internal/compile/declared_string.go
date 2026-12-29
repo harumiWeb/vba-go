@@ -2,6 +2,8 @@ package compile
 
 import (
 	"maps"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/intrinsic"
@@ -20,22 +22,29 @@ type declaredStringScope struct {
 	runtime        bool
 }
 
+func completeDeclaredStringSource(module syntax.Module) bool {
+	return module.TokenInventoryComplete && len(module.Recovery) == 0 && len(module.MissingLetExpressions) == 0
+}
+
 func declaredStringProcedure(module syntax.Module) (*syntax.Item, bool) {
 	items := module.Items
 	explicit := len(items) == 2 && items[0].Kind == syntax.Explicit
 	if explicit {
 		items = items[1:]
 	}
-	if len(items) != 1 || !module.TokenInventoryComplete || len(module.Recovery) != 0 || len(module.MissingLetExpressions) != 0 {
+	if len(items) != 1 || !completeDeclaredStringSource(module) {
 		return nil, explicit
 	}
-	proc := &items[0]
-	if proc.Kind != syntax.Function || proc.Private || len(proc.Parameters) != 1 ||
-		!requiredScalarByVal(proc.Parameters[0]) || !strings.EqualFold(proc.Type.Text, "String") ||
-		!strings.EqualFold(proc.Parameters[0].Type.Text, "String") {
+	if !declaredStringSignature(&items[0]) {
 		return nil, explicit
 	}
-	return proc, explicit
+	return &items[0], explicit
+}
+
+func declaredStringSignature(proc *syntax.Item) bool {
+	return proc.Kind == syntax.Function && !proc.Private && len(proc.Parameters) == 1 &&
+		requiredScalarByVal(proc.Parameters[0]) && strings.EqualFold(proc.Type.Text, "String") &&
+		strings.EqualFold(proc.Parameters[0].Type.Text, "String")
 }
 
 func findDeclaredStringScope(module syntax.Module, sites map[source.Span][]stringLocalDirectSite, runtime bool) *declaredStringScope {
@@ -134,15 +143,67 @@ func groupedStringLiteral(raw *syntax.Expression) bool {
 	return raw != nil && raw.Kind == syntax.StringExpression && longLocalToken(src, raw.Site, lo, hi)
 }
 
-// Determine the obligation from the retained source and checking mode. An
-// implicit module needs the declaration proof; an explicit one needs it
-// when the checker uses a closure-only expression site.
-func requiredDeclaredStringScope(module syntax.Module, runtime bool) *declaredStringScope {
-	proc, explicit := declaredStringProcedure(module)
-	if proc == nil {
-		return nil
+// Only (nil, true) establishes that no declaration proof is needed. Use the
+// original declaration inventory to distinguish other explicit profiles from
+// a lost procedure or an incomplete token inventory in a possible closure.
+func requiredDeclaredStringScope(module syntax.Module, checked *Result) (*declaredStringScope, bool) {
+	src, names := module.Source, checked.moduleNames
+	if !src.IsValid() || !names.complete {
+		return nil, false
 	}
-	src := module.Source
+	// Other explicit profiles have their own source and coverage checks.
+	explicit := len(module.Items) > 0 && module.Items[0].Kind == syntax.Explicit
+	if explicit != names.explicit {
+		return nil, false
+	}
+	var original *syntax.Item
+	if len(names.procedures) == 1 && len(names.variables) == 0 {
+		for _, entries := range names.procedures {
+			if len(entries) != 1 {
+				return nil, false
+			}
+			original = &entries[0]
+		}
+	}
+	if original == nil || !declaredStringSignature(original) {
+		return nil, explicit && (len(module.Items) != 2 || !declaredStringSignature(&module.Items[1]))
+	}
+	if original.Span.Source() != src || original.Name.Span.Source() != src {
+		return nil, false
+	}
+	owner := boundID{original.Name.Span, boundProcedureRole}
+	extension := declaredStringExtensionSite(src, original)
+	required := !explicit || extension.HasLocation()
+	for _, inventory := range []syntax.Module{module, checked.sourceModule} {
+		if inventory.Source != src || !completeDeclaredStringSource(inventory) ||
+			!slices.Equal(inventory.StringDateTokens, names.stringTokens) || len(inventory.Items) == 0 ||
+			(inventory.Items[0].Kind == syntax.Explicit) != explicit {
+			return nil, false
+		}
+		proc, _ := originalProcedureAt(inventory, owner)
+		if proc == nil || proc.Span != original.Span || proc.Name != original.Name || !declaredStringSignature(proc) {
+			return nil, false
+		}
+		// Leave unrelated legacy expressions to their own operation checks.
+		if required {
+			if len(inventory.Items) != len(module.Items) || !reflect.DeepEqual(proc, original) {
+				return nil, false
+			}
+		} else if declaredStringExtensionSite(src, proc).HasLocation() {
+			return nil, false
+		}
+	}
+	if !required {
+		return nil, true
+	}
+	p := findDeclaredStringScope(module, stringLocalDirectSites(module), checked.runtimeVariantSlice)
+	if p != nil {
+		p.extensionSite = extension
+	}
+	return p, p != nil
+}
+
+func declaredStringExtensionSite(src source.Snapshot, proc *syntax.Item) source.Span {
 	var extension source.Span
 	for _, stmt := range proc.Body {
 		lo, hi := stmt.Value.Span.Bounds()
@@ -161,14 +222,7 @@ func requiredDeclaredStringScope(module syntax.Module, runtime bool) *declaredSt
 			break
 		}
 	}
-	if explicit && !extension.HasLocation() {
-		return nil
-	}
-	p := findDeclaredStringScope(module, stringLocalDirectSites(module), runtime)
-	if p != nil {
-		p.extensionSite = extension
-	}
-	return p
+	return extension
 }
 
 func declaredStringExtension(src source.Snapshot, raw *syntax.Expression, lo, hi int) source.Span {
@@ -552,14 +606,17 @@ func (m *boundModule) validateDeclaredStringOperations(proc *boundProcedure) err
 		return unsupported("procedure does not match the source inventory", proc.span)
 	}
 	checked := &m.original.checks
-	p := requiredDeclaredStringScope(originalModule, checked.runtimeVariantSlice)
+	p, known := requiredDeclaredStringScope(originalModule, checked)
+	if !known {
+		return unsupported("cannot determine the declared String obligation from source", proc.span)
+	}
 	if !p.matchesScope(checked.declaredString) || p == nil && m.declaredString != (boundID{}) {
 		return unsupported("declared String source proof is missing or inconsistent", proc.span)
 	}
 	if p == nil {
 		return nil
 	}
-	if checked.sourceModule.Source != m.source || proc.id != p.owner || proc.span != p.procedure || m.declaredString != p.owner {
+	if proc.id != p.owner || proc.span != p.procedure || m.declaredString != p.owner {
 		return unsupported("declared String procedure does not match its source", p.procedure)
 	}
 	d := p.names[strings.ToLower(original.Name.Text)]
