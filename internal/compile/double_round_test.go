@@ -27,6 +27,9 @@ func TestDoubleRoundComposition(t *testing.T) {
 		rhs  string
 		want float64
 	}{
+		{"Round(amount, 2)", 10.12},
+		{"(Round(amount, 2))", 10.12},
+		{"rate + Round(amount, 2)", 12.12},
 		{"Round(amount, 2) + rate", 12.12},
 		{"rate * Round(amount, 2)", 20.24},
 		{"(rOuNd(((amount)), 2))", 10.12},
@@ -263,5 +266,40 @@ End Function
 	withUserRound := asLong + strings.Replace(strings.TrimPrefix(userRound, "Option Explicit\n"), "Public Function", "Private Function", 1)
 	if got, err := ExecuteFunction(t.Context(), doubleInput(withUserRound), "Main", args, 100, ExecutionCheckRuntime); err != nil || got.Value.Type != "Long" || got.Value.Long != 12 {
 		t.Fatalf("Long user Round: %+v, %v", got, err)
+	}
+}
+
+func TestRejectRoundDirectCallProjectedAsArithmeticAssignment(t *testing.T) {
+	const text = `Option Explicit
+Public Function Fee(ByVal a As Double, ByVal b As Double) As Double
+    Fee = Round(a, 2)
+End Function
+`
+	checked, err := checkRuntime(doubleInput(text))
+	if err != nil || checked.ir == nil || !checked.ir.coverage.complete() {
+		t.Fatalf("invalid control: %v", err)
+	}
+	m := checked.ir
+	stmt := &m.original.module.Items[1].Body[0]
+	if stmt.Kind != syntax.ValueAssignment || stmt.Expression == nil {
+		t.Fatal("expected the whole-RHS call to be a ValueAssignment")
+	}
+	call := stmt.Expression
+	stmt.Kind = syntax.ArithmeticAssignment
+	stmt.Expression = nil
+	stmt.Arithmetic = &syntax.Expression{
+		Kind: syntax.FunctionCallExpression, Site: stmt.Value, Call: call,
+		ArrayIndices: []*syntax.Expression{
+			{Kind: syntax.NameExpression, Site: call.Arguments[0].Value},
+			{Kind: syntax.NumberExpression, Site: call.Arguments[1].Value},
+		},
+	}
+
+	if ok, err := m.validateDoubleEntry(&m.procedures[0], false); ok || err == nil {
+		t.Fatalf("accepted a parser-impossible whole-RHS shape: %t, %v", ok, err)
+	}
+	requireDoublePreparationRejection(t, m, "Fee")
+	if buildBoundModule(m.original.module, &m.original.checks, m.symbols).coverage.complete() {
+		t.Fatal("raw representation mismatch left coverage complete")
 	}
 }

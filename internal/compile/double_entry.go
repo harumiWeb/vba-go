@@ -125,7 +125,8 @@ func doubleResultRHS(proc, stmt syntax.Item) *syntax.Expression {
 	}
 	switch stmt.Kind {
 	case syntax.ArithmeticAssignment:
-		if stmt.Expression == nil {
+		// The parser records a whole-RHS call as a ValueAssignment.
+		if stmt.Expression == nil && stmt.Arithmetic != nil && stmt.Arithmetic.Kind != syntax.FunctionCallExpression {
 			return stmt.Arithmetic
 		}
 	case syntax.ValueAssignment:
