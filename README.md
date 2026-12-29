@@ -243,12 +243,13 @@ values at the call site. Project-wide checks and locale-specific casing remain
 outside this execution profile.
 
 In the runtime entry, the same declared String function can use `Left$` and
-`Right$` within an argument of `UCase$`. Each takes a supported String expression
-and one positional unsigned ASCII decimal Integer token from 0 through 32767.
+`Right$` within a source-verified argument of unqualified `UCase$` or `LCase$`.
+Each selection takes a supported String expression and one positional unsigned
+ASCII decimal Integer token from 0 through 32767.
 `Left$` selects a prefix and `Right$` selects a suffix in UTF-16 units.
-`UCase$` processes the resulting argument, including any concatenated pieces.
-This composition is available with or without `Option Explicit` and applies
-only to runtime checking of this declared String profile.
+Each case conversion processes its own resulting argument, including any
+concatenated pieces. In this runtime extension, a selection outside a verified
+case argument remains unsupported. `Option Explicit` is optional.
 
 ```vb
 Public Function RegionCode(ByVal raw As String) As String
@@ -288,9 +289,10 @@ vba run AccountKey.bas --entry AccountKey --args '["  AbC-07  "]'
 
 `LCase$` converts ASCII `A` through `Z` and leaves the other ASCII units
 unchanged. A non-ASCII UTF-16 unit in its argument is unsupported at the call.
-It returns an independent String and does not enable `Left$` or `Right$` in
-its argument. An inner `UCase$` can independently enable those selections.
-Static checks and Basic execution retain their existing behavior.
+It returns an independent String. The [MixedRoute example](internal/compile/testdata/mixed-route.bas)
+uses `LCase$(Left$(code, 2))` and `UCase$(Right$(code, 3))` to turn
+`"  Jp-042-b7X  "` into `"jp-B7X"`. Static checks and Basic execution retain
+their existing behavior.
 
 The finite [named String literal example](internal/compile/testdata/named-string-literal.bas)
 passes one ordinary ungrouped String literal and one pure Long name, both named,

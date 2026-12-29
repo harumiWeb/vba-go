@@ -207,11 +207,13 @@ scanとcopyの費用はintrinsicごとに異なる場合があります。
 組み合わせられます。`UCase$` は ASCII の英小文字を大文字にし、非 ASCII の値は
 呼び出し位置で拒否します。プロジェクト全体の検証とロケール依存の大文字変換は対象外です。
 
-同じ宣言済み String 関数の実行では、`UCase$` の引数の中で `Left$` と `Right$` を使えます。
+同じ宣言済み String 関数の実行では、非修飾の `UCase$` または `LCase$` の原文照合を
+通過した引数の中で `Left$` と `Right$` を使えます。
 どちらも、対応する String 式に続けて、0 から 32767 までの符号なし ASCII 十進 Integer
 トークンを一つ位置指定します。`Left$` は先頭、`Right$` は末尾を UTF-16 単位で取り出します。
-`UCase$` は取り出した部分や連結した部分からなる引数を処理します。`Option Explicit` の有無にかかわらず、
-この合成は宣言済み String プロファイルの実行時検査に適用されます。
+各大小変換は、取り出した部分や連結した部分からなる自身の引数を処理します。
+この実行時拡張でも、照合済みの大小変換の引数の外側にある部分選択は未対応です。
+`Option Explicit` は任意です。
 
 ```vb
 Public Function RegionCode(ByVal raw As String) As String
@@ -249,9 +251,9 @@ vba run AccountKey.bas --entry AccountKey --args '["  AbC-07  "]'
 
 `LCase$` は ASCII の `A` から `Z` を変換し、他の ASCII 単位はそのまま返します。
 引数の UTF-16 単位に非 ASCII があれば呼び出し位置で未対応になります。
-結果の String は独立した値です。`LCase$` の実引数では `Left$` や `Right$` の
-許可を継承せず、内側の `UCase$` は独立してそれらを許可できます。
-静的チェックと Basic 実行は従来どおりです。
+結果の String は独立した値です。[MixedRoute の例](internal/compile/testdata/mixed-route.bas)
+では `LCase$(Left$(code, 2))` と `UCase$(Right$(code, 3))` を使い、
+`"  Jp-042-b7X  "` から `"jp-B7X"` を得ます。静的チェックと Basic 実行は従来どおりです。
 
 限定された[named Stringリテラルの例](internal/compile/testdata/named-string-literal.bas)では、
 通常の括弧なしStringリテラル一つとpure Long裸名一つを、両方namedで同moduleの一意な

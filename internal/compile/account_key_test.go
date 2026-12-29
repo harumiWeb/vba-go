@@ -42,6 +42,9 @@ func TestAccountKeyRuntimeStringExpressions(t *testing.T) {
 		{"mixed case directions", strings.Replace(text, sourceRHS, "LCase$(raw) & UCase$(raw)", 1), "AccountKey", "Ab", "abAB", 32},
 		{"non-ASCII outside case operand", strings.Replace(text, sourceRHS, "LCase$(raw) & \"東\"", 1), "AccountKey", "Ab", "ab東", 27},
 		{"inner UCase grants selection", strings.Replace(text, sourceRHS, "LCase$(UCase$(Right$(raw, 1)))", 1), "AccountKey", "Ab", "b", 16},
+		{"lowercase prefix", strings.Replace(text, "LCase$(Trim$(raw))", "LCase$(Left$(raw, 1))", 1), "AccountKey", "Ab", "acct:a", 47},
+		{"lowercase suffix", strings.Replace(text, "LCase$(Trim$(raw))", "LCase$(Right$(raw, 1))", 1), "AccountKey", "Ab", "acct:b", 47},
+		{"uppercase after lowercase suffix", strings.Replace(text, "LCase$(Trim$(raw))", "UCase$(LCase$(Right$(raw, 1)))", 1), "AccountKey", "Ab", "acct:B", 49},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := ExecuteStringRuntimeFunction(t.Context(), declaredStringInput(c.source), c.entry, c.input, c.ticks)
@@ -142,12 +145,10 @@ func TestAccountKeyCancellationWinsAtUnsupportedUnit(t *testing.T) {
 	}
 }
 
-func TestAccountKeyLowercaseDoesNotCarrySelectionPermission(t *testing.T) {
+func TestAccountKeyCasePermissionStaysInsideArgument(t *testing.T) {
 	text := readSubstringFixture(t, "account-key")
 	for _, rhs := range []string{
-		"LCase$(Left$(raw, 1))",
-		"LCase$(Right$(raw, 1))",
-		"UCase$(LCase$(Right$(raw, 1)))",
+		"LCase$(raw) & Right$(raw, 1)",
 		"LCase$(raw) & UCase$(Left$(raw, 1)) & Right$(raw, 1)",
 	} {
 		t.Run(rhs, func(t *testing.T) {

@@ -476,7 +476,7 @@ func declaredStringOperandFills(src source.Snapshot, raw *syntax.Expression, lo,
 	return strings.Trim(text[lo:start], " \t") == "" && strings.Trim(text[end:hi], " \t") == ""
 }
 
-func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked *checkedExpression, value *boundValue, lo, hi int, withinUppercase, withinSubstring bool) bool {
+func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked *checkedExpression, value *boundValue, lo, hi int, withinCaseArgument, withinSubstring bool) bool {
 	if raw == nil || checked == nil || checked.kind != raw.Kind || checked.site != raw.Site || checked.operator != raw.Operator ||
 		checked.typ != "String" || checked.result != (boundID{}) || checked.stringComparison != "" || checked.operandType != "" ||
 		checked.call != nil || checked.array != nil || checked.arrayBound != nil || checked.operand != nil ||
@@ -522,7 +522,7 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 			return false
 		}
 		if value != nil && bound.group == nil ||
-			!p.matchesExpression(raw.Left, head.left, bound.group, start+1, end-1, withinUppercase, withinSubstring) {
+			!p.matchesExpression(raw.Left, head.left, bound.group, start+1, end-1, withinCaseArgument, withinSubstring) {
 			return false
 		}
 		head.left, bound.group = nil, nil
@@ -544,7 +544,7 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 			}
 			left, right = &b.left, &b.right
 		}
-		if !p.matchesExpression(raw.Left, head.left, left, start, opStart, withinUppercase, withinSubstring) || !p.matchesExpression(raw.Right, head.right, right, opEnd, end, withinUppercase, withinSubstring) {
+		if !p.matchesExpression(raw.Left, head.left, left, start, opStart, withinCaseArgument, withinSubstring) || !p.matchesExpression(raw.Right, head.right, right, opEnd, end, withinCaseArgument, withinSubstring) {
 			return false
 		}
 		head.left, head.right, bound.binary = nil, nil, nil
@@ -559,11 +559,12 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 		if !ok || head.intrinsic != def.ID {
 			return false
 		}
-		substringCall := p.runtime && withinUppercase && (def.ID == intrinsic.LeftString || def.ID == intrinsic.RightString)
+		caseCall := isASCIICaseIntrinsic(def.ID)
+		substringCall := p.runtime && withinCaseArgument && (def.ID == intrinsic.LeftString || def.ID == intrinsic.RightString)
 		arity := 1
 		if substringCall {
 			arity = 2
-		} else if def.ID != intrinsic.TrimString && !isASCIICaseIntrinsic(def.ID) {
+		} else if def.ID != intrinsic.TrimString && !caseCall {
 			return false
 		}
 		if len(call.Arguments) != arity || len(head.arguments) != arity {
@@ -582,9 +583,9 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 		}
 		child := expressionForStringCallArgument(arg)
 		_, nameEnd := call.Name.Span.Bounds()
-		// Only a source-verified UCase$ actual can open the runtime extension.
+		// A verified ASCII case call opens the runtime extension for its String argument.
 		// The context is passed to its child, never to a sibling or another assignment.
-		verifiedArguments := p.runtime && (withinUppercase || isASCIICaseIntrinsic(def.ID) || strictSource) &&
+		verifiedArguments := p.runtime && (withinCaseArgument || caseCall || strictSource) &&
 			p.matchesStringCallSource(raw)
 		if (substringCall || strictSource || def.ID == intrinsic.LCaseString) && !verifiedArguments {
 			return false
@@ -593,8 +594,7 @@ func (p *declaredStringScope) matchesExpression(raw *syntax.Expression, checked 
 			return false
 		}
 		if child.Site != arg.Value || !p.matchesExpression(child, head.arguments[0], declaredStringOperand(operands, 0),
-			nameEnd+1, end-1, verifiedArguments && def.ID != intrinsic.LCaseString &&
-				(withinUppercase || def.ID == intrinsic.UCaseString), substringCall || withinSubstring) {
+			nameEnd+1, end-1, verifiedArguments && (withinCaseArgument || caseCall), substringCall || withinSubstring) {
 			return false
 		}
 		head.intrinsic, head.arguments = intrinsic.Invalid, nil
