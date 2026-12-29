@@ -506,18 +506,32 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		} else if subtotalEntry != nil {
 			span = subtotalEntry.Span
 		}
-		return &boundModule{source: module.Source, coverage: boundCoverage{
-			gaps: slices.Clone(r.Gaps), violations: slices.Clone(r.Violations), holes: []source.Span{span},
-		}}
+		return incompleteBoundAt(module.Source, r, span)
 	}
-	m := assembleBoundModule(module, r, symbols, project...)
+	m := assembleBoundModule(module, r, symbols, subtotalEntry, project...)
 	if variantEntry != nil && (len(m.procedures) != 1 || !validAssembledVariantEntry(m)) {
 		m.coverage.holes = append(m.coverage.holes, variantEntry.Span)
 	}
 	return m
 }
 
-func assembleBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, project ...syntax.Module) *boundModule {
+func incompleteBoundAt(src source.Snapshot, r *Result, span source.Span) *boundModule {
+	return &boundModule{source: src, coverage: boundCoverage{
+		gaps: slices.Clone(r.Gaps), violations: slices.Clone(r.Violations), holes: []source.Span{span},
+	}}
+}
+
+// verifiedSubtotal is the exact item checked by buildBoundModule in this call.
+func assembleBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, verifiedSubtotal *syntax.Item, project ...syntax.Module) *boundModule {
+	// A damaged syntax inventory and a missing marker can both conceal a
+	// subtotal from declaration recognition. Stop before retaining evidence
+	// or descending into any checked operand.
+	for i := range module.Items {
+		proc := &module.Items[i]
+		if proc != verifiedSubtotal && mixedVariantFormals(*proc) {
+			return incompleteBoundAt(module.Source, r, proc.Span)
+		}
+	}
 	m := &boundModule{
 		source:    module.Source,
 		original:  retainBoundSourceEvidence(module, r),
@@ -583,7 +597,8 @@ func assembleBoundModule(module syntax.Module, r *Result, symbols map[boundID]bo
 	}
 	// The second result marks a successful single String result concat.
 	bindValue := func(owner *boundProcedure, proc, item *syntax.Item, a *ValueAssignment, arithmetic *resultArithmeticSource) (*boundAssignment, bool) {
-		if hasDoubleFormals(*proc) && !mixedVariantFormals(*proc) && (doubleEntry == nil || doubleEntry.Span != proc.Span || !matchesDoubleAssignment(*doubleEntry, *item, a, nil)) {
+		if hasDoubleFormals(*proc) && proc != verifiedSubtotal &&
+			(doubleEntry == nil || doubleEntry.Span != proc.Span || !matchesDoubleAssignment(*doubleEntry, *item, a, nil)) {
 			return nil, false
 		}
 		if m.original != nil {
@@ -949,7 +964,8 @@ func assembleBoundModule(module syntax.Module, r *Result, symbols map[boundID]bo
 		}
 		return out
 	}
-	for _, proc := range module.Items {
+	for i := range module.Items {
+		proc := &module.Items[i]
 		if proc.Kind != syntax.Sub && proc.Kind != syntax.Function {
 			if proc.Kind != syntax.Explicit && proc.Kind != syntax.ModuleVariable {
 				m.coverage.holes = append(m.coverage.holes, proc.Span)
@@ -971,7 +987,7 @@ func assembleBoundModule(module syntax.Module, r *Result, symbols map[boundID]bo
 		stringChains = nil
 		mixedNamed = nil
 		cases = nil
-		p.operations = assemble(&p, &proc, proc.Body, syntax.Unknown, nil, nil, 0)
+		p.operations = assemble(&p, proc, proc.Body, syntax.Unknown, nil, nil, 0)
 		p.longLocals = longLocals
 		p.stringChains = stringChains
 		p.mixedNamed = mixedNamed

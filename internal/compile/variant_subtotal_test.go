@@ -50,7 +50,7 @@ func TestVariantSubtotalRejectsCorrelatedProducerErrors(t *testing.T) {
 			}
 			// Bypass the construction gate and inspect the actual result of
 			// passing the faulty producer output into the common assembler.
-			m = assembleBoundModule(raw, &r, symbols)
+			m = assembleBoundModule(raw, &r, symbols, nil)
 			if !m.coverage.complete() {
 				t.Fatalf("fixture did not construct a plausible Bound: %+v", m.coverage)
 			}

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/harumiWeb/vba-go/internal/intrinsic"
+	"github.com/harumiWeb/vba-go/internal/source"
 	"github.com/harumiWeb/vba-go/internal/syntax"
 )
 
@@ -89,7 +90,8 @@ func TestVariantTotalResultAndClosedSource(t *testing.T) {
 func TestVariantTotalRejectsCorrelatedLocalAndRate(t *testing.T) {
 	for _, useRate := range []bool{true, false} {
 		r := subtotalChecked(t, totalSource)
-		symbols := r.ir.symbols
+		m := r.ir
+		symbols := m.symbols
 		r.ir = nil
 		raw := r.sourceModule
 		proc := raw.Items[1]
@@ -104,18 +106,18 @@ func TestVariantTotalRejectsCorrelatedLocalAndRate(t *testing.T) {
 		if m := buildBoundModule(raw, &r, symbols); m.coverage.complete() || m.original != nil {
 			t.Fatal("incorrect checker fact reached assembly")
 		}
-		m := assembleBoundModule(raw, &r, symbols)
-		if !m.coverage.complete() {
-			t.Fatalf("fixture did not construct a plausible Bound: %+v", m.coverage)
+		// Mutate the already assembled operand as well. Both representations
+		// now agree on the same incorrect declaration at the original site.
+		a := m.procedures[0].operations[0].assignment
+		if a.association != &r.ValueAssignments[0] {
+			t.Fatal("fixture lost its live checked association")
 		}
-		binary := m.procedures[0].operations[0].assignment.value.arguments[0].binary
-		value := binary.left
+		binary := a.value.arguments[0].binary
+		value := &binary.left
 		if !useRate {
-			value = binary.right
+			value = &binary.right
 		}
-		if value.declaration != wrong.id {
-			t.Fatal("the incorrect checked declaration did not propagate to Bound")
-		}
+		value.declaration = wrong.id
 		rejectVariantTotalPrepare(t, m)
 	}
 }
@@ -171,6 +173,86 @@ func TestVariantTotalRejectsRoundMutations(t *testing.T) {
 				t.Fatal("incorrect source or checked fact reached assembly")
 			}
 		})
+	}
+}
+
+func TestVariantTotalRequiresPreassemblySourceMatch(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		dropInventory, dropMark bool
+		cycle                   bool
+	}{
+		{name: "both-missing", dropInventory: true, dropMark: true},
+		{name: "both-missing-with-cycle", dropInventory: true, dropMark: true, cycle: true},
+		{name: "inventory-only", dropInventory: true},
+		{name: "marker-only", dropMark: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := subtotalChecked(t, totalSource)
+			symbols := r.ir.symbols
+			r.ir = nil
+			raw := r.sourceModule
+			raw.TokenInventoryComplete = !tc.dropInventory
+			r.sourceModule.TokenInventoryComplete = !tc.dropInventory
+			r.runtimeVariantSubtotal = !tc.dropMark
+			if tc.cycle {
+				sum := r.ValueAssignments[0].expression.arguments[0]
+				sum.left = sum
+			}
+			if !mixedVariantFormals(raw.Items[1]) {
+				t.Fatal("fixture lost its mixed formal types")
+			}
+			span := raw.Items[1].Span
+			if tc.dropInventory && !tc.dropMark {
+				// The existing declaration/marker disagreement has no
+				// recognized declaration to supply a location.
+				span = source.Span{}
+			}
+			requirePreassemblyHole(t, buildBoundModule(raw, &r, symbols), span)
+		})
+	}
+
+	t.Run("equal-text-other-snapshot", func(t *testing.T) {
+		r := subtotalChecked(t, totalSource)
+		other := subtotalChecked(t, totalSource)
+		if other.sourceModule.Source == r.sourceModule.Source {
+			t.Fatal("fixture must have distinct snapshots")
+		}
+		requirePreassemblyHole(t, buildBoundModule(other.sourceModule, &r, other.ir.symbols), other.sourceModule.Items[1].Span)
+	})
+}
+
+func TestVariantTotalPreassemblyMatchIsProcedureLocal(t *testing.T) {
+	r := subtotalChecked(t, totalSource)
+	raw, symbols := r.sourceModule, r.ir.symbols
+	if _, _, err := prepareCallableModule(r.ir, "TinyTotal"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := prepareLongFunction(r.ir, "TinyTotal"); err != nil {
+		t.Fatal(err)
+	}
+
+	// An equal syntax item on the same snapshot still has a different owner
+	// in the module's item list. Only the selected item may bypass the guard.
+	other := raw
+	other.Items = []syntax.Item{raw.Items[0], raw.Items[1]}
+	requirePreassemblyHole(t, assembleBoundModule(other, &r, symbols, &raw.Items[1]), other.Items[1].Span)
+
+	// The same authorization cannot cover a second procedure in the same list.
+	extra := raw
+	extra.Items = []syntax.Item{raw.Items[0], raw.Items[1], raw.Items[1]}
+	requirePreassemblyHole(t, assembleBoundModule(extra, &r, symbols, &extra.Items[1]), extra.Items[2].Span)
+
+	// A subsequent build must compute its own verification from live facts.
+	r.runtimeVariantSubtotal = false
+	requirePreassemblyHole(t, buildBoundModule(raw, &r, symbols), raw.Items[1].Span)
+}
+
+func requirePreassemblyHole(t *testing.T, m *boundModule, span source.Span) {
+	t.Helper()
+	if m.coverage.complete() || m.original != nil || len(m.procedures) != 0 ||
+		len(m.coverage.holes) != 1 || m.coverage.holes[0] != span {
+		t.Fatalf("expected rejection before retaining source or binding checked facts, got coverage %+v", m.coverage)
 	}
 }
 
