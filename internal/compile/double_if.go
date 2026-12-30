@@ -249,42 +249,156 @@ func (b doubleBody) matchesDoubleIfChecks(m *boundModule, original syntax.Module
 	return true
 }
 
-// Decide from immutable source text before general assembly may inspect any
-// checked tree. An absent or damaged admission site cannot turn a source
-// obligation into a legacy body, even if the normalized syntax was replaced.
+type doubleIfObligation uint8
+
+const (
+	doubleIfUndetermined doubleIfObligation = iota
+	doubleIfNotRequired
+	doubleIfRequired
+)
+
+type doubleIfSourceBasis uint8
+
+const (
+	doubleIfSourceMissing doubleIfSourceBasis = iota
+	doubleIfSourceExcluded
+	doubleIfProjectionFailed
+	doubleIfSourceProjected
+)
+
+type doubleIfSourceCheck struct {
+	snapshot   source.Snapshot
+	basis      doubleIfSourceBasis
+	obligation doubleIfObligation
+	projection syntax.Module
+	procedure  *syntax.Item
+	branch     *syntax.Item
+}
+
+// Only immutable source participates in this decision. Absence of a Double
+// type token rules out the profile without running the runtime projection.
+func inspectDoubleIfSource(src source.Snapshot) doubleIfSourceCheck {
+	if !src.IsValid() {
+		return doubleIfSourceCheck{}
+	}
+	if !strings.Contains(strings.ToLower(src.Text()), "double") {
+		return doubleIfSourceCheck{snapshot: src, basis: doubleIfSourceExcluded, obligation: doubleIfNotRequired}
+	}
+	module, proc, item := originalDoubleIf(src)
+	return inspectDoubleIfProjection(src, module, proc, item)
+}
+
+func inspectDoubleIfProjection(src source.Snapshot, module syntax.Module, proc, item *syntax.Item) doubleIfSourceCheck {
+	if !src.IsValid() {
+		return doubleIfSourceCheck{}
+	}
+	if module.Source != src {
+		return doubleIfSourceCheck{snapshot: src, basis: doubleIfProjectionFailed}
+	}
+	check := doubleIfSourceCheck{snapshot: src, basis: doubleIfSourceProjected, obligation: doubleIfNotRequired,
+		projection: module, procedure: proc, branch: item}
+	if item != nil {
+		check.obligation = doubleIfRequired
+	}
+	return check
+}
+
+type doubleIfSourcePair struct {
+	module, checked doubleIfSourceCheck
+}
+
+func inspectDoubleIfSources(module, checked source.Snapshot) doubleIfSourcePair {
+	live := inspectDoubleIfSource(module)
+	if module == checked {
+		return doubleIfSourcePair{live, live}
+	}
+	return doubleIfSourcePair{live, inspectDoubleIfSource(checked)}
+}
+
+func (p doubleIfSourcePair) obligation() doubleIfObligation {
+	if !p.module.snapshot.IsValid() || p.module.snapshot != p.checked.snapshot ||
+		p.module.obligation != p.checked.obligation {
+		return doubleIfUndetermined
+	}
+	return p.module.obligation
+}
+
+type doubleIfAssemblyRoute uint8
+
+const (
+	doubleIfRejectSource doubleIfAssemblyRoute = iota
+	doubleIfRejectPin
+	doubleIfRejectAdmission
+	doubleIfAssemble
+	doubleIfRejectConflict
+	doubleIfDelegate
+)
+
+func (p doubleIfSourcePair) route(runtime bool, pin source.Snapshot, site source.Span) doubleIfAssemblyRoute {
+	obligation := p.obligation()
+	if obligation != doubleIfRequired && obligation != doubleIfNotRequired {
+		return doubleIfRejectSource
+	}
+	pinned := pin.IsValid()
+	if pinned && pin != p.module.snapshot {
+		return doubleIfRejectPin
+	}
+	if obligation == doubleIfRequired {
+		if !runtime || !pinned || site != p.module.branch.Span {
+			return doubleIfRejectAdmission
+		}
+		return doubleIfAssemble
+	}
+	if site.HasLocation() || pinned && (!runtime || p.module.procedure == nil) {
+		return doubleIfRejectConflict
+	}
+	return doubleIfDelegate
+}
+
+type doubleIfAssemblyDecision struct {
+	sources doubleIfSourcePair
+	pinOnly doubleIfSourceCheck
+	route   doubleIfAssemblyRoute
+}
+
+func decideDoubleIfAssembly(module, checked source.Snapshot, runtime bool, pin source.Snapshot, site source.Span) doubleIfAssemblyDecision {
+	pair := inspectDoubleIfSources(module, checked)
+	decision := doubleIfAssemblyDecision{sources: pair, route: pair.route(runtime, pin, site)}
+	if !module.IsValid() && !checked.IsValid() && pin.IsValid() {
+		// The pin's text can be inspected, but it cannot restore either input.
+		decision.pinOnly = inspectDoubleIfSource(pin)
+	}
+	return decision
+}
+
+func (p doubleIfSourcePair) rejectionSpan(site source.Span) source.Span {
+	live := p.module
+	if live.branch != nil && live.branch.Span.Source() == live.snapshot {
+		return live.branch.Span
+	}
+	items := live.projection.Items
+	if live.snapshot != p.checked.snapshot && len(items) == 2 &&
+		items[0].Kind == syntax.Explicit && items[1].Kind == syntax.Function && items[1].Span.Source() == live.snapshot {
+		return items[1].Span
+	}
+	if site.Source() == live.snapshot {
+		return site
+	}
+	return source.Span{}
+}
+
+// Only proven absence of the source obligation permits general assembly.
 func guardDoubleIfAssembly(module syntax.Module, r *Result, symbols map[boundID]boundSymbol) *boundModule {
-	fixed := r.doubleEntrySnapshot
-	if !r.runtimeVariantSlice && !fixed.IsValid() && !r.doubleIfSite.HasLocation() {
+	decision := decideDoubleIfAssembly(module.Source, r.sourceModule.Source, r.runtimeVariantSlice, r.doubleEntrySnapshot, r.doubleIfSite)
+	switch decision.route {
+	case doubleIfDelegate:
 		return nil
+	case doubleIfAssemble:
+		live := decision.sources.module
+		return assembleDoubleIf(module, r, symbols, live.projection, live.procedure, live.branch)
+	default:
+		return incompleteBoundAt(module.Source, r, decision.sources.rejectionSpan(r.doubleIfSite))
 	}
-	if !module.Source.IsValid() && !r.sourceModule.Source.IsValid() ||
-		fixed.IsValid() && (fixed != module.Source || fixed != r.sourceModule.Source) {
-		return incompleteBoundAt(module.Source, r, r.doubleIfSite)
-	}
-	for i, src := range [2]source.Snapshot{module.Source, r.sourceModule.Source} {
-		if i == 1 && src == module.Source {
-			continue
-		}
-		// A Double type token is required. Avoid parsing unrelated runtime
-		// profiles again, using only immutable text for this shortcut.
-		if !src.IsValid() || !fixed.IsValid() && !strings.Contains(strings.ToLower(src.Text()), "double") {
-			continue
-		}
-		original, proc, item := originalDoubleIf(src)
-		if !original.Source.IsValid() {
-			return incompleteBoundAt(module.Source, r, r.doubleIfSite)
-		}
-		if item != nil {
-			if fixed != src {
-				return incompleteBoundAt(module.Source, r, item.Span)
-			}
-			return assembleDoubleIf(module, r, symbols, original, proc, item)
-		}
-	}
-	if r.doubleIfSite.HasLocation() {
-		return incompleteBoundAt(module.Source, r, r.doubleIfSite)
-	}
-	return nil
 }
 
 func assembleDoubleIf(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, original syntax.Module, proc, item *syntax.Item) *boundModule {
