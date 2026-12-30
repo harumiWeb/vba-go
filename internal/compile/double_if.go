@@ -560,6 +560,27 @@ func assembleDoubleIf(module syntax.Module, r *Result, symbols map[boundID]bound
 	return m
 }
 
+// Standalone location collection has no earlier preparation proof. Determine
+// the obligation from the source even when its admission markers are missing.
+func (m *boundModule) validateDoubleIfLocationSource(owner *boundProcedure) error {
+	switch inspectDoubleIfSource(m.source).obligation {
+	case doubleIfRequired:
+		valid, err := m.validateDoubleIf(owner, false)
+		if valid || err != nil {
+			return err
+		}
+	case doubleIfNotRequired:
+		original := m.original
+		hasRetainedIf := original != nil && (original.checks.doubleEntrySnapshot.IsValid() ||
+			original.checks.doubleIfSite.HasLocation() || original.doubleIfAssignments != nil ||
+			original.doubleIfCondition != nil)
+		if !m.doubleIfSnapshot.IsValid() && !m.doubleIfSite.HasLocation() && !hasRetainedIf {
+			return nil
+		}
+	}
+	return unsupported("Double If locations require matching original source evidence", owner.span)
+}
+
 func (m *boundModule) validateDoubleIf(owner *boundProcedure, isCallee bool) (bool, error) {
 	reject := unsupported("Double If does not match its checked source", m.doubleIfSite)
 	if isCallee || m.original == nil || len(m.procedures) != 1 || owner != &m.procedures[0] ||

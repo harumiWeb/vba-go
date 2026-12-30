@@ -505,6 +505,9 @@ func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Lo
 	if err != nil {
 		return nil, err
 	}
+	if err := m.validateDoubleIfLocationSource(proc); err != nil {
+		return nil, err
+	}
 	return procedureLocationsWithReads(m, proc, nil, doubleReads)
 }
 

@@ -168,6 +168,10 @@ func TestCappedChargePreparation(t *testing.T) {
 	if err != nil || owner != p || len(locations) != 4 || len(code) != 2 {
 		t.Fatalf("direct preparation: error=%v locations=%v", err, locations)
 	}
+	standalone, err := procedureLocations(m, p)
+	if err != nil || !reflect.DeepEqual(standalone, locations) {
+		t.Fatalf("standalone locations=%v, want %v: %v", standalone, locations, err)
+	}
 	procedures, entry, err := prepareCallableModule(m, "CappedCharge")
 	if err != nil || !reflect.DeepEqual(procedures[entry].Code, code) {
 		t.Fatalf("callable preparation: error=%v", err)
@@ -276,9 +280,49 @@ func TestCappedChargePreparationMutations(t *testing.T) {
 			p := &r.ir.procedures[0]
 			tc.edit(r.ir, p, p.operations[0].assignment, p.operations[1].branch)
 			requireDoublePreparationRejection(t, r.ir, "CappedCharge")
-			if slots, err := procedureLocations(r.ir, p); err == nil || slots != nil {
+			slots, err := procedureLocations(r.ir, p)
+			failure, ok := errors.AsType[*ExecutionError](err)
+			if slots != nil || !ok || failure.Code != ExecutionUnsupported {
 				t.Fatalf("standalone locations=%v error=%v", slots, err)
 			}
 		})
 	}
+}
+
+func TestCappedChargeStandaloneSourceObligation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*boundModule)
+	}{
+		{"no-admission-markers", func(m *boundModule) {
+			m.doubleIfSnapshot = source.Snapshot{}
+			m.doubleIfSite = source.Span{}
+			m.original.checks.doubleEntrySnapshot = source.Snapshot{}
+			m.original.checks.doubleIfSite = source.Span{}
+			m.original.doubleIfAssignments = nil
+			m.original.doubleIfCondition = nil
+		}},
+		{"missing-source", func(m *boundModule) {
+			m.source = source.Snapshot{}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := checkedCappedCharge(t)
+			tc.edit(r.ir)
+			locations, err := procedureLocations(r.ir, &r.ir.procedures[0])
+			failure, ok := errors.AsType[*ExecutionError](err)
+			if locations != nil || !ok || failure.Code != ExecutionUnsupported {
+				t.Fatalf("standalone locations=%v error=%v", locations, err)
+			}
+		})
+	}
+	t.Run("non-if-with-live-if-evidence", func(t *testing.T) {
+		r, m, p := checkRepeatNet(t)
+		m.original.doubleIfAssignments = r.ValueAssignments
+		locations, err := procedureLocations(m, p)
+		failure, ok := errors.AsType[*ExecutionError](err)
+		if locations != nil || !ok || failure.Code != ExecutionUnsupported {
+			t.Fatalf("standalone locations=%v error=%v", locations, err)
+		}
+	})
 }
