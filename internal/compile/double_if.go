@@ -2,6 +2,7 @@ package compile
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/harumiWeb/vba-go/internal/source"
@@ -137,10 +138,71 @@ func doubleIfScope(proc *syntax.Item) doubleBody {
 	return body
 }
 
+// Deep equality verifies the complete finite syntax shape against a fresh
+// projection. The coordinate checks then compare handles by Go value equality.
+func sameDoubleIfModule(actual, original syntax.Module) bool {
+	if actual.Source != original.Source ||
+		!slices.Equal(actual.StringDateTokens, original.StringDateTokens) ||
+		!slices.Equal(actual.MissingLetExpressions, original.MissingLetExpressions) ||
+		!slices.Equal(actual.NamedStringCandidates, original.NamedStringCandidates) ||
+		!reflect.DeepEqual(actual, original) {
+		return false
+	}
+	p, want := &actual.Items[1], &original.Items[1]
+	branch, wantBranch := &p.Body[0], &want.Body[0]
+	if !sameDoubleIfItemSites(actual.Items[0], original.Items[0]) ||
+		!sameDoubleIfItemSites(*p, *want) || !sameDoubleIfItemSites(*branch, *wantBranch) ||
+		!sameDoubleIfExpressionSites(branch.Condition, wantBranch.Condition) ||
+		!sameDoubleIfExpressionSites(branch.Condition.Left, wantBranch.Condition.Left) ||
+		!sameDoubleIfExpressionSites(branch.Condition.Right, wantBranch.Condition.Right) {
+		return false
+	}
+	for i, formal := range want.Parameters {
+		if !sameDoubleIfItemSites(p.Parameters[i], formal) {
+			return false
+		}
+	}
+	for i, stmt := range [2]syntax.Item{branch.Body[0], branch.Alternative[0]} {
+		expected := [2]syntax.Item{wantBranch.Body[0], wantBranch.Alternative[0]}[i]
+		if !sameDoubleIfItemSites(stmt, expected) || !sameDoubleIfExpressionSites(stmt.Arithmetic, expected.Arithmetic) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameDoubleIfItemSites(a, b syntax.Item) bool {
+	return a.Span == b.Span && a.Name == b.Name && a.Type == b.Type && a.Value == b.Value &&
+		a.Qualifier == b.Qualifier && a.Member == b.Member && a.Passing == b.Passing &&
+		a.Optional == b.Optional && a.ParamArray == b.ParamArray && a.ArrayBounds == b.ArrayBounds &&
+		a.Else == b.Else && a.End == b.End && a.ArrayAccessSpan == b.ArrayAccessSpan
+}
+
+// All callers already checked presence and shape against the finite projection.
+func sameDoubleIfExpressionSites(a, b *syntax.Expression) bool {
+	return a == nil && b == nil || a != nil && b != nil &&
+		a.Site == b.Site && a.Operator == b.Operator && a.Qualifier == b.Qualifier && a.Member == b.Member
+}
+
+func matchesDoubleIfSymbols(original syntax.Module, symbols map[boundID]boundSymbol) bool {
+	if len(symbols) != 4 {
+		return false
+	}
+	match := true
+	visitBoundDeclarations(original, func(want boundSymbol) {
+		match = match && sameBoundSymbol(symbols[want.id], want)
+	})
+	return match
+}
+
+func (b doubleBody) doubleIfRead(use syntax.Atom) declaredRead {
+	return declaredRead{use: use, declaration: b.scope.declaration(use), typ: "Double"}
+}
+
 // Checked trees are compared to a bounded shape with fresh, childless leaves.
 // This rejects a cyclic or surplus child without traversing it.
-func (b doubleBody) matchesDoubleIfChecks(m *boundModule, item *syntax.Item, r *Result) bool {
-	if !r.runtimeVariantSlice || r.doubleIfSite != item.Span || !m.coverage.complete() ||
+func (b doubleBody) matchesDoubleIfChecks(m *boundModule, original syntax.Module, item *syntax.Item, r *Result) bool {
+	if !r.runtimeVariantSlice || r.doubleEntrySnapshot != m.source || r.doubleIfSite != item.Span || !m.coverage.complete() ||
 		len(r.conditions) != 1 || len(r.ValueAssignments) != 2 || len(r.Assignments) != 0 ||
 		len(r.Calls) != 0 || len(r.Jumps) != 0 || len(r.labels) != 0 || len(r.exits) != 0 ||
 		len(r.loops) != 0 || len(r.dynamicRedims) != 0 || len(r.Gaps) != 0 || len(r.Violations) != 0 ||
@@ -148,15 +210,33 @@ func (b doubleBody) matchesDoubleIfChecks(m *boundModule, item *syntax.Item, r *
 		r.runtimeVariantSubtotal || r.runtimeVariantArrayEntry {
 		return false
 	}
-	c := item.Condition
-	leaf := func(use syntax.Atom) *checkedExpression {
-		return &checkedExpression{kind: syntax.NameExpression, site: use,
-			declaration: b.scope.declaration(use).name, typ: "Double"}
+	names := r.moduleNames
+	proc := original.Items[1]
+	entries := names.procedures[strings.ToLower(proc.Name.Text)]
+	if !names.complete || !names.explicit || len(names.procedures) != 1 ||
+		len(entries) != 1 || len(names.variables) != 0 ||
+		!slices.Equal(names.literalCandidates, original.NamedStringCandidates) ||
+		!slices.Equal(names.stringTokens, original.StringDateTokens) {
+		return false
 	}
-	want := checkedCondition{span: item.Span, conversion: &letConversion{"Boolean", "Boolean"},
-		value: checkedExpression{kind: c.Kind, site: c.Site, operator: c.Operator,
-			typ: "Boolean", operandType: "Double", left: leaf(c.Left.Site), right: leaf(c.Right.Site)}}
-	if !reflect.DeepEqual(r.conditions[0], want) {
+	catalog := original
+	catalog.Items = []syntax.Item{original.Items[0], entries[0]}
+	if !sameDoubleIfModule(catalog, original) {
+		return false
+	}
+	c := item.Condition
+	condition := r.conditions[0]
+	value := condition.value
+	if condition.span != item.Span || condition.singleCase != nil || condition.conversion == nil ||
+		*condition.conversion != (letConversion{"Boolean", "Boolean"}) ||
+		value.site != c.Site || value.operator != c.Operator ||
+		!b.doubleIfRead(c.Left.Site).matchesCheckedName(value.left, boundID{}) ||
+		!b.doubleIfRead(c.Right.Site).matchesCheckedName(value.right, boundID{}) {
+		return false
+	}
+	value.left, value.right = nil, nil
+	want := checkedExpression{kind: c.Kind, site: c.Site, operator: c.Operator, typ: "Boolean", operandType: "Double"}
+	if !reflect.DeepEqual(value, want) {
 		return false
 	}
 	for i, stmt := range [2]syntax.Item{item.Body[0], item.Alternative[0]} {
@@ -169,16 +249,53 @@ func (b doubleBody) matchesDoubleIfChecks(m *boundModule, item *syntax.Item, r *
 	return true
 }
 
-func assembleDoubleIf(module syntax.Module, r *Result, symbols map[boundID]boundSymbol) *boundModule {
-	original, proc, item := originalDoubleIf(module.Source)
-	reject := incompleteBoundAt(module.Source, r, r.doubleIfSite)
-	if item == nil || !reflect.DeepEqual(module, original) || !reflect.DeepEqual(r.sourceModule, original) {
+// Decide from immutable source text before general assembly may inspect any
+// checked tree. An absent or damaged admission site cannot turn a source
+// obligation into a legacy body, even if the normalized syntax was replaced.
+func guardDoubleIfAssembly(module syntax.Module, r *Result, symbols map[boundID]boundSymbol) *boundModule {
+	fixed := r.doubleEntrySnapshot
+	if !r.runtimeVariantSlice && !fixed.IsValid() && !r.doubleIfSite.HasLocation() {
+		return nil
+	}
+	if !module.Source.IsValid() && !r.sourceModule.Source.IsValid() ||
+		fixed.IsValid() && (fixed != module.Source || fixed != r.sourceModule.Source) {
+		return incompleteBoundAt(module.Source, r, r.doubleIfSite)
+	}
+	for i, src := range [2]source.Snapshot{module.Source, r.sourceModule.Source} {
+		if i == 1 && src == module.Source {
+			continue
+		}
+		// A Double type token is required. Avoid parsing unrelated runtime
+		// profiles again, using only immutable text for this shortcut.
+		if !src.IsValid() || !fixed.IsValid() && !strings.Contains(strings.ToLower(src.Text()), "double") {
+			continue
+		}
+		original, proc, item := originalDoubleIf(src)
+		if !original.Source.IsValid() {
+			return incompleteBoundAt(module.Source, r, r.doubleIfSite)
+		}
+		if item != nil {
+			if fixed != src {
+				return incompleteBoundAt(module.Source, r, item.Span)
+			}
+			return assembleDoubleIf(module, r, symbols, original, proc, item)
+		}
+	}
+	if r.doubleIfSite.HasLocation() {
+		return incompleteBoundAt(module.Source, r, r.doubleIfSite)
+	}
+	return nil
+}
+
+func assembleDoubleIf(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, original syntax.Module, proc, item *syntax.Item) *boundModule {
+	reject := incompleteBoundAt(module.Source, r, item.Span)
+	if !sameDoubleIfModule(module, original) || !sameDoubleIfModule(r.sourceModule, original) {
 		return reject
 	}
 	b := doubleIfScope(proc)
-	m := &boundModule{source: module.Source, symbols: symbols, doubleIfSite: item.Span,
+	m := &boundModule{source: module.Source, symbols: symbols, doubleIfSnapshot: original.Source, doubleIfSite: item.Span,
 		execution: boundExecutionSupport{state: boundExecutionNotImplemented}}
-	if !b.matchesSymbols(original, symbols) || !b.matchesDoubleIfChecks(m, item, r) {
+	if !matchesDoubleIfSymbols(original, symbols) || !b.matchesDoubleIfChecks(m, original, item, r) {
 		return reject
 	}
 
@@ -212,6 +329,8 @@ func assembleDoubleIf(module syntax.Module, r *Result, symbols map[boundID]bound
 	c.value.left, c.value.right = new(*c.value.left), new(*c.value.right)
 	m.original = retainBoundSourceEvidence(original, r)
 	m.original.checks.doubleIfSite = item.Span
+	m.original.checks.doubleEntrySnapshot = original.Source
+	m.original.checks.moduleNames = collectDeclarations(projectModule{attributesKnownEmpty: true}, original)
 	m.original.checks.conditions = []checkedCondition{c}
 	m.original.checks.ValueAssignments = facts
 	m.procedures = []boundProcedure{{
@@ -226,17 +345,17 @@ func assembleDoubleIf(module syntax.Module, r *Result, symbols map[boundID]bound
 func (m *boundModule) validateDoubleIf(owner *boundProcedure, isCallee bool) (bool, error) {
 	reject := unsupported("Double If does not match its checked source", m.doubleIfSite)
 	if isCallee || m.original == nil || len(m.procedures) != 1 || owner != &m.procedures[0] ||
-		m.doubleIfSite.Source() != m.source || len(m.byrefArguments) != 0 {
+		m.doubleIfSnapshot != m.source || m.doubleIfSite.Source() != m.source || len(m.byrefArguments) != 0 {
 		return false, reject
 	}
 	original, proc, item := originalDoubleIf(m.source)
-	if item == nil || item.Span != m.doubleIfSite || !reflect.DeepEqual(m.original.module, original) ||
-		!reflect.DeepEqual(m.original.checks.sourceModule, original) {
+	if item == nil || item.Span != m.doubleIfSite || !sameDoubleIfModule(m.original.module, original) ||
+		!sameDoubleIfModule(m.original.checks.sourceModule, original) {
 		return false, reject
 	}
 	b := doubleIfScope(proc)
 	r := &m.original.checks
-	if !b.matchesSymbols(original, m.symbols) || !b.matchesDoubleIfChecks(m, item, r) {
+	if !matchesDoubleIfSymbols(original, m.symbols) || !b.matchesDoubleIfChecks(m, original, item, r) {
 		return false, reject
 	}
 	expected := boundProcedure{
@@ -245,7 +364,9 @@ func (m *boundModule) validateDoubleIf(owner *boundProcedure, isCallee bool) (bo
 		parameters: []boundID{{proc.Parameters[0].Name.Span, boundParameterRole}, {proc.Parameters[1].Name.Span, boundParameterRole}},
 		operations: owner.operations,
 	}
-	if !reflect.DeepEqual(*owner, expected) || len(owner.operations) != 1 {
+	if owner.id != expected.id || owner.span != expected.span || owner.result != expected.result ||
+		owner.execution.span != expected.execution.span || !slices.Equal(owner.parameters, expected.parameters) ||
+		!reflect.DeepEqual(*owner, expected) || len(owner.operations) != 1 {
 		return false, reject
 	}
 	op := owner.operations[0]
@@ -255,24 +376,28 @@ func (m *boundModule) validateDoubleIf(owner *boundProcedure, isCallee bool) (bo
 		return false, reject
 	}
 
-	leaf := func(use syntax.Atom) boundValue {
-		return boundValue{site: use, typ: "Double", declaration: b.scope.declaration(use).id}
-	}
 	c := item.Condition
-	comparison := boundValue{site: c.Site, typ: "Boolean", binary: &boundBinary{
-		operator: c.Operator, left: leaf(c.Left.Site), right: leaf(c.Right.Site),
-		leftConversion: letConversion{"Double", "Double"}, rightConversion: letConversion{"Double", "Double"},
-	}}
-	want := boundIf{condition: comparison, contextType: "Boolean", conversion: &letConversion{"Boolean", "Boolean"},
-		elseSite: item.Else, endSite: item.End, then: branch.then, otherwise: branch.otherwise}
-	if !reflect.DeepEqual(*branch, want) {
+	condition := branch.condition
+	binary := condition.binary
+	double := letConversion{"Double", "Double"}
+	if condition.site != c.Site || binary == nil || binary.operator != c.Operator ||
+		binary.stringComparison != "" || binary.leftConversion != double || binary.rightConversion != double ||
+		!b.doubleIfRead(c.Left.Site).matchesBoundLeaf(binary.left) ||
+		!b.doubleIfRead(c.Right.Site).matchesBoundLeaf(binary.right) ||
+		branch.elseSite != item.Else || branch.endSite != item.End ||
+		branch.contextType != "Boolean" || branch.conversion == nil ||
+		*branch.conversion != (letConversion{"Boolean", "Boolean"}) {
+		return false, reject
+	}
+	condition.binary = nil
+	if !reflect.DeepEqual(condition, boundValue{site: c.Site, typ: "Boolean"}) {
 		return false, reject
 	}
 	for i, stmt := range [2]syntax.Item{item.Body[0], item.Alternative[0]} {
-		actual := [2]boundOperation{branch.then[0], branch.otherwise[0]}[i]
-		expected := boundOperation{span: stmt.Span,
-			assignment: b.destination(stmt.Name).bindLet(m, &r.ValueAssignments[i], leaf(stmt.Value))}
-		if !reflect.DeepEqual(actual, expected) {
+		op := [2]boundOperation{branch.then[0], branch.otherwise[0]}[i]
+		assignment := op.assignment
+		if assignment == nil || op != (boundOperation{span: stmt.Span, assignment: assignment}) ||
+			!b.scope.matchesAssignment(stmt, b.destination(stmt.Name), assignment.association, assignment) {
 			return false, reject
 		}
 	}

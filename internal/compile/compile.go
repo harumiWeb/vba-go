@@ -158,6 +158,7 @@ type Result struct {
 	labels                  []syntax.Atom
 	conditions              []checkedCondition
 	doubleIfSite            source.Span
+	doubleEntrySnapshot     source.Snapshot               // Fixed input of the runtime two-Double entry.
 	uncheckedCaseBodies     map[source.Span]*caseEvidence // Branch source witnesses when the selector condition was rejected.
 	loops                   []checkedFor
 	dynamicRedims           []checkedRedim
@@ -291,6 +292,9 @@ func checkWithBindings(input Input, module syntax.Module, bind func(*Result, syn
 	}
 	r := Result{sourceModule: module, stringLocalSites: stringLocalDirectSites(module), moduleNames: declarations,
 		qualifiedLong: bindVariable, runtimeVariantSlice: runtimeVariantSlice}
+	if runtimeVariantSlice && doubleEntrySource(module) != nil {
+		r.doubleEntrySnapshot = module.Source
+	}
 	for _, item := range module.Items {
 		if retainedModuleDeclaration(item, module.Source) {
 			r.unknownModuleNames = append(r.unknownModuleNames, item.Name)

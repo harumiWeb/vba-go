@@ -365,7 +365,8 @@ func validDoubleRawOperand(e *syntax.Expression) bool {
 }
 
 func (m *boundModule) validateDoubleEntry(proc *boundProcedure, isCallee bool) (bool, error) {
-	if m.doubleIfSite.HasLocation() || m.original != nil && m.original.checks.doubleIfSite.HasLocation() {
+	if m.doubleIfSnapshot.IsValid() || m.doubleIfSite.HasLocation() || m.original != nil &&
+		(m.original.checks.doubleEntrySnapshot.IsValid() || m.original.checks.doubleIfSite.HasLocation()) {
 		return m.validateDoubleIf(proc, isCallee)
 	}
 	var raw *syntax.Item
