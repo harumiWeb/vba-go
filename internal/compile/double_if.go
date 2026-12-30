@@ -36,7 +36,7 @@ func doubleIfSource(module syntax.Module, proc *syntax.Item) *syntax.Item {
 		local := proc.Body[0].Name.Text
 		if leftFormal == rightFormal ||
 			!strings.EqualFold(local, left.Text) && !strings.EqualFold(local, right.Text) ||
-			!doubleIfSelectsBoth(*proc, item) {
+			!doubleIfLocalArms(*proc, item, left, right) {
 			return nil
 		}
 	}
@@ -120,18 +120,6 @@ func doubleIfLocalPrefix(proc syntax.Item, headerEnd, branchStart int) bool {
 	return left && right
 }
 
-func doubleIfSelectsBoth(proc syntax.Item, item *syntax.Item) bool {
-	left, right := item.Condition.Left.Site.Text, item.Condition.Right.Site.Text
-	whenTrue := doubleResultRHS(proc, item.Body[0])
-	whenFalse := doubleResultRHS(proc, item.Alternative[0])
-	if !doubleIfName(whenTrue) || !doubleIfName(whenFalse) {
-		return false
-	}
-	a, b := whenTrue.Site.Text, whenFalse.Site.Text
-	return strings.EqualFold(a, left) && strings.EqualFold(b, right) ||
-		strings.EqualFold(a, right) && strings.EqualFold(b, left)
-}
-
 func doubleIfName(expr *syntax.Expression) bool {
 	return expr != nil && syntax.IsPlainIdentifier(expr.Site.Text) &&
 		reflect.DeepEqual(*expr, syntax.Expression{Kind: syntax.NameExpression, Site: expr.Site})
@@ -162,6 +150,43 @@ func doubleIfArmKind(proc syntax.Item, stmt syntax.Item) syntax.ExpressionKind {
 		return 0
 	}
 	return syntax.BinaryExpression
+}
+
+// Local If arms choose different compared names or each subtract the compared
+// pair. Each subtraction retains its own operand order.
+func doubleIfLocalArms(proc syntax.Item, item *syntax.Item, left, right syntax.Atom) bool {
+	whenTrue := doubleResultRHS(proc, item.Body[0])
+	whenFalse := doubleResultRHS(proc, item.Alternative[0])
+	thenKind := doubleIfLocalArmKind(proc.Span, whenTrue, item.Body[0].Value, left, right)
+	elseKind := doubleIfLocalArmKind(proc.Span, whenFalse, item.Alternative[0].Value, left, right)
+	return thenKind != 0 && thenKind == elseKind &&
+		(thenKind != syntax.NameExpression || !strings.EqualFold(whenTrue.Site.Text, whenFalse.Site.Text))
+}
+
+// Each arm is classified against the already identified comparison operands.
+// Subtractions keep their written order, independently of each other.
+func doubleIfLocalArmKind(proc source.Span, rhs *syntax.Expression, value, left, right syntax.Atom) syntax.ExpressionKind {
+	start, end := proc.Bounds()
+	if rhs == nil || rhs.Site != value || !longLocalToken(proc.Source(), rhs.Site, start, end) {
+		return 0
+	}
+	if doubleIfName(rhs) {
+		if strings.EqualFold(rhs.Site.Text, left.Text) || strings.EqualFold(rhs.Site.Text, right.Text) {
+			return syntax.NameExpression
+		}
+		return 0
+	}
+	if rhs.Kind != syntax.BinaryExpression || rhs.Operator.Text != "-" ||
+		!doubleIfName(rhs.Left) || !doubleIfName(rhs.Right) ||
+		!validDoubleRawOperand(rhs) {
+		return 0
+	}
+	a, b := rhs.Left.Site.Text, rhs.Right.Site.Text
+	if strings.EqualFold(a, left.Text) && strings.EqualFold(b, right.Text) ||
+		strings.EqualFold(a, right.Text) && strings.EqualFold(b, left.Text) {
+		return syntax.BinaryExpression
+	}
+	return 0
 }
 
 func checkDoubleIf(r *Result, proc syntax.Item, item *syntax.Item) {

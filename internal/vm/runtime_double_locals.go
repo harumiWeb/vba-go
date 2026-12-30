@@ -107,14 +107,36 @@ func validDoubleLocalIfFrame(p Procedure) bool {
 	}
 	then, otherwise := branch.Then[0], branch.Else[0]
 	if !validDoubleIfStore(then, result) || !validDoubleIfStore(otherwise, result) ||
-		len(then.Value) != 1 || len(otherwise.Value) != 1 ||
+		len(then.Value) != len(otherwise.Value) ||
 		!doubleIfSpanBefore(c[2].Span, then.Span) || !doubleIfSpanBefore(then.Span, otherwise.Span) ||
 		!doubleIfSpanContains(branch.Span, then.Span) || !doubleIfSpanContains(branch.Span, otherwise.Span) {
 		return false
 	}
-	t, f := then.Value[0], otherwise.Value[0]
-	return (t.Location == left && f.Location == right || t.Location == right && f.Location == left) &&
-		validDoubleIfLoad(t) && validDoubleIfLoad(f) && t.Span == then.ValueSpan && f.Span == otherwise.ValueSpan
+	switch len(then.Value) {
+	case 1:
+		t, f := then.Value[0], otherwise.Value[0]
+		return doubleIfSlotPair(t.Location, f.Location, left, right) &&
+			validDoubleIfLoad(t) && validDoubleIfLoad(f) && t.Span == then.ValueSpan && f.Span == otherwise.ValueSpan
+	case 5:
+		return validDoubleIfSubtractionArm(then, left, right) &&
+			validDoubleIfSubtractionArm(otherwise, left, right)
+	default:
+		return false
+	}
+}
+
+func doubleIfSlotPair(a, b, left, right Location) bool {
+	return a == left && b == right || a == right && b == left
+}
+
+func validDoubleIfSubtractionArm(in Instruction, left, right Location) bool {
+	first, second := in.Value[0], in.Value[2]
+	lo, hi := in.ValueSpan.Bounds()
+	start, _ := first.Span.Bounds()
+	_, end := second.Span.Bounds()
+	return lo == start && hi == end &&
+		doubleIfSlotPair(first.Location, second.Location, left, right) &&
+		validDoubleIfBinary(in.Value, in.ValueSpan, Subtract, "")
 }
 
 func validDoubleIfStore(in Instruction, slot Location) bool {
@@ -134,6 +156,7 @@ func validDoubleIfBinary(code []Instruction, enclosing source.Span, op Op, opera
 		reflect.DeepEqual(code[1], convert) && reflect.DeepEqual(code[3], convert) &&
 		reflect.DeepEqual(code[4], Instruction{Op: op, Operator: operator, Type: "Double", Span: site}) &&
 		doubleIfSpanContains(enclosing, left.Span) && doubleIfSpanContains(enclosing, right.Span) &&
+		doubleIfSpanContains(enclosing, site) &&
 		doubleIfSpanBefore(left.Span, site) && doubleIfSpanBefore(site, right.Span)
 }
 

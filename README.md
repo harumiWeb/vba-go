@@ -91,9 +91,10 @@ conditional compilation. Microsoft VBA behavior for these profiles is unverified
 The same runtime entry can declare one leading scalar Double local and assign
 it once before the terminal `If`. Use one `+`, `-` or `*` on bare parameter names
 for that store. A parameter may appear twice. Compare the stored local with one
-parameter using `>` in either order. Each arm assigns one of those two names to
-the result, and the arms must select different names. A failure in the local
-calculation occurs before the comparison.
+parameter using `>` in either order. The arms can assign different compared
+names to the result. They can also both assign a subtraction of the two compared
+names, with either operand order in each arm. A failure in the local calculation
+occurs before the comparison.
 
 ```vb
 Option Explicit

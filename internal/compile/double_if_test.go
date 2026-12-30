@@ -5,8 +5,10 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/harumiWeb/vba-go/internal/syntax"
 	"github.com/harumiWeb/vba-go/internal/vm"
 )
 
@@ -121,6 +123,93 @@ func TestCappedFeeDoubleIf(t *testing.T) {
 			}
 			t.Logf("Boolean=%t selected assignment=%v Double bits=%016x ticks=%d",
 				condition.Slots[program.Result].Boolean, failure.Span, math.Float64bits(got.Value.Double), got.Instructions)
+		})
+	}
+}
+
+func TestCappedFeeSameNameArms(t *testing.T) {
+	text := strings.Replace(cappedFeeFixture(t), "CappedFee = amount", "CappedFee = RaTe", 1)
+	input := doubleInput(text)
+	r, err := checkRuntime(input)
+	if err != nil || r.ir == nil || !r.ir.coverage.complete() || len(r.ir.procedures) != 1 ||
+		len(r.conditions) != 1 || len(r.ValueAssignments) != 2 {
+		t.Fatalf("check: error=%v gaps=%+v", err, r.Gaps)
+	}
+	proof := inspectDoubleIfSource(r.sourceModule.Source)
+	if proof.obligation != doubleIfRequired || proof.procedure == nil || proof.branch == nil {
+		t.Fatalf("original source obligation=%v", proof.obligation)
+	}
+	formals := proof.procedure.Parameters
+	m, owner := r.ir, &r.ir.procedures[0]
+	if len(owner.parameters) != 2 {
+		t.Fatalf("parameters=%v", owner.parameters)
+	}
+	scope := doubleIfScope(proof.procedure)
+	if !scope.matchesDoubleIfCondition(proof.branch, r.conditions[0]) {
+		t.Fatal("comparison does not match the original distinct parameters")
+	}
+	then, otherwise := proof.branch.Body[0].Value, proof.branch.Alternative[0].Value
+	if then.Span == otherwise.Span || then.Text != "rate" || otherwise.Text != "RaTe" {
+		t.Fatalf("expected distinct uses of rate, got %v and %v", then, otherwise)
+	}
+	for i, use := range [2]syntax.Atom{then, otherwise} {
+		fact := r.ValueAssignments[i]
+		read := declaredRead{use: use, declaration: subtotalDeclaration(formals[1], boundParameterRole), typ: "Double"}
+		if fact.Value != use || !read.matchesCheckedName(fact.expression, boundID{}) {
+			t.Fatalf("arm %d did not retain the use of rate", i)
+		}
+	}
+
+	procedures, entry, err := prepareCallableModule(m, "CappedFee")
+	if err != nil {
+		t.Fatal(err)
+	}
+	program := procedures[entry]
+	direct, directOwner, locations, err := prepareFunctionWithTargets(m, "CappedFee", nil, false)
+	if err != nil || directOwner != owner || !reflect.DeepEqual(program.Code, direct) {
+		t.Fatalf("direct=%v error=%v", direct, err)
+	}
+	standalone, err := procedureLocations(m, owner)
+	if err != nil || len(locations) != 3 || len(program.Slots) != 3 ||
+		len(program.Parameters) != 2 || !reflect.DeepEqual(standalone, locations) {
+		t.Fatalf("standalone=%v direct=%v slots=%v error=%v", standalone, locations, program.Slots, err)
+	}
+	seen := make(map[vm.Location]bool)
+	for i, id := range []boundID{owner.parameters[0], owner.parameters[1], owner.result} {
+		want := program.Result
+		if i < 2 {
+			want = program.Parameters[i]
+		}
+		loc, ok := locations[id]
+		if !ok || loc != want || loc >= 3 || seen[loc] || program.Slots[loc].Kind != vm.ValueKindDouble {
+			t.Fatalf("invalid location for %v: %d", id, loc)
+		}
+		seen[loc] = true
+	}
+
+	for _, tc := range []struct {
+		name string
+		a, b float64
+		bits uint64
+		arm  int
+	}{
+		{"then", 9, 0.125, 0x3fc0000000000000, 0},
+		{"else", 0.5, 1, 0x3ff0000000000000, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := doubleArguments(tc.a, tc.b)
+			got, err := ExecuteFunction(t.Context(), input, "CappedFee", args, 8, ExecutionCheckRuntime)
+			if err != nil || got.Value.Type != "Double" || got.Instructions != 8 || math.Float64bits(got.Value.Double) != tc.bits {
+				t.Fatalf("result=%+v bits=%016x error=%v", got, math.Float64bits(got.Value.Double), err)
+			}
+			got, err = ExecuteFunction(t.Context(), input, "CappedFee", args, 6, ExecutionCheckRuntime)
+			stop := requireMixedRouteFailure(t, got, err, ExecutionBudget)
+			stmt := [2]syntax.Item{proof.branch.Body[0], proof.branch.Alternative[0]}[tc.arm]
+			lo, hi := stop.Span.Bounds()
+			start, end := stmt.Span.Bounds()
+			if lo != start || hi != end {
+				t.Fatalf("selected arm [%d,%d), want [%d,%d)", lo, hi, start, end)
+			}
 		})
 	}
 }
