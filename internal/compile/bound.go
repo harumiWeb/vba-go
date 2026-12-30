@@ -498,24 +498,8 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	if guarded := guardDoubleIfAssembly(module, r, symbols); guarded != nil {
 		return guarded
 	}
-	// Incomplete checking already prevents preparation. For complete
-	// checks, establish the source obligation before walking checked operands.
-	if len(r.Gaps) == 0 && len(r.Violations) == 0 {
-		scope, known := requiredDeclaredStringScope(module, r)
-		if !known || !scope.matchesScope(r.declaredString) {
-			span := source.Span{}
-			if scope != nil {
-				span = scope.procedure
-			}
-			return incompleteBoundAt(module.Source, r, span)
-		}
-		if scope != nil {
-			proc, _ := declaredStringProcedure(module)
-			if !scope.matchesCheckedBody(proc, r) || scope.lowercaseSite.HasLocation() &&
-				scope.validateStorage(symbols, scope.names[strings.ToLower(proc.Name.Text)]) != nil {
-				return incompleteBoundAt(module.Source, r, scope.procedure)
-			}
-		}
+	if guarded := guardDeclaredStringAssembly(module, r, symbols); guarded != nil {
+		return guarded
 	}
 	variantEntry := variantArrayDeclaration(module)
 	subtotalEntry := variantSubtotalDeclaration(module)
@@ -540,6 +524,29 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	return m
 }
 
+func guardDeclaredStringAssembly(module syntax.Module, r *Result, symbols map[boundID]boundSymbol) *boundModule {
+	// Incomplete checking already prevents preparation. For complete
+	// checks, establish the source obligation before walking checked operands.
+	if len(r.Gaps) == 0 && len(r.Violations) == 0 {
+		scope, known := requiredDeclaredStringScope(module, r)
+		if !known || !scope.matchesScope(r.declaredString) {
+			span := source.Span{}
+			if scope != nil {
+				span = scope.procedure
+			}
+			return incompleteBoundAt(module.Source, r, span)
+		}
+		if scope != nil {
+			proc, _ := declaredStringProcedure(module)
+			if !scope.matchesCheckedBody(proc, r) ||
+				(scope.lowercaseSite.HasLocation() || scope.selectionSite.HasLocation()) && scope.validateStorage(symbols, scope.names[strings.ToLower(proc.Name.Text)]) != nil {
+				return incompleteBoundAt(module.Source, r, scope.procedure)
+			}
+		}
+	}
+	return nil
+}
+
 func incompleteBoundAt(src source.Snapshot, r *Result, span source.Span) *boundModule {
 	return &boundModule{source: src, coverage: boundCoverage{
 		gaps: slices.Clone(r.Gaps), violations: slices.Clone(r.Violations), holes: []source.Span{span},
@@ -549,6 +556,9 @@ func incompleteBoundAt(src source.Snapshot, r *Result, span source.Span) *boundM
 // verifiedSubtotal is the exact item checked by buildBoundModule in this call.
 func assembleBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, verifiedSubtotal *syntax.Item, project ...syntax.Module) *boundModule {
 	if guarded := guardDoubleIfAssembly(module, r, symbols); guarded != nil {
+		return guarded
+	}
+	if guarded := guardDeclaredStringAssembly(module, r, symbols); guarded != nil {
 		return guarded
 	}
 	return assembleNonDoubleIfModule(module, r, symbols, verifiedSubtotal, project...)

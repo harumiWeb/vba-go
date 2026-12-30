@@ -291,8 +291,9 @@ scanとcopyの費用はintrinsicごとに異なる場合があります。
 どちらも、対応する String 式に続けて、0 から 32767 までの符号なし ASCII 十進 Integer
 トークンを一つ位置指定します。`Left$` は先頭、`Right$` は末尾を UTF-16 単位で取り出します。
 各大小変換は、取り出した部分や連結した部分からなる自身の引数を処理します。
-この実行時拡張でも、照合済みの大小変換の引数の外側にある部分選択は未対応です。
-`Option Explicit` は任意です。
+同じ宣言済み String の実行プロファイルでは、大小変換の引数の外側でも部分選択ができます。
+第1引数には、必須の `ByVal String` 仮引数、または同じ関数で代入済みの String 局所変数の
+名前を単独で指定します。長さの指定は同じです。`Option Explicit` は任意です。
 
 ```vb
 Public Function RegionCode(ByVal raw As String) As String
@@ -308,6 +309,9 @@ vba run RegionCode.bas --entry RegionCode --args '["  jp-042  "]'
 [OrderTail の例](internal/compile/testdata/order-tail.bas)では `Right$` を使い、`"  po-7az  "` から
 `"7AZ"` を得ます。[RouteKey の例](internal/compile/testdata/route-key.bas)では先頭と末尾を
 組み合わせ、`"  jp-042-b7x  "` から `"JP-B7X"` を得ます。
+
+[RawRoute の例](internal/compile/testdata/raw-route.bas)では、代入済みの局所変数 `code` の
+先頭と末尾を取り出します。文字の大小を保ち、入力 `"  Jp-042-b7X  "` から `"Jp-b7X"` を返します。
 
 #### ASCII のアカウントキーを作る
 

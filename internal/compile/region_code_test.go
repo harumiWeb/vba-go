@@ -95,7 +95,7 @@ func TestRegionCodeRuntimeClosure(t *testing.T) {
 		{"mid", "Left$", "Mid$"},
 		{"side trim", "Trim$", "LTrim$"},
 		{"sibling uppercase", "UCase$(Left$(Trim$(raw), 2))", "UCase$(raw) & Left$(Trim$(raw), 2)"},
-		{"other statement", "    RegionCode = UCase$(Left$(Trim$(raw), 2))", "    Dim copy As String\n    copy = UCase$(raw)\n    RegionCode = Left$(copy, 2)"},
+		{"other statement cannot admit a computed operand", "    RegionCode = UCase$(Left$(Trim$(raw), 2))", "    Dim copy As String\n    copy = UCase$(raw)\n    RegionCode = Left$(Trim$(copy), 2)"},
 		{"grouped literal has no authority", "UCase$(Left$(Trim$(raw), 2))", "(\"a\") & Left$(Trim$(raw), 2)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -121,6 +121,12 @@ func TestRegionCodeRuntimeClosure(t *testing.T) {
 			t.Fatalf("ordinary explicit Left$ with %s: value=%+v error=%v", length, got, err)
 		}
 	}
+}
+
+func TestRegionCodeDeclaredSelectionAfterCaseStore(t *testing.T) {
+	text := strings.Replace(regionCode, "    RegionCode = UCase$(Left$(Trim$(raw), 2))",
+		"    Dim copy As String\n    copy = UCase$(raw)\n    RegionCode = Left$(copy, 2)", 1)
+	requireRouteBudgetEdges(t, text, "RegionCode", "  jp-042  ", "  ", 48, 121, 135)
 }
 
 func TestRegionCodeLowering(t *testing.T) {

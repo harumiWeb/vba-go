@@ -145,19 +145,26 @@ func TestAccountKeyCancellationWinsAtUnsupportedUnit(t *testing.T) {
 	}
 }
 
-func TestAccountKeyCasePermissionStaysInsideArgument(t *testing.T) {
+func TestAccountKeyDeclaredSelectionOutsideCase(t *testing.T) {
 	text := readSubstringFixture(t, "account-key")
-	for _, rhs := range []string{
-		"LCase$(raw) & Right$(raw, 1)",
-		"LCase$(raw) & UCase$(Left$(raw, 1)) & Right$(raw, 1)",
+	for _, tc := range []struct {
+		rhs, want string
+		ticks     uint64
+		resultEnd int
+	}{
+		{"LCase$(raw) & Right$(raw, 1)", "acct:abb", 67, 129},
+		{"LCase$(raw) & UCase$(Left$(raw, 1)) & Right$(raw, 1)", "acct:abAb", 88, 153},
+		{"LCase$(raw) & Right$(Trim$(raw), 1)", "", 0, 0},
+		{"LCase$(raw) & UCase$(Left$(raw, 1)) & Right$((raw), 1)", "", 0, 0},
 	} {
-		t.Run(rhs, func(t *testing.T) {
-			src := strings.Replace(text, "LCase$(Trim$(raw))", rhs, 1)
-			result, err := ExecuteStringRuntimeFunction(t.Context(), declaredStringInput(src), "AccountKey", "Ab", 100)
-			failure, ok := errors.AsType[*ExecutionError](err)
-			if !ok || failure.Code != ExecutionUnsupported || result != (ExecutionResult{}) {
-				t.Fatalf("result=%+v error=%v, want unsupported without payload", result, err)
+		t.Run(tc.rhs, func(t *testing.T) {
+			src := strings.Replace(text, "LCase$(Trim$(raw))", tc.rhs, 1)
+			if tc.ticks == 0 {
+				got, err := ExecuteStringRuntimeFunction(t.Context(), declaredStringInput(src), "AccountKey", "Ab", 100)
+				requireMixedRouteFailure(t, got, err, ExecutionUnsupported)
+				return
 			}
+			requireRouteBudgetEdges(t, src, "AccountKey", "Ab", tc.want, tc.ticks, 91, tc.resultEnd)
 		})
 	}
 }

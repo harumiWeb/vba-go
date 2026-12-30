@@ -331,8 +331,10 @@ Each selection takes a supported String expression and one positional unsigned
 ASCII decimal Integer token from 0 through 32767.
 `Left$` selects a prefix and `Right$` selects a suffix in UTF-16 units.
 Each case conversion processes its own resulting argument, including any
-concatenated pieces. In this runtime extension, a selection outside a verified
-case argument remains unsupported. `Option Explicit` is optional.
+concatenated pieces. In the same declared runtime profile, a selection outside
+these case arguments can take a single identifier for the required `ByVal String`
+parameter or a String local already assigned in the same function. The same
+length rule applies. `Option Explicit` is optional.
 
 ```vb
 Public Function RegionCode(ByVal raw As String) As String
@@ -349,6 +351,10 @@ The command prints `"JP"`. The
 turn `"  po-7az  "` into `"7AZ"`. The
 [RouteKey example](internal/compile/testdata/route-key.bas) combines both
 selections to turn `"  jp-042-b7x  "` into `"JP-B7X"`.
+
+The [RawRoute example](internal/compile/testdata/raw-route.bas) also selects a
+prefix and suffix from its assigned `code` local. It preserves their case and
+returns `"Jp-b7X"` for input `"  Jp-042-b7X  "`.
 
 #### Build an ASCII account key
 
