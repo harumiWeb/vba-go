@@ -53,15 +53,26 @@ Double expression. Integer-only operations use Integer arithmetic and can
 overflow. A mixed operation widens the completed Integer operand to Double.
 The CLI writes the Double result as a number.
 
-In this two-Double runtime entry, a straight-line function with no locals can
-use its own result name inside an arithmetic expression after an earlier
-assignment to the result. For example, assign `NetBalance = amount * rate`,
-then `NetBalance = amount - NetBalance`. With 9 and 0.125 the CLI prints
-`7.875`. Each assignment needs a Double expression. A result read requires
-a binary operator, and the body may contain only direct result assignments
-using names, Integer literals, grouping and the arithmetic operators above.
-This profile excludes calls (including `Round`), branches and conditional
-compilation. Microsoft VBA behavior for this profile is unverified.
+This two-Double runtime entry can use its own result name inside a binary
+arithmetic expression on the right-hand side of a later result assignment.
+The earlier result assignment must complete before the read. A straight-line
+body can start with scalar `Dim ... As Double` declarations. Each local
+requires a store before its first read and at least one later read.
+Each assignment takes a Double expression.
+
+```vb
+Option Explicit
+Public Function RepeatNet(ByVal amount As Double, ByVal rate As Double) As Double
+    Dim discount As Double
+    discount = amount * rate
+    RepeatNet = amount - discount
+    RepeatNet = RepeatNet - discount
+End Function
+```
+
+With 9 and 0.125 the CLI prints `6.75`. A body that reads the result
+excludes calls (including `Round`), branches and conditional compilation.
+Microsoft VBA behavior for this profile is unverified.
 
 An `Option Explicit` runtime entry can also use a single multiline
 `If` with `Else` and no locals. It compares its two distinct required scalar

@@ -47,13 +47,25 @@ Integer 同士の演算は Integer で行い、範囲を超えるとオーバー
 混在演算では、Integer 側の計算を終えてから Double に拡張します。
 CLI は Double の結果を数値として出力します。
 
-Double 引数が二つの実行入口では、局所変数のない直線的な関数で、先に代入した
-関数結果の値を後続の算術式から関数名で読み出せます。`NetBalance = amount * rate`
-に続けて `NetBalance = amount - NetBalance` と書くと、入力が 9 と 0.125 の場合、
-CLI は `7.875` を出力します。各代入の右辺には Double の式が必要で、結果名は
-二項演算の内側で使います。本体は名前、Integer リテラル、括弧、上記の算術演算を
-用いた関数結果への直接代入に限ります。`Round` を含む呼び出し、分岐、条件付き
-コンパイルは対象外です。この範囲の Microsoft VBA 実行挙動は未測定です。
+Double 引数が二つの実行入口では、関数結果への先行代入が完了すると、
+後続の結果代入の右辺にある二項演算から関数名で値を読み出せます。
+直線的な本体の先頭にはスカラーの `Dim ... As Double` 宣言を置けます。
+各局所変数には、読出しより前の代入と、その後の読出しが必要です。
+各代入の右辺には Double の式を使います。
+
+```vb
+Option Explicit
+Public Function RepeatNet(ByVal amount As Double, ByVal rate As Double) As Double
+    Dim discount As Double
+    discount = amount * rate
+    RepeatNet = amount - discount
+    RepeatNet = RepeatNet - discount
+End Function
+```
+
+入力が 9 と 0.125 の場合、CLI は `6.75` を出力します。関数結果を読み出す本体では
+`Round` を含む呼び出し、分岐、条件付きコンパイルは対象外です。
+この範囲の Microsoft VBA 実行結果は未確認です。
 
 局所変数のない `Option Explicit` の実行入口では、単一の複数行 `If` と
 `Else` も使えます。互いに異なる必須のスカラー `ByVal Double` 仮引数二つを

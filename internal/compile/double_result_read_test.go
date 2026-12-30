@@ -28,6 +28,7 @@ func TestNetBalanceDoubleResultRead(t *testing.T) {
 		bits              uint64
 	}{
 		{"fixed", "NetBalance", netBalanceSource, 12, 0x401f800000000000},
+		{"local", "NetBalance", strings.Replace(netBalanceSource, "    NetBalance = amount * rate", "    Dim fee As Double\n    fee = rate\n    NetBalance = amount * fee", 1), 14, 0x401f800000000000},
 		{"renamed-case-group-let-crlf", "BALANCE", renamed, 12, 0x401f800000000000},
 		{"two-occurrences", "NetBalance", strings.Replace(netBalanceSource, "End Function", "    NetBalance = NetBalance + NetBalance\nEnd Function", 1), 18, 0x402f800000000000},
 		{"overwritten-store", "NetBalance", strings.Replace(netBalanceSource, "    NetBalance = amount -", "    NetBalance = rate\n    NetBalance = amount -", 1), 14, 0x4021c00000000000},
@@ -102,7 +103,6 @@ func TestNetBalanceDoubleResultBoundaries(t *testing.T) {
 		{"call", "amount - NetBalance", "amount - NetBalance(amount, rate)"},
 		{"index", "amount - NetBalance", "amount - NetBalance(1)"},
 		{"qualified", "amount - NetBalance", "amount - Module1.NetBalance"},
-		{"local", "    NetBalance = amount * rate", "    Dim fee As Double\n    fee = rate\n    NetBalance = amount * fee"},
 		{"round-in-earlier-store", "amount * rate", "Round(amount * rate, 2)"},
 		{"round-in-read", "amount - NetBalance", "amount - Round(NetBalance, 2)"},
 		{"branch", "    NetBalance = amount - NetBalance", "    If amount > rate Then\n        NetBalance = amount - NetBalance\n    Else\n        NetBalance = rate\n    End If"},

@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"maps"
 	"reflect"
 	"strings"
 
@@ -109,13 +110,30 @@ func (b doubleBody) destination(use syntax.Atom) typedResultDestination {
 	return typedResultDestination{b.owner, b.scope.names[strings.ToLower(use.Text)], use}
 }
 
+func (b doubleBody) resultReadMode(item syntax.Item) resultReadMode {
+	if b.scope.flow.result && b.destination(item.Name).declaration.id.role == boundResultRole {
+		return doubleResultRoot
+	}
+	return doubleResultInitial
+}
+
+func (b doubleBody) assignmentScope() doubleSourceScope {
+	scope := b.scope
+	flow := *scope.flow
+	flow.read = make(map[boundID]bool)
+	scope.flow = &flow
+	return scope
+}
+
 func (b doubleBody) assignment(item syntax.Item, fact *ValueAssignment, bound *boundAssignment) bool {
 	dst := b.destination(item.Name)
-	if !b.scope.matchesAssignment(item, dst, fact, bound) {
+	scope := b.assignmentScope()
+	if !scope.matchesAssignment(item, dst, fact, bound) {
 		return false
 	}
-	// The entire RHS sees only earlier stores, including when its
-	// destination is one of its operands.
+	// The entire RHS sees only earlier stores. Publish its reads and store
+	// only after the assignment has matched.
+	maps.Copy(b.scope.flow.read, scope.flow.read)
 	if dst.declaration.id.role == boundLocalRole {
 		b.scope.flow.stored[dst.declaration.id] = true
 	} else {
@@ -163,7 +181,7 @@ func (b doubleBody) matchesSymbols(module syntax.Module, symbols map[boundID]bou
 	}
 	match := true
 	visitBoundDeclarations(module, func(expected boundSymbol) {
-		match = match && reflect.DeepEqual(symbols[expected.id], expected)
+		match = match && sameBoundSymbol(symbols[expected.id], expected)
 	})
 	return match
 }

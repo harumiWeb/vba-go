@@ -107,10 +107,7 @@ func checkDoubleEntryBody(r *Result, proc syntax.Item) {
 		stmt.Arithmetic = doubleAssignmentRHS(stmt)
 		mode := doubleEntryOperand
 		if body.scope.resultReads {
-			mode = doubleResultInitial
-			if body.scope.flow.result {
-				mode = doubleResultRoot
-			}
+			mode = body.resultReadMode(raw)
 		}
 		before := len(r.ValueAssignments)
 		checkArithmeticAssignment(r, proc, stmt, directStatementPosition{body.locals + i, i}, nil, mode)
@@ -204,7 +201,9 @@ func (s doubleSourceScope) matchesAssignment(stmt syntax.Item, dst typedResultDe
 		}
 		value = &actual.value
 	}
-	return s.expressionType(raw, fact.expression, value, start, end, stmt.Expression != nil, !s.resultReads) == "Double"
+	allowRound := !s.resultReads
+	s.resultReads = s.resultReads && dst.declaration.id.role == boundResultRole
+	return s.expressionType(raw, fact.expression, value, start, end, stmt.Expression != nil, allowRound) == "Double"
 }
 
 // doubleEntryPrecedence returns zero for operators outside the Double result

@@ -21,10 +21,10 @@ func doubleResultBody(module syntax.Module, proc *syntax.Item) doubleBody {
 		return doubleBody{}
 	}
 	body, invalid := strictDoubleBodySource(*proc)
-	if invalid != nil || body.locals != 0 {
+	if invalid != nil {
 		return doubleBody{}
 	}
-	for _, stmt := range proc.Body {
+	for _, stmt := range proc.Body[body.locals:] {
 		if rawLongResult(doubleAssignmentRHS(stmt), proc.Name.Text) {
 			body.scope.resultReads = true
 			return body
@@ -38,15 +38,11 @@ func (b doubleBody) matchesResultReadChecks(m *boundModule, original syntax.Modu
 		r.doubleIfSite.HasLocation() ||
 		r.sourceModule.Source != original.Source || !sameResultArithmeticEvidence(original, r.sourceModule) ||
 		len(r.Assignments)+len(r.Calls)+len(r.Jumps)+len(r.conditions)+len(r.exits)+len(r.loops)+len(r.dynamicRedims)+
-			len(r.Gaps)+len(r.Violations) != 0 || len(r.ValueAssignments) != len(b.scope.procedure.Body) ||
-		len(m.symbols) != 4 {
+			len(r.Gaps)+len(r.Violations)+len(r.labels)+len(r.selectorOrigins)+len(r.uncheckedCaseBodies)+len(r.mixedNamed) != 0 ||
+		len(r.ValueAssignments) != len(b.scope.procedure.Body)-b.locals {
 		return false
 	}
-	match := true
-	visitBoundDeclarations(original, func(expected boundSymbol) {
-		match = match && sameBoundSymbol(m.symbols[expected.id], expected)
-	})
-	return match
+	return b.matchesSymbols(original, m.symbols)
 }
 
 func (b doubleBody) resultReadProcedure() boundProcedure {
@@ -69,23 +65,27 @@ func assembleDoubleResultReads(module syntax.Module, r *Result, symbols map[boun
 		!body.matchesResultReadChecks(m, original, r) {
 		return incompleteBoundAt(module.Source, r, proc.Body[0].Span)
 	}
-	for i, stmt := range proc.Body {
+	statements := proc.Body[body.locals:]
+	modes := make([]resultReadMode, len(statements))
+	for i, stmt := range statements {
 		fact := &r.ValueAssignments[i]
+		modes[i] = body.resultReadMode(stmt)
 		if !body.destination(stmt.Name).matchesLet(m, fact, "Double") || !body.assignment(stmt, fact, nil) {
 			return incompleteBoundAt(module.Source, r, stmt.Span)
 		}
 	}
 
-	// Build only after every checked RHS has been checked in source order.
+	if !body.complete() {
+		return incompleteBoundAt(module.Source, r, proc.Span)
+	}
+
+	// Build only after every checked RHS has matched. The mode at each
+	// assignment records the result-store proof from before its RHS.
 	procedure := body.resultReadProcedure()
-	for i, stmt := range proc.Body {
+	for i, stmt := range statements {
 		fact := &r.ValueAssignments[i]
-		mode := doubleResultRoot
-		if i == 0 {
-			mode = doubleResultInitial
-		}
 		value, ok := makeBoundOperand(fact.expression, symbols, resultContext{
-			mode: mode, raw: doubleAssignmentRHS(stmt), doubleEntry: &body,
+			mode: modes[i], raw: doubleAssignmentRHS(stmt), doubleEntry: &body,
 		})
 		if !ok {
 			return incompleteBoundAt(module.Source, r, stmt.Span)
@@ -129,7 +129,8 @@ func (m *boundModule) validateDoubleResultReads(owner *boundProcedure, isCallee 
 		!body.matchesResultReadChecks(m, original, &m.original.checks) {
 		return nil, reject
 	}
-	if len(owner.operations) != len(proc.Body) || len(m.original.doubleResultAssignments) != len(proc.Body) {
+	statements := proc.Body[body.locals:]
+	if len(owner.operations) != len(statements) || len(m.original.doubleResultAssignments) != len(statements) {
 		return nil, reject
 	}
 	header := *owner
@@ -138,7 +139,7 @@ func (m *boundModule) validateDoubleResultReads(owner *boundProcedure, isCallee 
 		return nil, reject
 	}
 	reads := make(map[int]*boundAssignment)
-	for i, stmt := range proc.Body {
+	for i, stmt := range statements {
 		op := owner.operations[i]
 		live := &m.original.doubleResultAssignments[i]
 		fact := &m.original.checks.ValueAssignments[i]
@@ -146,13 +147,16 @@ func (m *boundModule) validateDoubleResultReads(owner *boundProcedure, isCallee 
 		if op.assignment == nil || op != (boundOperation{span: stmt.Span, assignment: op.assignment}) ||
 			op.assignment.association != live ||
 			!dst.matchesLet(m, fact, "Double") ||
-			!body.scope.matchesAssignment(stmt, dst, live, op.assignment) ||
+			!body.assignmentScope().matchesAssignment(stmt, dst, live, op.assignment) ||
 			!body.assignment(stmt, fact, nil) {
 			return nil, unsupported("Double assignment does not match its checked source", stmt.Span)
 		}
 		if rawLongResult(doubleAssignmentRHS(stmt), proc.Name.Text) {
 			reads[i] = op.assignment
 		}
+	}
+	if !body.complete() {
+		return nil, reject
 	}
 	return reads, nil
 }
