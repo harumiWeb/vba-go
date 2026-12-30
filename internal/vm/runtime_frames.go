@@ -63,8 +63,12 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 		}
 	}
 	extendedDouble := doubleEntry && len(procedure.Slots) > 3
-	if extendedDouble && (len(v.procedures) != 1 || !validDoubleLocalFrame(procedure)) {
-		return Value{}, unsupported("Double local frame requires straight-line stores and later reads", callSpan)
+	straightDouble := false
+	if extendedDouble {
+		straightDouble = validDoubleLocalFrame(procedure)
+		if len(v.procedures) != 1 || !straightDouble && !validDoubleLocalIfFrame(procedure) {
+			return Value{}, unsupported("Double local frame requires proved stores and later reads", callSpan)
+		}
 	}
 	parentSlots := v.slots
 	parentCells := v.cells
@@ -95,7 +99,7 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 	v.dynamicArrays = makeDynamicArrays(procedure.DynamicArrays)
 	v.cells = makeCells(frame)
 	v.depth = depth + 1
-	v.roundFrame = mixedEntry || extendedDouble || doubleEntry && len(frame) == 3 && len(procedure.Arrays) == 0 &&
+	v.roundFrame = mixedEntry || straightDouble || doubleEntry && len(frame) == 3 && len(procedure.Arrays) == 0 &&
 		len(procedure.DynamicArrays) == 0 && (len(procedure.ByRef) == 0 || len(procedure.ByRef) == 2)
 	v.result, v.hasResult, v.resultSpan = procedure.Result, true, source.Span{}
 	v.externalVariantFrame = externalEntry

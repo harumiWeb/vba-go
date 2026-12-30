@@ -77,7 +77,30 @@ End Function
 
 裸の名前と減算を片腕ずつにする形、同じ仮引数同士の減算、代入内の他の演算子、
 リテラル、括弧、連鎖式、呼び出し、関数結果の読み出し、追加の文、`ElseIf`、
-入れ子、条件付きコンパイルは対象外です。この範囲の Microsoft VBA 実行挙動は未測定です。
+入れ子、条件付きコンパイルは対象外です。これらの形の Microsoft VBA 実行挙動は未測定です。
+
+同じ実行入口で、終端の `If` の前にスカラー Double の局所変数を一つ宣言し、
+一度だけ代入できます。代入の右辺には裸の仮引数名二つと `+`、`-`、`*` の
+いずれか一つを使います。同じ仮引数名を二度使えます。格納済みの局所変数と
+仮引数一つを `>` で比較し、左右はどちらの順でも構いません。各腕は比較に
+使った名前の片方を関数結果に代入し、二つの腕は異なる名前を選びます。
+局所変数の計算が失敗した場合は比較に進みません。
+
+```vb
+Option Explicit
+Public Function CappedCharge(ByVal units As Double, ByVal cap As Double) As Double
+    Dim charge As Double
+    charge = units + units
+    If charge > cap Then
+        CappedCharge = cap
+    Else
+        CappedCharge = charge
+    End If
+End Function
+```
+
+9 と 12 を渡すと CLI は `12`、4 と 12 では `8` を出力します。等値では
+`Else` を実行します。この局所変数を使う形では両腕に裸の名前が必要です。
 
 `Option Explicit` のある標準モジュールの明示的な Public Function に、
 呼び出し元の Variant 配列と Long の添字を渡せます。仮引数はどちらも必須の

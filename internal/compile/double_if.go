@@ -13,10 +13,10 @@ import (
 // statement and expression boundaries. Checking the gaps also rules out
 // tokens (including conditional directives) omitted by normalization.
 func doubleIfSource(module syntax.Module, proc *syntax.Item) *syntax.Item {
-	if proc == nil || !uniquePairFormalNames(*proc) || len(proc.Body) != 1 {
+	if proc == nil || !uniquePairFormalNames(*proc) || (len(proc.Body) != 1 && len(proc.Body) != 3) {
 		return nil
 	}
-	item := &proc.Body[0]
+	item := &proc.Body[len(proc.Body)-1]
 	c := item.Condition
 	if item.Kind != syntax.BlockIf || item.ElseIf || len(item.Body) != 1 || len(item.Alternative) != 1 ||
 		c == nil || c.Kind != syntax.ComparisonExpression || c.Operator.Text != ">" ||
@@ -24,14 +24,21 @@ func doubleIfSource(module syntax.Module, proc *syntax.Item) *syntax.Item {
 		strings.EqualFold(c.Left.Site.Text, c.Right.Site.Text) {
 		return nil
 	}
-	for _, operand := range []*syntax.Expression{c.Left, c.Right} {
-		if _, ok := doubleFormal(*proc, operand.Site); !ok {
+	left, right := c.Left.Site, c.Right.Site
+	_, leftFormal := doubleFormal(*proc, left)
+	_, rightFormal := doubleFormal(*proc, right)
+	if len(proc.Body) == 1 {
+		thenKind := doubleIfArmKind(*proc, item.Body[0])
+		if !leftFormal || !rightFormal || thenKind == 0 || thenKind != doubleIfArmKind(*proc, item.Alternative[0]) {
 			return nil
 		}
-	}
-	thenKind := doubleIfArmKind(*proc, item.Body[0])
-	if thenKind == 0 || thenKind != doubleIfArmKind(*proc, item.Alternative[0]) {
-		return nil
+	} else {
+		local := proc.Body[0].Name.Text
+		if leftFormal == rightFormal ||
+			!strings.EqualFold(local, left.Text) && !strings.EqualFold(local, right.Text) ||
+			!doubleIfSelectsBoth(*proc, item) {
+			return nil
+		}
 	}
 
 	src := module.Source
@@ -44,8 +51,14 @@ func doubleIfSource(module syntax.Module, proc *syntax.Item) *syntax.Item {
 	if option.Source() != src || item.Span.Source() != src ||
 		to > start || headerEnd > lo || lo >= hi || hi > limit ||
 		!subtotalWords(text[from:to], "Option Explicit") ||
-		!variantTrivia(text[:from]) || !variantLineGap(text[to:start]) || !variantTrivia(text[limit:]) ||
-		!variantLineGap(text[headerEnd:lo]) {
+		!variantTrivia(text[:from]) || !variantLineGap(text[to:start]) || !variantTrivia(text[limit:]) {
+		return nil
+	}
+	if len(proc.Body) == 1 {
+		if !variantLineGap(text[headerEnd:lo]) {
+			return nil
+		}
+	} else if !doubleIfLocalPrefix(*proc, headerEnd, lo) {
 		return nil
 	}
 	tail := strings.LastIndexByte(text[:limit], '\n') + 1
@@ -53,7 +66,6 @@ func doubleIfSource(module syntax.Module, proc *syntax.Item) *syntax.Item {
 		return nil
 	}
 
-	left, right := c.Left.Site, c.Right.Site
 	cs, ce := c.Site.Span.Bounds()
 	ls, le := left.Span.Bounds()
 	rs, re := right.Span.Bounds()
@@ -80,6 +92,44 @@ func doubleIfSource(module syntax.Module, proc *syntax.Item) *syntax.Item {
 		return nil
 	}
 	return item
+}
+
+func doubleIfLocalPrefix(proc syntax.Item, headerEnd, branchStart int) bool {
+	local, store := proc.Body[0], proc.Body[1]
+	src := proc.Span.Source()
+	text := src.Text()
+	ds, de := local.Span.Bounds()
+	ss, se := store.Span.Bounds()
+	if local.Span.Source() != src || store.Span.Source() != src ||
+		ds < headerEnd || de <= ds || ss < de || se <= ss || branchStart < se ||
+		!variantLineGap(text[headerEnd:ds]) || !variantLineGap(text[de:ss]) || !variantLineGap(text[se:branchStart]) {
+		return false
+	}
+	b := newDoubleBody(proc)
+	if !b.addLocal(local) || !strings.EqualFold(store.Name.Text, local.Name.Text) {
+		return false
+	}
+	rhs := doubleAssignmentRHS(store)
+	if rhs == nil || rhs.Site != store.Value || rhs.Kind != syntax.BinaryExpression ||
+		doubleEntryPrecedence(rhs.Operator.Text) == 0 ||
+		!doubleIfName(rhs.Left) || !doubleIfName(rhs.Right) || !validDoubleRawOperand(rhs) {
+		return false
+	}
+	_, left := doubleFormal(proc, rhs.Left.Site)
+	_, right := doubleFormal(proc, rhs.Right.Site)
+	return left && right
+}
+
+func doubleIfSelectsBoth(proc syntax.Item, item *syntax.Item) bool {
+	left, right := item.Condition.Left.Site.Text, item.Condition.Right.Site.Text
+	whenTrue := doubleResultRHS(proc, item.Body[0])
+	whenFalse := doubleResultRHS(proc, item.Alternative[0])
+	if !doubleIfName(whenTrue) || !doubleIfName(whenFalse) {
+		return false
+	}
+	a, b := whenTrue.Site.Text, whenFalse.Site.Text
+	return strings.EqualFold(a, left) && strings.EqualFold(b, right) ||
+		strings.EqualFold(a, right) && strings.EqualFold(b, left)
 }
 
 func doubleIfName(expr *syntax.Expression) bool {
@@ -115,6 +165,16 @@ func doubleIfArmKind(proc syntax.Item, stmt syntax.Item) syntax.ExpressionKind {
 }
 
 func checkDoubleIf(r *Result, proc syntax.Item, item *syntax.Item) {
+	if len(proc.Body) == 3 {
+		store := proc.Body[1]
+		store.Arithmetic = doubleAssignmentRHS(store)
+		before := len(r.ValueAssignments)
+		checkArithmeticAssignment(r, proc, store, directStatementPosition{1, 0}, nil, doubleEntryOperand)
+		if len(r.ValueAssignments) != before+1 ||
+			!doubleIfScope(&proc).assignment(proc.Body[1], &r.ValueAssignments[before], nil) {
+			return
+		}
+	}
 	c := item.Condition
 	left := checkArithmeticIn(r, proc, *item, c.Left, doubleEntryOperand)
 	right := checkArithmeticIn(r, proc, *item, c.Right, doubleEntryOperand)
@@ -149,14 +209,11 @@ func originalDoubleIf(src source.Snapshot) (syntax.Module, *syntax.Item, *syntax
 }
 
 func doubleIfScope(proc *syntax.Item) doubleBody {
-	body := doubleBody{
-		owner: boundID{proc.Name.Span, boundProcedureRole},
-		scope: doubleSourceScope{procedure: *proc, names: make(map[string]longLocalDeclaration, 3)},
+	body := newDoubleBody(*proc)
+	if len(proc.Body) == 3 {
+		// The independent source projection has already checked this declaration.
+		body.addLocal(proc.Body[0])
 	}
-	for _, p := range proc.Parameters {
-		body.scope.names[strings.ToLower(p.Name.Text)] = subtotalDeclaration(p, boundParameterRole)
-	}
-	body.scope.names[strings.ToLower(proc.Name.Text)] = subtotalDeclaration(*proc, boundResultRole)
 	return body
 }
 
@@ -171,7 +228,8 @@ func sameDoubleIfModule(actual, original syntax.Module) bool {
 		return false
 	}
 	p, want := &actual.Items[1], &original.Items[1]
-	branch, wantBranch := &p.Body[0], &want.Body[0]
+	last := len(want.Body) - 1
+	branch, wantBranch := &p.Body[last], &want.Body[last]
 	if !sameDoubleIfItemSites(actual.Items[0], original.Items[0]) ||
 		!sameDoubleIfItemSites(*p, *want) || !sameDoubleIfItemSites(*branch, *wantBranch) ||
 		!sameDoubleIfExpressionSites(branch.Condition, wantBranch.Condition) {
@@ -179,6 +237,12 @@ func sameDoubleIfModule(actual, original syntax.Module) bool {
 	}
 	for i, formal := range want.Parameters {
 		if !sameDoubleIfItemSites(p.Parameters[i], formal) {
+			return false
+		}
+	}
+	for i := range last {
+		stmt, expected := p.Body[i], want.Body[i]
+		if !sameDoubleIfItemSites(stmt, expected) || !sameDoubleIfExpressionSites(stmt.Arithmetic, expected.Arithmetic) {
 			return false
 		}
 	}
@@ -209,17 +273,6 @@ func sameDoubleIfExpressionSites(a, b *syntax.Expression) bool {
 		sameDoubleIfExpressionSites(a.Left, b.Left) && sameDoubleIfExpressionSites(a.Right, b.Right)
 }
 
-func matchesDoubleIfSymbols(original syntax.Module, symbols map[boundID]boundSymbol) bool {
-	if len(symbols) != 4 {
-		return false
-	}
-	match := true
-	visitBoundDeclarations(original, func(want boundSymbol) {
-		match = match && sameBoundSymbol(symbols[want.id], want)
-	})
-	return match
-}
-
 func (b doubleBody) doubleIfRead(use syntax.Atom) declaredRead {
 	return declaredRead{use: use, declaration: b.scope.declaration(use), typ: "Double"}
 }
@@ -228,7 +281,7 @@ func (b doubleBody) doubleIfRead(use syntax.Atom) declaredRead {
 // This rejects a cyclic or surplus child without traversing it.
 func (b doubleBody) matchesDoubleIfChecks(m *boundModule, original syntax.Module, item *syntax.Item, r *Result) bool {
 	if !r.runtimeVariantSlice || r.doubleEntrySnapshot != m.source || r.doubleIfSite != item.Span || !m.coverage.complete() ||
-		len(r.conditions) != 1 || len(r.ValueAssignments) != 2 || len(r.Assignments) != 0 ||
+		len(r.conditions) != 1 || len(r.ValueAssignments) != b.locals+2 || len(r.Assignments) != 0 ||
 		len(r.Calls) != 0 || len(r.Jumps) != 0 || len(r.labels) != 0 || len(r.exits) != 0 ||
 		len(r.loops) != 0 || len(r.dynamicRedims) != 0 || len(r.Gaps) != 0 || len(r.Violations) != 0 ||
 		len(r.selectorOrigins) != 0 || len(r.uncheckedCaseBodies) != 0 || len(r.mixedNamed) != 0 ||
@@ -249,13 +302,19 @@ func (b doubleBody) matchesDoubleIfChecks(m *boundModule, original syntax.Module
 	if !sameDoubleIfModule(catalog, original) {
 		return false
 	}
+	if b.locals == 1 {
+		stmt, fact := proc.Body[1], &r.ValueAssignments[0]
+		if !b.destination(stmt.Name).matchesLet(m, fact, "Double") || !b.assignment(stmt, fact, nil) {
+			return false
+		}
+	}
 	if !b.matchesDoubleIfCondition(item, r.conditions[0]) {
 		return false
 	}
 	for i, stmt := range [2]syntax.Item{item.Body[0], item.Alternative[0]} {
-		fact := &r.ValueAssignments[i]
+		fact := &r.ValueAssignments[b.locals+i]
 		dst := b.destination(stmt.Name)
-		if !dst.matchesLet(m, fact, "Double") || !b.scope.matchesAssignment(stmt, dst, fact, nil) {
+		if !dst.matchesLet(m, fact, "Double") || !b.assignmentScope().matchesAssignment(stmt, dst, fact, nil) {
 			return false
 		}
 	}
@@ -438,8 +497,29 @@ func assembleDoubleIf(module syntax.Module, r *Result, symbols map[boundID]bound
 	b := doubleIfScope(proc)
 	m := &boundModule{source: module.Source, symbols: symbols, doubleIfSnapshot: original.Source, doubleIfSite: item.Span,
 		execution: boundExecutionSupport{state: boundExecutionNotImplemented}}
-	if !matchesDoubleIfSymbols(original, symbols) || !b.matchesDoubleIfChecks(m, original, item, r) {
+	if !b.matchesSymbols(original, symbols) || !b.matchesDoubleIfChecks(m, original, item, r) {
 		return reject
+	}
+
+	facts := make([]ValueAssignment, b.locals+2)
+	bind := func(stmt syntax.Item, index int) *boundAssignment {
+		fact := &r.ValueAssignments[index]
+		value, ok := makeBoundOperand(fact.expression, symbols, resultContext{doubleEntry: &b})
+		if !ok {
+			return nil
+		}
+		facts[index] = *fact
+		facts[index].expression = freezeResultArithmeticExpression(fact.expression)
+		return b.destination(stmt.Name).bindLet(m, fact, value)
+	}
+	operations := make([]boundOperation, 0, b.locals+1)
+	if b.locals == 1 {
+		stmt := proc.Body[1]
+		assignment := bind(stmt, 0)
+		if assignment == nil {
+			return reject
+		}
+		operations = append(operations, boundOperation{span: stmt.Span, assignment: assignment})
 	}
 
 	c := r.conditions[0]
@@ -448,20 +528,11 @@ func assembleDoubleIf(module syntax.Module, r *Result, symbols map[boundID]bound
 		return reject
 	}
 	branch := &boundIf{condition: value, contextType: "Boolean", conversion: new(*c.conversion), elseSite: item.Else, endSite: item.End}
-	facts := make([]ValueAssignment, 2)
 	for i, stmt := range [2]syntax.Item{item.Body[0], item.Alternative[0]} {
-		fact := &r.ValueAssignments[i]
-		value, ok := makeBoundOperand(fact.expression, symbols, resultContext{doubleEntry: &b})
-		if !ok {
-			return reject
-		}
-		assignment := b.destination(stmt.Name).bindLet(m, fact, value)
+		assignment := bind(stmt, b.locals+i)
 		if assignment == nil {
 			return reject
 		}
-		facts[i] = *fact
-		// The checks above admit a name or one binary node with two names.
-		facts[i].expression = freezeResultArithmeticExpression(fact.expression)
 		op := boundOperation{span: stmt.Span, assignment: assignment}
 		if i == 0 {
 			branch.then = []boundOperation{op}
@@ -484,7 +555,7 @@ func assembleDoubleIf(module syntax.Module, r *Result, symbols map[boundID]bound
 		id: b.owner, span: proc.Span, result: b.destination(proc.Name).declaration.id,
 		execution:  boundExecutionSupport{state: boundExecutionNotImplemented, span: proc.Span},
 		parameters: []boundID{{proc.Parameters[0].Name.Span, boundParameterRole}, {proc.Parameters[1].Name.Span, boundParameterRole}},
-		operations: []boundOperation{{span: item.Span, branch: branch}},
+		operations: append(operations, boundOperation{span: item.Span, branch: branch}),
 	}}
 	return m
 }
@@ -502,9 +573,8 @@ func (m *boundModule) validateDoubleIf(owner *boundProcedure, isCallee bool) (bo
 	}
 	b := doubleIfScope(proc)
 	r := &m.original.checks
-	if len(m.original.doubleIfAssignments) != 2 || m.original.doubleIfCondition == nil ||
-		!b.matchesDoubleIfCondition(item, *m.original.doubleIfCondition) ||
-		!matchesDoubleIfSymbols(original, m.symbols) || !b.matchesDoubleIfChecks(m, original, item, r) {
+	if len(m.original.doubleIfAssignments) != b.locals+2 || m.original.doubleIfCondition == nil ||
+		!b.matchesSymbols(original, m.symbols) || !doubleIfScope(proc).matchesDoubleIfChecks(m, original, item, r) {
 		return false, reject
 	}
 	expected := boundProcedure{
@@ -515,10 +585,25 @@ func (m *boundModule) validateDoubleIf(owner *boundProcedure, isCallee bool) (bo
 	}
 	if owner.id != expected.id || owner.span != expected.span || owner.result != expected.result ||
 		owner.execution.span != expected.execution.span || !slices.Equal(owner.parameters, expected.parameters) ||
-		!reflect.DeepEqual(*owner, expected) || len(owner.operations) != 1 {
+		!reflect.DeepEqual(*owner, expected) || len(owner.operations) != b.locals+1 {
 		return false, reject
 	}
-	op := owner.operations[0]
+	match := func(stmt syntax.Item, op boundOperation, index int) bool {
+		assignment := op.assignment
+		live := &m.original.doubleIfAssignments[index]
+		return assignment != nil && op == (boundOperation{span: stmt.Span, assignment: assignment}) &&
+			assignment.association == live && b.destination(stmt.Name).matchesLet(m, live, "Double")
+	}
+	if b.locals == 1 {
+		stmt, store := proc.Body[1], owner.operations[0]
+		if !match(stmt, store, 0) || !b.assignment(stmt, store.assignment.association, store.assignment) {
+			return false, reject
+		}
+	}
+	if !b.matchesDoubleIfCondition(item, *m.original.doubleIfCondition) {
+		return false, reject
+	}
+	op := owner.operations[b.locals]
 	branch := op.branch
 	if branch == nil || op != (boundOperation{span: item.Span, branch: branch}) ||
 		len(branch.then) != 1 || len(branch.otherwise) != 1 {
@@ -544,10 +629,8 @@ func (m *boundModule) validateDoubleIf(owner *boundProcedure, isCallee bool) (bo
 	}
 	for i, stmt := range [2]syntax.Item{item.Body[0], item.Alternative[0]} {
 		op := [2]boundOperation{branch.then[0], branch.otherwise[0]}[i]
-		assignment := op.assignment
-		live := &m.original.doubleIfAssignments[i]
-		if assignment == nil || op != (boundOperation{span: stmt.Span, assignment: assignment}) ||
-			assignment.association != live || !b.scope.matchesAssignment(stmt, b.destination(stmt.Name), live, assignment) {
+		if !match(stmt, op, b.locals+i) ||
+			!b.assignmentScope().matchesAssignment(stmt, b.destination(stmt.Name), op.assignment.association, op.assignment) {
 			return false, reject
 		}
 	}

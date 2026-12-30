@@ -12,14 +12,8 @@ import (
 // in an explicit store followed by a read. A frame's zero-valued prototypes
 // are allocation details, not initialized operands in this profile.
 func validDoubleLocalFrame(p Procedure) bool {
-	if len(p.Arrays) != 0 || len(p.DynamicArrays) != 0 ||
-		(len(p.ByRef) != 0 && len(p.ByRef) != len(p.Parameters)) {
+	if !validDoubleLocalStorage(p) {
 		return false
-	}
-	for _, value := range p.Slots {
-		if !reflect.DeepEqual(value, Value{Kind: ValueKindDouble}) || math.Signbit(value.Double) {
-			return false
-		}
 	}
 	first, second := p.Parameters[0], p.Parameters[1]
 	stored := map[Location]bool{}
@@ -62,4 +56,96 @@ func validDoubleLocalFrame(p Procedure) bool {
 	}
 	locals := len(p.Slots) - 3
 	return result && !(resultRead && round) && len(stored) == locals && len(read) == locals
+}
+
+func validDoubleLocalStorage(p Procedure) bool {
+	if len(p.Arrays) != 0 || len(p.DynamicArrays) != 0 ||
+		(len(p.ByRef) != 0 && len(p.ByRef) != len(p.Parameters)) {
+		return false
+	}
+	for _, value := range p.Slots {
+		if !reflect.DeepEqual(value, Value{Kind: ValueKindDouble}) || math.Signbit(value.Double) {
+			return false
+		}
+	}
+	return true
+}
+
+// Prove the local store and both result arms independently of the compiler's
+// source proof. The store can load only parameters. The branch sees the store,
+// and neither arm can read the other arm's result or assign another slot.
+func validDoubleLocalIfFrame(p Procedure) bool {
+	if len(p.Slots) != 4 || len(p.Parameters) != 2 || len(p.Code) != 2 ||
+		!validDoubleLocalStorage(p) || slices.Contains(p.ByRef, true) {
+		return false
+	}
+	first, second, result := p.Parameters[0], p.Parameters[1], p.Result
+	store, branch := p.Code[0], p.Code[1]
+	local := store.Location
+	if first == second || first == result || second == result || local == result ||
+		local == first || local == second || p.Slots[first].Kind != ValueKindDouble ||
+		p.Slots[second].Kind != ValueKindDouble || p.Slots[result].Kind != ValueKindDouble ||
+		p.Slots[local].Kind != ValueKindDouble || !validDoubleIfStore(store, local) || len(store.Value) != 5 ||
+		!reflect.DeepEqual(branch, Instruction{Op: If, Span: branch.Span,
+			Condition: branch.Condition, Then: branch.Then, Else: branch.Else}) ||
+		len(branch.Condition) != 5 || len(branch.Then) != 1 || len(branch.Else) != 1 ||
+		!doubleIfSpanBefore(store.Span, branch.Span) {
+		return false
+	}
+	parameter := func(slot Location) bool { return slot == first || slot == second }
+	a, z := store.Value[0].Location, store.Value[2].Location
+	arith := store.Value[4].Op
+	if !parameter(a) || !parameter(z) || (arith != Add && arith != Subtract && arith != Multiply) ||
+		!validDoubleIfBinary(store.Value, store.ValueSpan, arith, "") {
+		return false
+	}
+	c := branch.Condition
+	left, right := c[0].Location, c[2].Location
+	if !(left == local && parameter(right) || right == local && parameter(left)) ||
+		!validDoubleIfBinary(c, branch.Span, Compare, ">") {
+		return false
+	}
+	then, otherwise := branch.Then[0], branch.Else[0]
+	if !validDoubleIfStore(then, result) || !validDoubleIfStore(otherwise, result) ||
+		len(then.Value) != 1 || len(otherwise.Value) != 1 ||
+		!doubleIfSpanBefore(c[2].Span, then.Span) || !doubleIfSpanBefore(then.Span, otherwise.Span) ||
+		!doubleIfSpanContains(branch.Span, then.Span) || !doubleIfSpanContains(branch.Span, otherwise.Span) {
+		return false
+	}
+	t, f := then.Value[0], otherwise.Value[0]
+	return (t.Location == left && f.Location == right || t.Location == right && f.Location == left) &&
+		validDoubleIfLoad(t) && validDoubleIfLoad(f) && t.Span == then.ValueSpan && f.Span == otherwise.ValueSpan
+}
+
+func validDoubleIfStore(in Instruction, slot Location) bool {
+	return doubleIfSpanContains(in.Span, in.ValueSpan) &&
+		reflect.DeepEqual(in, Instruction{Op: AssignDouble, Type: "Double", Location: slot,
+			Value: in.Value, Span: in.Span, ValueSpan: in.ValueSpan})
+}
+
+func validDoubleIfLoad(in Instruction) bool {
+	return reflect.DeepEqual(in, Instruction{Op: LoadDouble, Type: "Double", Location: in.Location, Span: in.Span})
+}
+
+func validDoubleIfBinary(code []Instruction, enclosing source.Span, op Op, operator string) bool {
+	left, right, site := code[0], code[2], code[4].Span
+	convert := Instruction{Op: Convert, From: "Double", To: "Double", Span: site}
+	return validDoubleIfLoad(left) && validDoubleIfLoad(right) &&
+		reflect.DeepEqual(code[1], convert) && reflect.DeepEqual(code[3], convert) &&
+		reflect.DeepEqual(code[4], Instruction{Op: op, Operator: operator, Type: "Double", Span: site}) &&
+		doubleIfSpanContains(enclosing, left.Span) && doubleIfSpanContains(enclosing, right.Span) &&
+		doubleIfSpanBefore(left.Span, site) && doubleIfSpanBefore(site, right.Span)
+}
+
+func doubleIfSpanContains(outer, inner source.Span) bool {
+	start, end := outer.Bounds()
+	lo, hi := inner.Bounds()
+	return outer.HasLocation() && inner.HasLocation() && outer.Source() == inner.Source() &&
+		start <= lo && lo < hi && hi <= end
+}
+
+func doubleIfSpanBefore(left, right source.Span) bool {
+	_, end := left.Bounds()
+	start, _ := right.Bounds()
+	return left.HasLocation() && right.HasLocation() && left.Source() == right.Source() && end <= start
 }

@@ -48,21 +48,10 @@ func strictDoubleBodySource(proc syntax.Item) (doubleBody, *syntax.Item) {
 	_, previous := proc.Type.Span.Bounds()
 	_, end := proc.Span.Bounds()
 	tail := strings.LastIndexByte(text[:end], '\n') + 1
-	body := doubleBody{
-		scope: doubleSourceScope{
-			procedure: proc,
-			names:     make(map[string]longLocalDeclaration),
-			flow:      &doubleBodyFlow{stored: make(map[boundID]bool), read: make(map[boundID]bool)},
-		},
-		owner: boundID{proc.Name.Span, boundProcedureRole},
-	}
+	body := newDoubleBody(proc)
 	if tail <= previous || !subtotalWords(text[tail:end], "End Function") {
 		return body, &proc
 	}
-	for _, parameter := range proc.Parameters {
-		body.scope.names[strings.ToLower(parameter.Name.Text)] = subtotalDeclaration(parameter, boundParameterRole)
-	}
-	body.scope.names[strings.ToLower(proc.Name.Text)] = subtotalDeclaration(proc, boundResultRole)
 	for i, item := range proc.Body {
 		lo, hi := item.Span.Bounds()
 		if item.Span.Source() != src || lo < previous || hi > tail || hi <= lo ||
@@ -71,12 +60,9 @@ func strictDoubleBodySource(proc syntax.Item) (doubleBody, *syntax.Item) {
 		}
 		previous = hi
 		if item.Kind == syntax.Local {
-			key := strings.ToLower(item.Name.Text)
-			if i != body.locals || body.scope.names[key] != (longLocalDeclaration{}) || !doubleLocalSource(item) {
+			if i != body.locals || !body.addLocal(item) {
 				return body, &item
 			}
-			body.scope.names[key] = subtotalDeclaration(item, boundLocalRole)
-			body.locals++
 			continue
 		}
 		role := body.destination(item.Name).declaration.id.role
@@ -88,6 +74,32 @@ func strictDoubleBodySource(proc syntax.Item) (doubleBody, *syntax.Item) {
 		return body, &proc
 	}
 	return body, nil
+}
+
+func newDoubleBody(proc syntax.Item) doubleBody {
+	body := doubleBody{
+		scope: doubleSourceScope{
+			procedure: proc,
+			names:     make(map[string]longLocalDeclaration),
+			flow:      &doubleBodyFlow{stored: make(map[boundID]bool), read: make(map[boundID]bool)},
+		},
+		owner: boundID{proc.Name.Span, boundProcedureRole},
+	}
+	for _, parameter := range proc.Parameters {
+		body.scope.names[strings.ToLower(parameter.Name.Text)] = subtotalDeclaration(parameter, boundParameterRole)
+	}
+	body.scope.names[strings.ToLower(proc.Name.Text)] = subtotalDeclaration(proc, boundResultRole)
+	return body
+}
+
+func (b *doubleBody) addLocal(item syntax.Item) bool {
+	key := strings.ToLower(item.Name.Text)
+	if b.scope.names[key] != (longLocalDeclaration{}) || !doubleLocalSource(item) {
+		return false
+	}
+	b.scope.names[key] = subtotalDeclaration(item, boundLocalRole)
+	b.locals++
+	return true
 }
 
 func doubleLocalSource(item syntax.Item) bool {

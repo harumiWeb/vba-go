@@ -86,7 +86,30 @@ Only the selected assignment executes.
 This profile excludes mixed copy and subtraction arms, repeated subtraction
 operands, other operators in the assignments, literals, grouping, chained
 expressions, calls, result reads, additional statements, `ElseIf`, nesting and
-conditional compilation. Microsoft VBA behavior for this profile is unverified.
+conditional compilation. Microsoft VBA behavior for these profiles is unverified.
+
+The same runtime entry can declare one leading scalar Double local and assign
+it once before the terminal `If`. Use one `+`, `-` or `*` on bare parameter names
+for that store. A parameter may appear twice. Compare the stored local with one
+parameter using `>` in either order. Each arm assigns one of those two names to
+the result, and the arms must select different names. A failure in the local
+calculation occurs before the comparison.
+
+```vb
+Option Explicit
+Public Function CappedCharge(ByVal units As Double, ByVal cap As Double) As Double
+    Dim charge As Double
+    charge = units + units
+    If charge > cap Then
+        CappedCharge = cap
+    Else
+        CappedCharge = charge
+    End If
+End Function
+```
+
+With 9 and 12 the CLI prints `12`. With 4 and 12 it prints `8`.
+At equality the `Else` arm runs. This local form requires bare names in both arms.
 
 An explicit Public Function in an `Option Explicit` standard module can take
 a caller-supplied Variant array and a Long index. Both parameters are required

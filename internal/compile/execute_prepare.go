@@ -578,24 +578,48 @@ func procedureLocationsWithReads(m *boundModule, proc *boundProcedure, stringRea
 		locations[id] = vm.Location(len(locations))
 	}
 	if m.doubleIfSnapshot.IsValid() || m.doubleIfSite.HasLocation() {
-		if err := checkDoubleIfLocations(proc, locations); err != nil {
+		if err := m.checkDoubleIfLocations(proc, locations); err != nil {
 			return nil, err
 		}
 	}
 	return locations, nil
 }
 
-func checkDoubleIfLocations(proc *boundProcedure, locations map[boundID]vm.Location) error {
-	reject := unsupported("Double If requires two parameter locations and one result location", proc.span)
-	if len(locations) != 3 || len(proc.parameters) != 2 || proc.result.role != boundResultRole {
+func (m *boundModule) checkDoubleIfLocations(proc *boundProcedure, locations map[boundID]vm.Location) error {
+	reject := unsupported("Double If requires distinct Double parameter, result and declared local locations", proc.span)
+	if m.original == nil || m.original.module.Source != m.source {
 		return reject
 	}
-	result, resultOK := locations[proc.result]
-	left, leftOK := locations[proc.parameters[0]]
-	right, rightOK := locations[proc.parameters[1]]
-	if !resultOK || !leftOK || !rightOK || left == right || left == result || right == result ||
-		proc.parameters[0].role != boundParameterRole || proc.parameters[1].role != boundParameterRole {
+	raw := doubleEntrySource(m.original.module)
+	if raw == nil || len(proc.parameters) != 2 || proc.id != (boundID{raw.Name.Span, boundProcedureRole}) {
 		return reject
+	}
+	result := boundID{raw.Name.Span, boundResultRole}
+	left := boundID{raw.Parameters[0].Name.Span, boundParameterRole}
+	right := boundID{raw.Parameters[1].Name.Span, boundParameterRole}
+	if proc.result != result || proc.parameters[0] != left || proc.parameters[1] != right {
+		return reject
+	}
+	ids := []boundID{result, left, right}
+	switch len(raw.Body) {
+	case 1:
+	case 3:
+		ids = append(ids, boundID{raw.Body[0].Name.Span, boundLocalRole})
+	default:
+		return reject
+	}
+	if len(locations) != len(ids) {
+		return reject
+	}
+	var seen [4]bool
+	for _, id := range ids {
+		slot, ok := locations[id]
+		symbol := m.symbols[id]
+		if !ok || int(slot) >= len(ids) || seen[slot] || symbol.id != id || symbol.owner != proc.id ||
+			!strings.EqualFold(symbol.typ.Text, "Double") {
+			return reject
+		}
+		seen[slot] = true
 	}
 	return nil
 }
