@@ -63,6 +63,20 @@ using names, Integer literals, grouping and the arithmetic operators above.
 This profile excludes calls (including `Round`), branches and conditional
 compilation. Microsoft VBA behavior for this profile is unverified.
 
+An `Option Explicit` runtime entry can also use a single multiline
+`If` with `Else` and no locals. It compares its two distinct required scalar
+`ByVal Double` parameters by bare name using `>` and assigns the Double function
+result once per arm. Both right-hand sides can be bare parameter names, or both
+can be one subtraction of the two distinct bare names. Each subtraction uses
+its written operand order. For example, assign `paid - due` when `paid > due`
+and `due - paid` otherwise. Inputs 128 and 120 in either order return 8.
+Only the selected assignment executes.
+
+This profile excludes mixed copy and subtraction arms, repeated subtraction
+operands, other operators in the assignments, literals, grouping, chained
+expressions, calls, result reads, additional statements, `ElseIf`, nesting and
+conditional compilation. Microsoft VBA behavior for this profile is unverified.
+
 An explicit Public Function in an `Option Explicit` standard module can take
 a caller-supplied Variant array and a Long index. Both parameters are required
 scalar `ByVal` formals. The only statement assigns `VarType(array(index))`

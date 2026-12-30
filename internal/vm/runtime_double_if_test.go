@@ -108,3 +108,54 @@ func TestDoubleIfVMOverflowAndEvaluationOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestDoubleIfVMInactiveSubtraction(t *testing.T) {
+	snapshot, err := source.NewSnapshot("If a > b Then subtract Else copy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator, err := snapshot.Span(14, 22)
+	if err != nil {
+		t.Fatal(err)
+	}
+	convert := Instruction{Op: Convert, From: "Double", To: "Double"}
+	condition := []Instruction{
+		{Op: LoadDouble, Location: 0}, convert, {Op: LoadDouble, Location: 1}, convert,
+		{Op: Compare, Type: "Double", Operator: ">"},
+	}
+	subtract := []Instruction{{Op: AssignDouble, Location: 2, Value: []Instruction{
+		{Op: LoadDouble, Location: 0}, convert, {Op: LoadDouble, Location: 1}, convert,
+		{Op: Subtract, Type: "Double", Span: operator},
+	}}}
+	copyArm := []Instruction{{Op: AssignDouble, Location: 2, Value: []Instruction{{Op: LoadDouble, Location: 1}}}}
+	for _, tc := range []struct {
+		name            string
+		then, otherwise []Instruction
+		a, b            float64
+	}{
+		{"inactive-then", subtract, copyArm, -math.MaxFloat64, math.MaxFloat64},
+		{"inactive-else", copyArm, subtract, math.MaxFloat64, -math.MaxFloat64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code := []Instruction{{Op: If, Condition: condition, Then: tc.then, Else: tc.otherwise}}
+			slots := Storage{
+				0: {Kind: ValueKindDouble, Double: tc.a},
+				1: {Kind: ValueKindDouble, Double: tc.b},
+				2: {Kind: ValueKindDouble, Double: 42},
+			}
+			got, err := Execute(t.Context(), code, slots, 8)
+			if err != nil || got.Used != 8 || slots[2].Double != tc.b {
+				t.Fatalf("inactive subtraction: result=%+v target=%+v error=%v", got, slots[2], err)
+			}
+
+			slots[0], slots[1] = slots[1], slots[0]
+			slots[2] = Value{Kind: ValueKindDouble, Double: 42}
+			got, err = Execute(t.Context(), code, slots, 12)
+			failure, ok := errors.AsType[*ExecutionError](err)
+			if !ok || failure.Code != ErrorOverflow || failure.Span != operator || got.Used != 0 ||
+				got.Slots != nil || slots[2].Double != 42 {
+				t.Fatalf("selected subtraction: result=%+v target=%+v error=%v", got, slots[2], err)
+			}
+		})
+	}
+}

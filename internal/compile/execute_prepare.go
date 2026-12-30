@@ -577,7 +577,27 @@ func procedureLocationsWithReads(m *boundModule, proc *boundProcedure, stringRea
 	for _, id := range ids {
 		locations[id] = vm.Location(len(locations))
 	}
+	if m.doubleIfSnapshot.IsValid() || m.doubleIfSite.HasLocation() {
+		if err := checkDoubleIfLocations(proc, locations); err != nil {
+			return nil, err
+		}
+	}
 	return locations, nil
+}
+
+func checkDoubleIfLocations(proc *boundProcedure, locations map[boundID]vm.Location) error {
+	reject := unsupported("Double If requires two parameter locations and one result location", proc.span)
+	if len(locations) != 3 || len(proc.parameters) != 2 || proc.result.role != boundResultRole {
+		return reject
+	}
+	result, resultOK := locations[proc.result]
+	left, leftOK := locations[proc.parameters[0]]
+	right, rightOK := locations[proc.parameters[1]]
+	if !resultOK || !leftOK || !rightOK || left == right || left == result || right == result ||
+		proc.parameters[0].role != boundParameterRole || proc.parameters[1].role != boundParameterRole {
+		return reject
+	}
+	return nil
 }
 
 func unsupported(message string, span source.Span) error {

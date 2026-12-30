@@ -28,6 +28,8 @@ type boundSourceEvidence struct {
 	trimCheckedResidue map[boundID][]trimCheckedResidue
 	trimFormals        map[boundID]syntax.Item
 
+	doubleIfCondition       *checkedCondition
+	doubleIfAssignments     []ValueAssignment // Exact live associations in Then/Else order.
 	doubleResultAssignments []ValueAssignment // Exact live associations in source order.
 }
 
