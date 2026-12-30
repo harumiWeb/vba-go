@@ -107,7 +107,7 @@ func checkDoubleIf(r *Result, proc syntax.Item, item *syntax.Item) {
 	})
 	for _, stmt := range [2]syntax.Item{item.Body[0], item.Alternative[0]} {
 		stmt.Arithmetic = doubleResultRHS(proc, stmt)
-		checkArithmeticAssignment(r, proc, stmt, directStatementPosition{}, nil, true)
+		checkArithmeticAssignment(r, proc, stmt, directStatementPosition{}, nil, doubleEntryOperand)
 	}
 }
 
@@ -392,7 +392,8 @@ func guardDoubleIfAssembly(module syntax.Module, r *Result, symbols map[boundID]
 	decision := decideDoubleIfAssembly(module.Source, r.sourceModule.Source, r.runtimeVariantSlice, r.doubleEntrySnapshot, r.doubleIfSite)
 	switch decision.route {
 	case doubleIfDelegate:
-		return nil
+		live := decision.sources.module
+		return assembleDoubleResultReads(module, r, symbols, live.projection, live.procedure)
 	case doubleIfAssemble:
 		live := decision.sources.module
 		return assembleDoubleIf(module, r, symbols, live.projection, live.procedure, live.branch)

@@ -90,7 +90,14 @@ func checkDoubleEntryBody(r *Result, proc syntax.Item) {
 			return
 		}
 	}
-	body, invalid := doubleBodySource(proc)
+	var body doubleBody
+	var invalid *syntax.Item
+	if r.runtimeVariantSlice {
+		body = doubleResultBody(r.sourceModule, doubleEntrySource(r.sourceModule))
+	}
+	if !body.scope.resultReads {
+		body, invalid = doubleBodySource(proc)
+	}
 	if invalid != nil {
 		r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", invalid.Span, "Expected leading Double locals and straight-line Double assignments")
 		return
@@ -98,8 +105,15 @@ func checkDoubleEntryBody(r *Result, proc syntax.Item) {
 	for i, stmt := range proc.Body[body.locals:] {
 		raw := stmt
 		stmt.Arithmetic = doubleAssignmentRHS(stmt)
+		mode := doubleEntryOperand
+		if body.scope.resultReads {
+			mode = doubleResultInitial
+			if body.scope.flow.result {
+				mode = doubleResultRoot
+			}
+		}
 		before := len(r.ValueAssignments)
-		checkArithmeticAssignment(r, proc, stmt, directStatementPosition{body.locals + i, i}, nil, true)
+		checkArithmeticAssignment(r, proc, stmt, directStatementPosition{body.locals + i, i}, nil, mode)
 		if len(r.ValueAssignments) == before {
 			return
 		}
@@ -190,7 +204,7 @@ func (s doubleSourceScope) matchesAssignment(stmt syntax.Item, dst typedResultDe
 		}
 		value = &actual.value
 	}
-	return s.expressionType(raw, fact.expression, value, start, end, stmt.Expression != nil, true) == "Double"
+	return s.expressionType(raw, fact.expression, value, start, end, stmt.Expression != nil, !s.resultReads) == "Double"
 }
 
 // doubleEntryPrecedence returns zero for operators outside the Double result
@@ -220,9 +234,10 @@ func doubleEntryBinaryType(operator, left, right string) string {
 }
 
 type doubleSourceScope struct {
-	procedure syntax.Item
-	names     map[string]longLocalDeclaration
-	flow      *doubleBodyFlow // Present only in the two-Double entry.
+	procedure   syntax.Item
+	names       map[string]longLocalDeclaration
+	flow        *doubleBodyFlow // Present only in the two-Double entry.
+	resultReads bool
 }
 
 func (s doubleSourceScope) declaration(site syntax.Atom) longLocalDeclaration {
@@ -249,11 +264,16 @@ func (s doubleSourceScope) declaration(site syntax.Atom) longLocalDeclaration {
 // recursive edge must fit a strictly smaller source range, so checked or
 // Bound cycles fail before conversion to Bound or lowering can follow them.
 func (s doubleSourceScope) expressionType(r *syntax.Expression, c *checkedExpression, v *boundValue, start, end int, directCall, allowRound bool) string {
+	return s.operandType(r, c, v, start, end, directCall, allowRound, false)
+}
+
+func (s doubleSourceScope) operandType(r *syntax.Expression, c *checkedExpression, v *boundValue, start, end int, directCall, allowRound, underBinary bool) string {
 	src := s.procedure.Span.Source()
 	if r == nil || c == nil || !longLocalToken(src, r.Site, start, end) ||
 		r.Qualifier != (syntax.Atom{}) || r.Member != (syntax.Atom{}) ||
 		c.kind != r.Kind || c.site != r.Site || c.operator != r.Operator ||
-		c.result != (boundID{}) || c.stringComparison != "" || c.operandType != "" || c.operand != nil ||
+		c.result != (boundID{}) && !(s.resultReads && r.Kind == syntax.NameExpression) ||
+		c.stringComparison != "" || c.operandType != "" || c.operand != nil ||
 		c.call != nil || c.array != nil || c.arrayBound != nil {
 		return ""
 	}
@@ -272,6 +292,17 @@ func (s doubleSourceScope) expressionType(r *syntax.Expression, c *checkedExpres
 	}
 	if !validDoubleRawOperand(r) || c.intrinsic != intrinsic.Invalid || c.arguments != nil ||
 		v != nil && (v.intrinsic != intrinsic.Invalid || v.arguments != nil) {
+		return ""
+	}
+	if s.resultReads && r.Kind == syntax.NameExpression && strings.EqualFold(r.Site.Text, s.procedure.Name.Text) {
+		read := functionResultRead(r.Site, s.procedure.Name, s.procedure.Type, "Double")
+		if underBinary && s.flow.result && syntax.IsPlainIdentifier(r.Site.Text) &&
+			read.matchesCheckedLeaf(c) && (v == nil || read.matchesBoundLeaf(*v)) {
+			return "Double"
+		}
+		return ""
+	}
+	if c.result != (boundID{}) {
 		return ""
 	}
 	var typ string
@@ -304,7 +335,7 @@ func (s doubleSourceScope) expressionType(r *syntax.Expression, c *checkedExpres
 		if v != nil {
 			child = v.group
 		}
-		typ = s.expressionType(r.Left, c.left, child, lo+1, hi-1, false, allowRound)
+		typ = s.operandType(r.Left, c.left, child, lo+1, hi-1, false, allowRound, underBinary)
 	case syntax.BinaryExpression:
 		var left, right *boundValue
 		if v != nil {
@@ -314,8 +345,8 @@ func (s doubleSourceScope) expressionType(r *syntax.Expression, c *checkedExpres
 			left, right = &v.binary.left, &v.binary.right
 		}
 		opStart, opEnd := r.Operator.Span.Bounds()
-		leftType := s.expressionType(r.Left, c.left, left, lo, opStart, false, allowRound)
-		rightType := s.expressionType(r.Right, c.right, right, opEnd, hi, false, allowRound)
+		leftType := s.operandType(r.Left, c.left, left, lo, opStart, false, allowRound, true)
+		rightType := s.operandType(r.Right, c.right, right, opEnd, hi, false, allowRound, true)
 		typ = doubleEntryBinaryType(r.Operator.Text, leftType, rightType)
 		if v != nil && (v.binary.leftConversion != (letConversion{leftType, typ}) ||
 			v.binary.rightConversion != (letConversion{rightType, typ})) {
@@ -365,6 +396,20 @@ func validDoubleRawOperand(e *syntax.Expression) bool {
 }
 
 func (m *boundModule) validateDoubleEntry(proc *boundProcedure, isCallee bool) (bool, error) {
+	ok, _, err := m.validateDoubleEntryWithReads(proc, isCallee)
+	return ok, err
+}
+
+func (m *boundModule) validateDoubleEntryWithReads(proc *boundProcedure, isCallee bool) (bool, map[int]*boundAssignment, error) {
+	reads, err := m.validateDoubleResultReads(proc, isCallee)
+	if reads != nil || err != nil {
+		return reads != nil, reads, err
+	}
+	ok, err := m.validateDoubleEntryWithoutReads(proc, isCallee)
+	return ok, nil, err
+}
+
+func (m *boundModule) validateDoubleEntryWithoutReads(proc *boundProcedure, isCallee bool) (bool, error) {
 	if m.doubleIfSnapshot.IsValid() || m.doubleIfSite.HasLocation() || m.original != nil &&
 		(m.original.checks.doubleEntrySnapshot.IsValid() || m.original.checks.doubleIfSite.HasLocation()) {
 		return m.validateDoubleIf(proc, isCallee)

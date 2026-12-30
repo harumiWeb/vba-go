@@ -319,7 +319,7 @@ func prepareFunctionWithVerifiedSubtotal(m *boundModule, functionName string, ca
 	if proc == nil {
 		return nil, nil, nil, unsupported("Function has no checked result", source.Span{})
 	}
-	doubleEntry, err := m.validateDoubleEntry(proc, isCallee)
+	doubleEntry, doubleReads, err := m.validateDoubleEntryWithReads(proc, isCallee)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -431,7 +431,7 @@ func prepareFunctionWithVerifiedSubtotal(m *boundModule, functionName string, ca
 	if err := m.validateStringResultReads(proc, stringReads); err != nil {
 		return nil, nil, nil, err
 	}
-	locations, err := procedureLocationsWithStringReads(m, proc, stringReads)
+	locations, err := procedureLocationsWithReads(m, proc, stringReads, doubleReads)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -501,10 +501,14 @@ func prepareNoArgumentSubWithTargets(m *boundModule, id boundID, callTargets map
 }
 
 func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Location, error) {
-	return procedureLocationsWithStringReads(m, proc, nil)
+	doubleReads, err := m.validateDoubleResultReads(proc, false)
+	if err != nil {
+		return nil, err
+	}
+	return procedureLocationsWithReads(m, proc, nil, doubleReads)
 }
 
-func procedureLocationsWithStringReads(m *boundModule, proc *boundProcedure, stringReads map[source.Span]*boundAssignment) (map[boundID]vm.Location, error) {
+func procedureLocationsWithReads(m *boundModule, proc *boundProcedure, stringReads map[source.Span]*boundAssignment, doubleReads map[int]*boundAssignment) (map[boundID]vm.Location, error) {
 	if err := m.validateTrimActualPreparation(proc); err != nil {
 		return nil, err
 	}
@@ -520,7 +524,7 @@ func procedureLocationsWithStringReads(m *boundModule, proc *boundProcedure, str
 	if err := m.validateStringResultLocalReads(proc, wraps, stringReads); err != nil {
 		return nil, err
 	}
-	arithmetic := resultArithmeticPreparation{module: m, proc: proc, stringReads: stringReads, originalString: originalString}
+	arithmetic := resultArithmeticPreparation{module: m, proc: proc, stringReads: stringReads, originalString: originalString, doubleReads: doubleReads}
 	if directString {
 		arithmetic.indexStringConcats()
 	}

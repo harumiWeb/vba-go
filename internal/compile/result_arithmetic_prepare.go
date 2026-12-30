@@ -23,6 +23,7 @@ type directStringConcatUse struct {
 }
 
 type resultArithmeticPreparation struct {
+	doubleReads    map[int]*boundAssignment
 	module         *boundModule
 	proc           *boundProcedure
 	uses           map[source.Span]*resultArithmeticUse
@@ -172,6 +173,10 @@ func (p *resultArithmeticPreparation) existingResultRHS(index int, op boundOpera
 		return true
 	}
 	if direct {
+		if p.doubleReads[index] == op.assignment {
+			delete(p.doubleReads, index)
+			return true
+		}
 		for _, proof := range p.proc.longLocals {
 			if proof.span == op.span && proof.index == index && proof.procedure == p.proc.span {
 				// validateLongLocals checks the origin, complete RHS and
@@ -270,6 +275,9 @@ func arithmeticChildForPreparation(p *resultArithmeticPreparation, path []result
 }
 
 func (p *resultArithmeticPreparation) finish() error {
+	for _, assignment := range p.doubleReads {
+		p.fail(assignment.target.site.Span)
+	}
 	for span, u := range p.uses {
 		if !u.consumed {
 			p.fail(span)

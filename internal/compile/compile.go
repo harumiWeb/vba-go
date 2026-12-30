@@ -461,14 +461,14 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 			}
 			if mixedSubtotal && parent == syntax.Unknown && strings.EqualFold(item.Name.Text, proc.Name.Text) {
 				item.Arithmetic = doubleResultRHS(proc, item)
-				checkArithmeticAssignment(r, proc, item, position, path, true)
+				checkArithmeticAssignment(r, proc, item, position, path, doubleEntryOperand)
 				continue
 			}
 			if r.runtimeVariantSubtotal && item.Kind == syntax.Assignment {
 				// The closed subtotal profile has checked this as a Double local
 				// read copied to the result, using the common Double Let path.
 				item.Arithmetic = &syntax.Expression{Kind: syntax.NameExpression, Site: item.Value}
-				checkArithmeticAssignment(r, proc, item, position, path, false)
+				checkArithmeticAssignment(r, proc, item, position, path, noResultRead)
 				continue
 			}
 			switch item.Kind {
@@ -512,7 +512,7 @@ func checkProcedure(r *Result, proc syntax.Item, bind func(*Result, syntax.Item,
 					checkResultAssignment(r, proc, item)
 				} else {
 					first := len(r.ValueAssignments)
-					checkArithmeticAssignment(r, proc, item, position, path, false)
+					checkArithmeticAssignment(r, proc, item, position, path, noResultRead)
 					if resultArithmeticTarget(proc, item) && len(r.ValueAssignments) == first+1 {
 						r.rememberResultArithmetic(proc, item, position, path, first)
 					}

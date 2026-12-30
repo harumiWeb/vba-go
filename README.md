@@ -53,6 +53,16 @@ Double expression. Integer-only operations use Integer arithmetic and can
 overflow. A mixed operation widens the completed Integer operand to Double.
 The CLI writes the Double result as a number.
 
+In this two-Double runtime entry, a straight-line function with no locals can
+use its own result name inside an arithmetic expression after an earlier
+assignment to the result. For example, assign `NetBalance = amount * rate`,
+then `NetBalance = amount - NetBalance`. With 9 and 0.125 the CLI prints
+`7.875`. Each assignment needs a Double expression. A result read requires
+a binary operator, and the body may contain only direct result assignments
+using names, Integer literals, grouping and the arithmetic operators above.
+This profile excludes calls (including `Round`), branches and conditional
+compilation. Microsoft VBA behavior for this profile is unverified.
+
 An explicit Public Function in an `Option Explicit` standard module can take
 a caller-supplied Variant array and a Long index. Both parameters are required
 scalar `ByVal` formals. The only statement assigns `VarType(array(index))`

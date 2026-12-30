@@ -45,7 +45,8 @@ type checkedArrayElement struct {
 	external     bool
 }
 
-func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position directStatementPosition, path []resultArithmeticBranch, doubleEntry bool) {
+func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position directStatementPosition, path []resultArithmeticBranch, doubleMode resultReadMode) {
+	doubleEntry := doubleMode.isDouble()
 	if !doubleEntry && groupedStringLiteral(item.Arithmetic) && !r.noteDeclaredStringExpression(proc, item.Value.Span) {
 		r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", item.Span, "A grouped String literal requires a closed declared String function")
 		return
@@ -73,7 +74,7 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position direc
 	}
 	mode := noResultRead
 	if doubleEntry {
-		mode = doubleEntryOperand
+		mode = doubleMode
 	} else if r.runtimeVariantSubtotal && !a.FunctionResult {
 		mode = subtotalSumRoot
 	} else if a.FunctionResult && strings.EqualFold(proc.Type.Text, "Long") && !item.Qualifier.Span.HasLocation() && len(item.Indices) == 0 {
@@ -152,6 +153,9 @@ const (
 	stringChainRoot
 	doubleEntryOperand
 	doubleRoundOperand
+	doubleResultInitial
+	doubleResultRoot
+	doubleResultOperand
 	subtotalSumRoot
 	subtotalSumTerm
 	subtotalRoundFactor
@@ -192,7 +196,7 @@ func (mode resultReadMode) children(operator string) resultReadMode {
 }
 
 func (mode resultReadMode) isDouble() bool {
-	return mode == doubleEntryOperand || mode == doubleRoundOperand
+	return mode >= doubleEntryOperand && mode <= doubleResultOperand
 }
 
 func (mode resultReadMode) binary(operator string) resultReadMode {
@@ -203,6 +207,9 @@ func (mode resultReadMode) binary(operator string) resultReadMode {
 		return subtotalSumTerm
 	}
 	if mode.isDouble() {
+		if mode == doubleResultRoot {
+			return doubleResultOperand
+		}
 		return mode
 	}
 	if mode != noResultRead && (operator == "+" || operator == "-" || operator == "*") {
@@ -266,6 +273,9 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 		e.typ = "Boolean"
 	case syntax.NameExpression:
 		if mode.isDouble() || mode.isSubtotalUpdate() {
+			if mode == doubleResultOperand && strings.EqualFold(proc.Name.Text, expr.Site.Text) {
+				return functionResultRead(expr.Site, proc.Name, proc.Type, "Double").checkedLeaf()
+			}
 			if mode.isDouble() || mode == subtotalRoundFactor {
 				if formal, ok := doubleFormal(proc, expr.Site); ok {
 					e.typ, e.declaration = "Double", formal.Name
@@ -811,6 +821,10 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 		}
 	}
 	if e.result != (boundID{}) {
+		if entry := ctx.doubleEntry; entry != nil && entry.scope.resultReads && ctx.mode == doubleResultOperand {
+			proc := entry.scope.procedure
+			return functionResultRead(ctx.raw.Site, proc.Name, proc.Type, "Double").bind(symbols, e)
+		}
 		return boundValue{}, false
 	}
 	v := boundValue{site: e.site, typ: e.typ}

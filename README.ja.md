@@ -47,6 +47,14 @@ Integer 同士の演算は Integer で行い、範囲を超えるとオーバー
 混在演算では、Integer 側の計算を終えてから Double に拡張します。
 CLI は Double の結果を数値として出力します。
 
+Double 引数が二つの実行入口では、局所変数のない直線的な関数で、先に代入した
+関数結果の値を後続の算術式から関数名で読み出せます。`NetBalance = amount * rate`
+に続けて `NetBalance = amount - NetBalance` と書くと、入力が 9 と 0.125 の場合、
+CLI は `7.875` を出力します。各代入の右辺には Double の式が必要で、結果名は
+二項演算の内側で使います。本体は名前、Integer リテラル、括弧、上記の算術演算を
+用いた関数結果への直接代入に限ります。`Round` を含む呼び出し、分岐、条件付き
+コンパイルは対象外です。この範囲の Microsoft VBA 実行挙動は未測定です。
+
 `Option Explicit` のある標準モジュールの明示的な Public Function に、
 呼び出し元の Variant 配列と Long の添字を渡せます。仮引数はどちらも必須の
 スカラー `ByVal` です。本体は `VarType(配列(添字))` を Long の関数結果に、

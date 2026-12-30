@@ -27,6 +27,8 @@ type boundSourceEvidence struct {
 	trimCheckedOrder   map[boundID][]source.Span
 	trimCheckedResidue map[boundID][]trimCheckedResidue
 	trimFormals        map[boundID]syntax.Item
+
+	doubleResultAssignments []ValueAssignment // Exact live associations in source order.
 }
 
 func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvidence {
