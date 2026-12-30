@@ -70,23 +70,24 @@ func ExecuteSub(ctx context.Context, procedures map[uint32]Procedure, entry uint
 }
 
 type interpreter struct {
-	ctx             context.Context
-	budget          uint64
-	used            uint64
-	slots           Storage
-	cells           map[Location]*Value
-	procedures      map[uint32]Procedure
-	maxDepth        uint32
-	depth           uint32
-	roundFrame      bool
-	arrays          map[Location][]Value
-	dynamicArrays   map[Location]dynamicArray
-	result          Location
-	hasResult       bool
-	resultSpan      source.Span
-	entryResultSpan source.Span
-	exitFor         bool
-	exitDo          bool
+	ctx              context.Context
+	budget           uint64
+	used             uint64
+	slots            Storage
+	cells            map[Location]*Value
+	procedures       map[uint32]Procedure
+	maxDepth         uint32
+	depth            uint32
+	roundFrame       bool
+	doubleLocalFrame bool
+	arrays           map[Location][]Value
+	dynamicArrays    map[Location]dynamicArray
+	result           Location
+	hasResult        bool
+	resultSpan       source.Span
+	entryResultSpan  source.Span
+	exitFor          bool
+	exitDo           bool
 
 	externalVariantFrame bool
 }
@@ -154,7 +155,15 @@ func (v *interpreter) execute(program []Instruction) (bool, error) {
 				return false, err
 			}
 		case AssignDouble:
-			value, err := v.evaluate(instruction.Value)
+			rhs := instruction.Value
+			if len(rhs) != 0 {
+				last := rhs[len(rhs)-1]
+				if last.Op == Convert && last.From == "Integer" && last.To == "Double" &&
+					(!v.doubleLocalFrame || instruction.Location == v.result) {
+					return false, unsupported("Integer store conversion requires a straight-line Double local", last.Span)
+				}
+			}
+			value, err := v.evaluate(rhs)
 			if err != nil {
 				return false, err
 			}

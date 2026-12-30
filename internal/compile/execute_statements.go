@@ -44,6 +44,10 @@ func lowerOperations(operations []boundOperation, procedure boundID, loopTarget,
 				op = vm.AssignVariant
 			} else if a.target.typ == "Double" {
 				op = vm.AssignDouble
+				if a.value.typ == "Integer" && a.target.id.role == boundLocalRole &&
+					a.conversion == (letConversion{"Integer", "Double"}) {
+					value = append(value, vm.Instruction{Op: vm.Convert, From: "Integer", To: "Double", Span: a.value.site.Span})
+				}
 			}
 			program = append(program, vm.Instruction{Op: op, Location: target, Type: a.target.typ, Value: value, Span: operation.span, ValueSpan: a.value.site.Span})
 		case operation.call != nil:

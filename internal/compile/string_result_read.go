@@ -31,6 +31,7 @@ type boundSourceEvidence struct {
 	doubleIfCondition       *checkedCondition
 	doubleIfAssignments     []ValueAssignment // Exact live associations in Then/Else order.
 	doubleResultAssignments []ValueAssignment // Exact live associations in source order.
+	doubleLocalAssignments  []ValueAssignment // Straight-line local stores without result reads.
 }
 
 func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvidence {

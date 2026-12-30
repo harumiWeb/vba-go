@@ -40,11 +40,15 @@ func validDoubleLocalFrame(p Procedure) bool {
 			read[location] = true
 			return true
 		}
+		assignmentSpan, valueSpan := in.Span, in.ValueSpan
 		in.Value = nil
 		in.Span, in.ValueSpan = source.Span{}, source.Span{}
 		if !reflect.DeepEqual(in, Instruction{Op: AssignDouble, Location: in.Location, Type: "Double"}) ||
-			in.Location == first || in.Location == second || p.Slots[in.Location].Kind != ValueKindDouble ||
-			!validDoubleExpression(value, load) {
+			in.Location == first || in.Location == second || p.Slots[in.Location].Kind != ValueKindDouble {
+			return false
+		}
+		if !validDoubleExpression(value, load) &&
+			(in.Location == p.Result || !validCompletedIntegerStore(value, assignmentSpan, valueSpan)) {
 			return false
 		}
 		round = round || slices.ContainsFunc(value, func(operand Instruction) bool { return operand.Op == CallIntrinsic })
@@ -56,6 +60,19 @@ func validDoubleLocalFrame(p Procedure) bool {
 	}
 	locals := len(p.Slots) - 3
 	return result && !(resultRead && round) && len(stored) == locals && len(read) == locals
+}
+
+func validCompletedIntegerStore(code []Instruction, assignment, rhs source.Span) bool {
+	if len(code) < 2 || !doubleIfSpanContains(assignment, rhs) {
+		return false
+	}
+	last := len(code) - 1
+	if !reflect.DeepEqual(code[last], Instruction{Op: Convert, From: "Integer", To: "Double", Span: rhs}) {
+		return false
+	}
+	root := code[last-1]
+	return (root.Op == Add || root.Op == Subtract || root.Op == Multiply) && root.Type == "Integer" &&
+		validNumericExpression(code[:last], nil, "Integer")
 }
 
 func validDoubleLocalStorage(p Procedure) bool {

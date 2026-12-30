@@ -24,6 +24,14 @@ End Function
 `
 
 func TestRepeatNetDoubleResultFlow(t *testing.T) {
+	// #89 rejected this local store before the completed Integer conversion.
+	t.Run("integer-store", func(t *testing.T) {
+		oldL := strings.Replace(repeatNetSource, "discount = amount * rate", "discount = 2 + 3", 1)
+		got, err := ExecuteFunction(t.Context(), doubleInput(oldL), "RepeatNet", doubleArguments(9, .125), 19, ExecutionCheckRuntime)
+		if err != nil || got.Instructions != 19 || got.Value.Type != "Double" || math.Float64bits(got.Value.Double) != 0xbff0000000000000 {
+			t.Fatalf("result=%+v error=%v", got, err)
+		}
+	})
 	for _, tc := range []struct{ name, old, replacement string }{
 		{"uninitialized-local", "discount = amount * rate", "discount = amount * discount"},
 		{"unused-local", "    discount = amount * rate", "    Dim fee As Double\n    fee = rate\n    discount = amount * rate"},
@@ -32,7 +40,6 @@ func TestRepeatNetDoubleResultFlow(t *testing.T) {
 		{"bare-result", "RepeatNet = RepeatNet - discount", "RepeatNet = RepeatNet"},
 		{"group-only", "RepeatNet = RepeatNet - discount", "RepeatNet = ((RepeatNet))"},
 		{"round-before-result-read", "discount = amount * rate", "discount = Round(amount * rate, 2)"},
-		{"integer-store", "discount = amount * rate", "discount = 2 + 3"},
 		{"body-directive", "discount = amount * rate", "#If True Then\n    discount = amount * rate\n#End If"},
 		{"branch", "RepeatNet = RepeatNet - discount", "If amount > rate Then\n        RepeatNet = RepeatNet - discount\n    Else\n        RepeatNet = rate\n    End If"},
 	} {

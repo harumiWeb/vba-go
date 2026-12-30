@@ -35,6 +35,13 @@ func TestInvoiceNetDoubleLocal(t *testing.T) {
 		}
 	}
 
+	// #84 rejected this local store before the completed Integer conversion.
+	oldD := strings.Replace(invoiceNetSource, "Round(amount * rate, 2)", "1 + 2", 1)
+	got, err := ExecuteFunction(t.Context(), doubleInput(oldD), "InvoiceNet", doubleArguments(9, .125), 13, ExecutionCheckRuntime)
+	if err != nil || got.Instructions != 13 || got.Value.Type != "Double" || math.Float64bits(got.Value.Double) != 0x4018000000000000 {
+		t.Fatalf("integer-store: result=%+v error=%v", got, err)
+	}
+
 	renamed := strings.NewReplacer("InvoiceNet", "NeT", "amount", "base", "rate", "r", "fee", "charge",
 		"    charge", "    Let ChArGe", " - charge", " - (CHARGE)", "\n", "\r\n").Replace(invoiceNetSource)
 	chain := `Option Explicit
@@ -69,7 +76,6 @@ func TestInvoiceNetDoubleLocalRejections(t *testing.T) {
 		{"shadowed", "Dim fee As Double", "Dim fee As Double\n    Dim Round As Double"},
 		{"nested-round", "amount * rate", "(Round(amount, 2) * rate)"},
 		{"different-type", "Dim fee As Double", "Dim fee As Long"},
-		{"integer-store", "Round(amount * rate, 2)", "1 + 2"},
 		{"missing-store", "    fee = Round(amount * rate, 2)\n", ""},
 		{"missing-result", "    InvoiceNet = amount - fee\n", ""},
 		{"precision-02", "rate, 2)", "rate, 02)"},
@@ -191,8 +197,8 @@ func TestInvoiceNetDoubleLocalPreassembly(t *testing.T) {
 			case "extra-integer-fact":
 				r.Assignments = append(r.Assignments, Assignment{})
 			}
-			// Use the same retained fact slice that backed the real assembly.
-			r.ValueAssignments = m.original.checks.ValueAssignments
+			// Rebuild from the actual Checked inventory, including the
+			// changed live association, independently of the retained copy.
 			rebuilt := buildBoundModule(m.original.module, &r, m.symbols)
 			if rebuilt.coverage.complete() {
 				t.Fatal("damaged checked facts produced complete Bound coverage")

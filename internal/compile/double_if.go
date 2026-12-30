@@ -194,7 +194,7 @@ func checkDoubleIf(r *Result, proc syntax.Item, item *syntax.Item) {
 		store := proc.Body[1]
 		store.Arithmetic = doubleAssignmentRHS(store)
 		before := len(r.ValueAssignments)
-		checkArithmeticAssignment(r, proc, store, directStatementPosition{1, 0}, nil, doubleEntryOperand)
+		checkArithmeticAssignment(r, proc, store, directStatementPosition{1, 0}, nil, doubleEntryOperand, false)
 		if len(r.ValueAssignments) != before+1 ||
 			!doubleIfScope(&proc).assignment(proc.Body[1], &r.ValueAssignments[before], nil) {
 			return
@@ -214,7 +214,7 @@ func checkDoubleIf(r *Result, proc syntax.Item, item *syntax.Item) {
 	})
 	for _, stmt := range [2]syntax.Item{item.Body[0], item.Alternative[0]} {
 		stmt.Arithmetic = doubleResultRHS(proc, stmt)
-		checkArithmeticAssignment(r, proc, stmt, directStatementPosition{}, nil, doubleEntryOperand)
+		checkArithmeticAssignment(r, proc, stmt, directStatementPosition{}, nil, doubleEntryOperand, false)
 	}
 }
 

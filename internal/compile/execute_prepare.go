@@ -508,6 +508,14 @@ func procedureLocations(m *boundModule, proc *boundProcedure) (map[boundID]vm.Lo
 	if err := m.validateDoubleIfLocationSource(proc); err != nil {
 		return nil, err
 	}
+	if doubleReads == nil && strings.Contains(strings.ToLower(m.source.Text()), "double") {
+		_, raw, branch := originalDoubleIf(m.source)
+		if raw != nil && branch == nil && len(raw.Body) != 0 && raw.Body[0].Kind == syntax.Local {
+			if valid, err := m.validateDoubleEntryWithoutReads(proc, false); !valid || err != nil {
+				return nil, unsupported("Double local locations require matching original source evidence", proc.span)
+			}
+		}
+	}
 	return procedureLocationsWithReads(m, proc, nil, doubleReads)
 }
 

@@ -70,7 +70,7 @@ func assembleDoubleResultReads(module syntax.Module, r *Result, symbols map[boun
 	for i, stmt := range statements {
 		fact := &r.ValueAssignments[i]
 		modes[i] = body.resultReadMode(stmt)
-		if !body.destination(stmt.Name).matchesLet(m, fact, "Double") || !body.assignment(stmt, fact, nil) {
+		if !body.matchesCheckedAssignment(m, stmt, fact) {
 			return incompleteBoundAt(module.Source, r, stmt.Span)
 		}
 	}
@@ -90,7 +90,7 @@ func assembleDoubleResultReads(module syntax.Module, r *Result, symbols map[boun
 		if !ok {
 			return incompleteBoundAt(module.Source, r, stmt.Span)
 		}
-		assignment := body.destination(stmt.Name).bindLet(m, fact, value)
+		assignment := body.bindAssignment(m, stmt, fact, value)
 		if assignment == nil {
 			return incompleteBoundAt(module.Source, r, stmt.Span)
 		}
@@ -99,10 +99,7 @@ func assembleDoubleResultReads(module syntax.Module, r *Result, symbols map[boun
 	m.original = retainBoundSourceEvidence(module, r)
 	m.original.checks.sourceModule = r.sourceModule
 	m.original.doubleResultAssignments = r.ValueAssignments
-	for i := range m.original.checks.ValueAssignments {
-		fact := &m.original.checks.ValueAssignments[i]
-		fact.expression = freezeResultArithmeticExpression(fact.expression)
-	}
+	retainDoubleAssignments(m.original)
 	m.procedures = []boundProcedure{procedure}
 	return m
 }
@@ -143,12 +140,7 @@ func (m *boundModule) validateDoubleResultReads(owner *boundProcedure, isCallee 
 		op := owner.operations[i]
 		live := &m.original.doubleResultAssignments[i]
 		fact := &m.original.checks.ValueAssignments[i]
-		dst := body.destination(stmt.Name)
-		if op.assignment == nil || op != (boundOperation{span: stmt.Span, assignment: op.assignment}) ||
-			op.assignment.association != live ||
-			!dst.matchesLet(m, fact, "Double") ||
-			!body.assignmentScope().matchesAssignment(stmt, dst, live, op.assignment) ||
-			!body.assignment(stmt, fact, nil) {
+		if !body.matchesOperation(m, stmt, op, fact, live) {
 			return nil, unsupported("Double assignment does not match its checked source", stmt.Span)
 		}
 		if rawLongResult(doubleAssignmentRHS(stmt), proc.Name.Text) {

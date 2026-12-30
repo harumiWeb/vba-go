@@ -45,7 +45,7 @@ type checkedArrayElement struct {
 	external     bool
 }
 
-func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position directStatementPosition, path []resultArithmeticBranch, doubleMode resultReadMode) {
+func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position directStatementPosition, path []resultArithmeticBranch, doubleMode resultReadMode, integerLocalStore bool) {
 	doubleEntry := doubleMode.isDouble()
 	if !doubleEntry && groupedStringLiteral(item.Arithmetic) && !r.noteDeclaredStringExpression(proc, item.Value.Span) {
 		r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", item.Span, "A grouped String literal requires a closed declared String function")
@@ -126,6 +126,10 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position direc
 		// Boolean Let assignments here retain the checked Boolean value.
 	} else if e.typ == "Double" && strings.EqualFold(a.TargetType.Text, "Double") {
 		// Double arithmetic retains its runtime subtype.
+	} else if integerLocalStore && doubleEntry && r.runtimeVariantSlice && !a.FunctionResult &&
+		strings.EqualFold(a.TargetType.Text, "Double") &&
+		doubleLetConversion(item.Arithmetic, e.typ, boundLocalRole, true) == (letConversion{"Integer", "Double"}) {
+		// Keep the checked expression Integer through the final operation.
 	} else if (e.typ != "Integer" && e.typ != "Long") || !strings.EqualFold(a.TargetType.Text, "Long") {
 		r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", e.site.Span, "Numeric assignment requires an Integer or Long expression")
 		return
@@ -133,8 +137,7 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position direc
 	if longTarget != nil && !r.checkStringLongDestination(proc, item, *longTarget, firstCall) {
 		return
 	}
-	// Numeric operands keep their declared types. Only the completed Integer
-	// or Long value can Let-coerce to Long (5.5.1.1).
+	// Numeric operands keep their declared types until the assignment conversion.
 	a.SourceType, a.expression = e.typ, e
 	r.ValueAssignments = append(r.ValueAssignments, a)
 	if a.FunctionResult && mode == stringResultRoot {

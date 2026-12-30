@@ -110,7 +110,7 @@ func checkDoubleEntryBody(r *Result, proc syntax.Item) {
 			mode = body.resultReadMode(raw)
 		}
 		before := len(r.ValueAssignments)
-		checkArithmeticAssignment(r, proc, stmt, directStatementPosition{body.locals + i, i}, nil, mode)
+		checkArithmeticAssignment(r, proc, stmt, directStatementPosition{body.locals + i, i}, nil, mode, body.destination(raw.Name).declaration.id.role == boundLocalRole)
 		if len(r.ValueAssignments) == before {
 			return
 		}
@@ -175,7 +175,7 @@ func (s doubleSourceScope) matchesAssignment(stmt syntax.Item, dst typedResultDe
 		return false
 	}
 	want := ValueAssignment{Span: stmt.Span, Target: stmt.Name, Declaration: dst.declaration.name, TargetType: dst.declaration.typ,
-		Value: stmt.Value, SourceType: "Double", FunctionResult: dst.declaration.id.role == boundResultRole, expression: fact.expression}
+		Value: stmt.Value, SourceType: fact.SourceType, FunctionResult: dst.declaration.id.role == boundResultRole, expression: fact.expression}
 	if *fact != want {
 		return false
 	}
@@ -196,14 +196,17 @@ func (s doubleSourceScope) matchesAssignment(stmt syntax.Item, dst typedResultDe
 	if actual != nil {
 		target := boundLocation{id: dst.declaration.id, site: stmt.Name, typ: "Double"}
 		if actual.integer != nil || actual.association == nil || *actual.association != want ||
-			actual.target != target || actual.conversion != (letConversion{"Double", "Double"}) {
+			actual.target != target {
 			return false
 		}
 		value = &actual.value
 	}
 	allowRound := !s.resultReads
 	s.resultReads = s.resultReads && dst.declaration.id.role == boundResultRole
-	return s.expressionType(raw, fact.expression, value, start, end, stmt.Expression != nil, allowRound) == "Double"
+	typ := s.expressionType(raw, fact.expression, value, start, end, stmt.Expression != nil, allowRound)
+	conversion := doubleLetConversion(raw, typ, dst.declaration.id.role, s.integerLocalStores)
+	return conversion.to == "Double" && fact.SourceType == conversion.from &&
+		(actual == nil || actual.conversion == conversion)
 }
 
 // doubleEntryPrecedence returns zero for operators outside the Double result
@@ -233,10 +236,11 @@ func doubleEntryBinaryType(operator, left, right string) string {
 }
 
 type doubleSourceScope struct {
-	procedure   syntax.Item
-	names       map[string]longLocalDeclaration
-	flow        *doubleBodyFlow // Present only in the two-Double entry.
-	resultReads bool
+	procedure          syntax.Item
+	names              map[string]longLocalDeclaration
+	flow               *doubleBodyFlow // Present only in the two-Double entry.
+	integerLocalStores bool            // Straight-line body, including the result-read profile.
+	resultReads        bool
 }
 
 func (s doubleSourceScope) declaration(site syntax.Atom) longLocalDeclaration {
@@ -446,15 +450,27 @@ func (m *boundModule) validateDoubleEntryWithoutReads(proc *boundProcedure, isCa
 	}
 	facts := m.original.checks.ValueAssignments
 	statements := raw.Body[body.locals:]
+	if body.locals != 0 {
+		original, originalProc, _ := originalDoubleIf(m.source)
+		if originalProc == nil || proc != &m.procedures[0] || !m.coverage.complete() || len(m.byrefArguments) != 0 ||
+			m.original.checks.sourceModule.Source != m.source ||
+			!sameResultArithmeticEvidence(original, m.original.module) ||
+			!sameResultArithmeticEvidence(original, m.original.checks.sourceModule) ||
+			len(m.original.doubleLocalAssignments) != len(statements) {
+			return false, reject
+		}
+	}
 	if !body.matchesSymbols(m.original.module, m.symbols) || len(m.original.checks.Assignments) != 0 ||
 		len(facts) != len(statements) || len(proc.operations) != len(statements) {
 		return false, reject
 	}
 	for i, stmt := range statements {
 		op := proc.operations[i]
-		if op.assignment == nil || op != (boundOperation{span: stmt.Span, assignment: op.assignment}) ||
-			!body.destination(stmt.Name).matchesLet(m, &facts[i], "Double") ||
-			!body.assignment(stmt, &facts[i], op.assignment) {
+		var live *ValueAssignment
+		if body.locals != 0 {
+			live = &m.original.doubleLocalAssignments[i]
+		}
+		if !body.matchesOperation(m, stmt, op, &facts[i], live) {
 			return false, unsupported("Double assignment does not match its checked source", stmt.Span)
 		}
 	}

@@ -49,6 +49,7 @@ func strictDoubleBodySource(proc syntax.Item) (doubleBody, *syntax.Item) {
 	_, end := proc.Span.Bounds()
 	tail := strings.LastIndexByte(text[:end], '\n') + 1
 	body := newDoubleBody(proc)
+	body.scope.integerLocalStores = true
 	if tail <= previous || !subtotalWords(text[tail:end], "End Function") {
 		return body, &proc
 	}
@@ -175,9 +176,16 @@ func (m *boundModule) verifiedDoubleBody(module syntax.Module, r *Result) (*synt
 	if invalid != nil || !body.matchesSymbols(module, m.symbols) || len(r.ValueAssignments) != len(raw.Body)-body.locals {
 		return nil, empty
 	}
+	if body.locals != 0 {
+		original, originalProc, _ := originalDoubleIf(module.Source)
+		if originalProc == nil || !sameResultArithmeticEvidence(original, module) ||
+			!sameResultArithmeticEvidence(original, r.sourceModule) {
+			return nil, empty
+		}
+	}
 	for i, stmt := range raw.Body[body.locals:] {
 		fact := &r.ValueAssignments[i]
-		if !body.destination(stmt.Name).matchesLet(m, fact, "Double") || !body.assignment(stmt, fact, nil) {
+		if !body.matchesCheckedAssignment(m, stmt, fact) {
 			return nil, empty
 		}
 	}
@@ -185,6 +193,62 @@ func (m *boundModule) verifiedDoubleBody(module syntax.Module, r *Result) (*synt
 		return nil, empty
 	}
 	return raw, body
+}
+
+// The source verifier derives the expression type before choosing the store
+// conversion. Grouping does not change the root operation.
+func doubleLetConversion(raw *syntax.Expression, typ string, role boundRole, integerLocalStores bool) letConversion {
+	switch {
+	case typ == "Double":
+		return letConversion{"Double", "Double"}
+	case typ == "Integer" && integerLocalStores && role == boundLocalRole:
+		for raw != nil && raw.Kind == syntax.GroupExpression {
+			raw = raw.Left
+		}
+		if raw != nil && raw.Kind == syntax.BinaryExpression {
+			return letConversion{"Integer", "Double"}
+		}
+	}
+	return letConversion{}
+}
+
+func (b doubleBody) matchesCheckedAssignment(m *boundModule, stmt syntax.Item, fact *ValueAssignment) bool {
+	dst := b.destination(stmt.Name)
+	return dst.matchesDeclaredDestination(m.source, m.symbols, fact) && b.assignment(stmt, fact, nil)
+}
+
+func (b doubleBody) bindAssignment(m *boundModule, stmt syntax.Item, fact *ValueAssignment, value boundValue) *boundAssignment {
+	dst := b.destination(stmt.Name)
+	conversion := doubleLetConversion(doubleAssignmentRHS(stmt), value.typ, dst.declaration.id.role, b.scope.integerLocalStores)
+	if conversion.to != "Double" || fact.SourceType != conversion.from ||
+		!dst.matchesDeclaredDestination(m.source, m.symbols, fact) {
+		return nil
+	}
+	return &boundAssignment{
+		target: boundLocation{id: dst.declaration.id, site: dst.use, typ: conversion.to},
+		value:  value, association: fact, conversion: conversion,
+	}
+}
+
+func (b doubleBody) matchesOperation(m *boundModule, stmt syntax.Item, op boundOperation, fact, live *ValueAssignment) bool {
+	dst := b.destination(stmt.Name)
+	if op.assignment == nil || op != (boundOperation{span: stmt.Span, assignment: op.assignment}) ||
+		!dst.matchesDeclaredDestination(m.source, m.symbols, fact) {
+		return false
+	}
+	if live == nil {
+		return b.assignment(stmt, fact, op.assignment)
+	}
+	return op.assignment.association == live &&
+		b.assignmentScope().matchesAssignment(stmt, dst, live, op.assignment) &&
+		b.assignment(stmt, fact, nil)
+}
+
+func retainDoubleAssignments(evidence *boundSourceEvidence) {
+	for i := range evidence.checks.ValueAssignments {
+		fact := &evidence.checks.ValueAssignments[i]
+		fact.expression = freezeResultArithmeticExpression(fact.expression)
+	}
 }
 
 func (b doubleBody) matchesSymbols(module syntax.Module, symbols map[boundID]boundSymbol) bool {

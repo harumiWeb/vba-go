@@ -74,6 +74,7 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 	parentCells := v.cells
 	parentDepth, parentRoundFrame := v.depth, v.roundFrame
 	parentExternalEntry := v.externalVariantFrame
+	parentDoubleLocalFrame := v.doubleLocalFrame
 	parentArrays := v.arrays
 	parentDynamicArrays := v.dynamicArrays
 	parentResult, parentHasResult, parentResultSpan := v.result, v.hasResult, v.resultSpan
@@ -103,8 +104,10 @@ func (v *interpreter) call(target uint32, arguments []Value, parameterOrder []ui
 		len(procedure.DynamicArrays) == 0 && (len(procedure.ByRef) == 0 || len(procedure.ByRef) == 2)
 	v.result, v.hasResult, v.resultSpan = procedure.Result, true, source.Span{}
 	v.externalVariantFrame = externalEntry
+	v.doubleLocalFrame = straightDouble
 	exit, err := v.execute(procedure.Code)
 	v.externalVariantFrame = parentExternalEntry
+	v.doubleLocalFrame = parentDoubleLocalFrame
 	result, resultOK := v.readSlot(procedure.Result)
 	resultSpan := v.resultSpan
 	if depth == 0 {

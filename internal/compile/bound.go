@@ -621,6 +621,10 @@ func assembleNonDoubleIfModule(module syntax.Module, r *Result, symbols map[boun
 		}
 	}
 	doubleEntry, doubleLocals := m.verifiedDoubleBody(module, r)
+	if doubleEntry != nil && doubleLocals.locals != 0 {
+		m.original.doubleLocalAssignments = r.ValueAssignments
+		retainDoubleAssignments(m.original)
+	}
 	// The second result marks a successful single String result concat.
 	bindValue := func(owner *boundProcedure, proc, item *syntax.Item, a *ValueAssignment, arithmetic *resultArithmeticSource) (*boundAssignment, bool) {
 		if hasDoubleFormals(*proc) && proc != verifiedSubtotal {
@@ -631,7 +635,7 @@ func assembleNonDoubleIfModule(module syntax.Module, r *Result, symbols map[boun
 			if !ok {
 				return nil, false
 			}
-			return doubleLocals.destination(item.Name).bindLet(m, a, value), false
+			return doubleLocals.bindAssignment(m, *item, a, value), false
 		}
 		if m.original != nil {
 			if _, ok := m.original.stringResultCopies[item.Span]; ok {

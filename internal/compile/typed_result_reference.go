@@ -172,6 +172,11 @@ func (dst typedResultDestination) matchesLet(m *boundModule, actual *ValueAssign
 }
 
 func (dst typedResultDestination) matchesDeclaredLet(src source.Snapshot, symbols map[boundID]boundSymbol, actual *ValueAssignment, typ string) bool {
+	return dst.matchesDeclaredDestination(src, symbols, actual) &&
+		actual.SourceType == typ && strings.EqualFold(dst.declaration.typ.Text, typ)
+}
+
+func (dst typedResultDestination) matchesDeclaredDestination(src source.Snapshot, symbols map[boundID]boundSymbol, actual *ValueAssignment) bool {
 	d := dst.declaration
 	start, end := actual.Span.Bounds()
 	return actual.Span.Source() == src && d.name.Span.Source() == src && d.typ.Span.Source() == src &&
@@ -179,8 +184,7 @@ func (dst typedResultDestination) matchesDeclaredLet(src source.Snapshot, symbol
 		d.matchesSymbol(symbols, dst.owner, false) && actual.Declaration == d.name && actual.Target == dst.use &&
 		actual.TargetType == d.typ && actual.arrayTarget == nil &&
 		actual.FunctionResult == (d.id.role == boundResultRole) &&
-		(d.id.role == boundResultRole || d.id.role == boundLocalRole && boundStorage(symbols, d.name) == d.id) &&
-		actual.SourceType == typ && strings.EqualFold(d.typ.Text, typ)
+		(d.id.role == boundResultRole || d.id.role == boundLocalRole && boundStorage(symbols, d.name) == d.id)
 }
 
 func (dst typedResultDestination) bindLet(m *boundModule, actual *ValueAssignment, value boundValue) *boundAssignment {

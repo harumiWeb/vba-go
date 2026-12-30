@@ -16,6 +16,10 @@ type totalOperand struct {
 }
 
 func validDoubleExpression(code []Instruction, doubleLoad func(Instruction) bool) bool {
+	return validNumericExpression(code, doubleLoad, "Double")
+}
+
+func validNumericExpression(code []Instruction, doubleLoad func(Instruction) bool, resultType string) bool {
 	stack := make([]totalOperand, 0, 4)
 	for _, in := range code {
 		in.Span = source.Span{}
@@ -28,7 +32,7 @@ func validDoubleExpression(code []Instruction, doubleLoad func(Instruction) bool
 			}
 			stack = append(stack, totalOperand{typ: "Integer", literalTwo: in.Integer == 2})
 		case LoadDouble:
-			if !doubleLoad(in) {
+			if doubleLoad == nil || !doubleLoad(in) {
 				return false
 			}
 			stack = append(stack, totalOperand{typ: "Double"})
@@ -68,7 +72,7 @@ func validDoubleExpression(code []Instruction, doubleLoad func(Instruction) bool
 			return false
 		}
 	}
-	return len(stack) == 1 && stack[0].typ == "Double" && stack[0].from == ""
+	return len(stack) == 1 && stack[0].typ == resultType && stack[0].from == ""
 }
 
 func totalBinaryInputs(typ, left, right string) bool {

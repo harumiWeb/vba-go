@@ -88,6 +88,15 @@ operands, other operators in the assignments, literals, grouping, chained
 expressions, calls, result reads, additional statements, `ElseIf`, nesting and
 conditional compilation. Microsoft VBA behavior for these profiles is unverified.
 
+In the straight-line two-Double entry, a declared Double local may receive a
+binary Integer expression built from decimal literals between 0 and 32767,
+parentheses, and binary `+`, `-`, or `*`. For example, `fixedFee = (10 + 2)`
+calculates the value in Integer and then converts it once to Double. The
+conversion uses one instruction at the full right-hand-side span. Overflow
+in any Integer operation raises guest error 6 at that operator before
+conversion or storage. This also works in bodies with verified result reads.
+A function result still requires a Double expression.
+
 The same runtime entry can declare one leading scalar Double local and assign
 it once before the terminal `If`. Use one `+`, `-` or `*` on bare parameter names
 for that store. A parameter may appear twice. Compare the stored local with one
