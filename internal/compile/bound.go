@@ -61,7 +61,8 @@ type boundModule struct {
 	mixedCalls      map[source.Span]*Call
 	selectorOrigins map[boundID]map[source.Span]selectorFormal
 	selectorCalls   []selectorCall
-	declaredString  boundID // Set when execution requires the declared String source proof.
+	doubleIfSite    source.Span // Admission site for the closed runtime branch profile.
+	declaredString  boundID     // Set when execution requires the declared String source proof.
 
 	// Only owners of selected copies have entries in these inventories.
 	basicCopySource   map[boundID]*basicCopySource
@@ -492,6 +493,9 @@ func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment)
 }
 
 func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, project ...syntax.Module) *boundModule {
+	if r.doubleIfSite.HasLocation() || r.runtimeVariantSlice && doubleIfSource(module, doubleEntrySource(module)) != nil {
+		return assembleDoubleIf(module, r, symbols)
+	}
 	// Incomplete checking already prevents preparation. For complete
 	// checks, establish the source obligation before walking checked operands.
 	if len(r.Gaps) == 0 && len(r.Violations) == 0 {
@@ -542,6 +546,9 @@ func incompleteBoundAt(src source.Snapshot, r *Result, span source.Span) *boundM
 
 // verifiedSubtotal is the exact item checked by buildBoundModule in this call.
 func assembleBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, verifiedSubtotal *syntax.Item, project ...syntax.Module) *boundModule {
+	if r.doubleIfSite.HasLocation() || r.runtimeVariantSlice && doubleIfSource(module, doubleEntrySource(module)) != nil {
+		return assembleDoubleIf(module, r, symbols)
+	}
 	// A damaged syntax inventory and a missing marker can both conceal a
 	// subtotal from declaration recognition. Stop before retaining evidence
 	// or descending into any checked operand.

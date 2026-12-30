@@ -646,7 +646,18 @@ func (v *interpreter) evaluate(program []Instruction) (Value, error) {
 			}
 			right, left := stack[len(stack)-1], stack[len(stack)-2]
 			stack = stack[:len(stack)-2]
-			if (instruction.Type != "Integer" && instruction.Type != "Long") || left.Kind.Name() != instruction.Type || right.Kind.Name() != instruction.Type {
+			if left.Kind.Name() != instruction.Type || right.Kind.Name() != instruction.Type {
+				return Value{}, unsupported("bytecode comparison operand type mismatch", instruction.Span)
+			}
+			if instruction.Type == "Double" {
+				if instruction.Operator != ">" || math.IsNaN(left.Double) || math.IsNaN(right.Double) ||
+					math.IsInf(left.Double, 0) || math.IsInf(right.Double, 0) {
+					return Value{}, unsupported("Double comparison requires finite operands and greater-than", instruction.Span)
+				}
+				stack = append(stack, Value{Kind: ValueKindBoolean, Boolean: left.Double > right.Double})
+				continue
+			}
+			if instruction.Type != "Integer" && instruction.Type != "Long" {
 				return Value{}, unsupported("bytecode comparison operand type mismatch", instruction.Span)
 			}
 			var result bool

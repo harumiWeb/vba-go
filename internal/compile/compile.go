@@ -157,6 +157,7 @@ type Result struct {
 	typeBindings            []externalTypeBinding
 	labels                  []syntax.Atom
 	conditions              []checkedCondition
+	doubleIfSite            source.Span
 	uncheckedCaseBodies     map[source.Span]*caseEvidence // Branch source witnesses when the selector condition was rejected.
 	loops                   []checkedFor
 	dynamicRedims           []checkedRedim

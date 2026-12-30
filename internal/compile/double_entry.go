@@ -84,6 +84,12 @@ func checkDoubleEntryBody(r *Result, proc syntax.Item) {
 	if !uniquePairFormalNames(proc) {
 		return
 	}
+	if r.runtimeVariantSlice {
+		if item := doubleIfSource(r.sourceModule, &proc); item != nil {
+			checkDoubleIf(r, proc, item)
+			return
+		}
+	}
 	body, invalid := doubleBodySource(proc)
 	if invalid != nil {
 		r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", invalid.Span, "Expected leading Double locals and straight-line Double assignments")
@@ -359,6 +365,9 @@ func validDoubleRawOperand(e *syntax.Expression) bool {
 }
 
 func (m *boundModule) validateDoubleEntry(proc *boundProcedure, isCallee bool) (bool, error) {
+	if m.doubleIfSite.HasLocation() || m.original != nil && m.original.checks.doubleIfSite.HasLocation() {
+		return m.validateDoubleIf(proc, isCallee)
+	}
 	var raw *syntax.Item
 	if m.original != nil {
 		raw = doubleEntrySource(m.original.module)
