@@ -607,18 +607,18 @@ func assembleBoundModule(module syntax.Module, r *Result, symbols map[boundID]bo
 			site.actualIndex = i
 		}
 	}
-	var doubleEntry *syntax.Item
-	if r.runtimeVariantSlice {
-		doubleEntry = doubleEntrySource(module)
-		if doubleEntry != nil && (!uniquePairFormalNames(*doubleEntry) || firstInvalidDoubleStatement(*doubleEntry) != nil) {
-			doubleEntry = nil
-		}
-	}
+	doubleEntry, doubleLocals := m.verifiedDoubleBody(module, r)
 	// The second result marks a successful single String result concat.
 	bindValue := func(owner *boundProcedure, proc, item *syntax.Item, a *ValueAssignment, arithmetic *resultArithmeticSource) (*boundAssignment, bool) {
-		if hasDoubleFormals(*proc) && proc != verifiedSubtotal &&
-			(doubleEntry == nil || doubleEntry.Span != proc.Span || !matchesDoubleAssignment(*doubleEntry, *item, a, nil)) {
-			return nil, false
+		if hasDoubleFormals(*proc) && proc != verifiedSubtotal {
+			if doubleEntry == nil || doubleEntry.Span != proc.Span {
+				return nil, false
+			}
+			value, ok := makeBoundOperand(a.expression, symbols, resultContext{doubleEntry: &doubleLocals})
+			if !ok {
+				return nil, false
+			}
+			return doubleLocals.destination(item.Name).bindLet(m, a, value), false
 		}
 		if m.original != nil {
 			if _, ok := m.original.stringResultCopies[item.Span]; ok {

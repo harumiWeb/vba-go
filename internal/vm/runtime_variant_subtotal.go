@@ -71,7 +71,7 @@ func (f externalSubtotalFrame) statements(code []Instruction, counter *Location,
 			if in.Location == f.result {
 				valid = counter == nil && len(rhs) == 1 && f.doubleLoad(rhs[0])
 				if f.rate != nil {
-					valid = counter == nil && f.resultExpression(rhs)
+					valid = counter == nil && validDoubleExpression(rhs, f.doubleLoad)
 				}
 				assigned = assigned || valid
 			} else {

@@ -272,7 +272,7 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 					return e
 				}
 			}
-			if r.runtimeVariantSubtotal {
+			if mode.isDouble() || r.runtimeVariantSubtotal {
 				if local, ok := precedingDoubleLocal(proc, item, expr.Site.Text); ok {
 					e.typ, e.declaration = "Double", local.Name
 					return e
@@ -747,14 +747,15 @@ func makeBoundExpression(e *checkedExpression, symbols map[boundID]boundSymbol) 
 // Match a checked read to the original operand, even when the same name
 // appears several times. A lost result ID must never select ordinary storage.
 type resultContext struct {
-	header     syntax.Atom
-	raw        *syntax.Expression
-	mode       resultReadMode
-	concat     *stringConcatBinding
-	position   uint8
-	longLocal  *longLocalBinding
-	longResult *resultArithmeticSource
-	expected   *checkedExpression
+	header      syntax.Atom
+	raw         *syntax.Expression
+	mode        resultReadMode
+	concat      *stringConcatBinding
+	position    uint8
+	longLocal   *longLocalBinding
+	longResult  *resultArithmeticSource
+	expected    *checkedExpression
+	doubleEntry *doubleBody
 }
 
 func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx resultContext) (boundValue, bool) {
@@ -825,6 +826,19 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 	switch e.kind {
 	case syntax.NumberExpression, syntax.StringExpression, syntax.BooleanExpression, syntax.NullExpression:
 	case syntax.NameExpression, syntax.QualifiedNameExpression:
+		if entry := ctx.doubleEntry; entry != nil {
+			id := boundStorage(symbols, e.declaration)
+			symbol := symbols[id]
+			want := declaredRead{
+				use: e.site, owner: entry.owner, typ: "Double",
+				declaration: entry.scope.names[strings.ToLower(e.site.Text)],
+			}
+			actual := declaredRead{
+				use: e.site, owner: symbol.owner, typ: e.typ,
+				declaration: longLocalDeclaration{id: id, name: e.declaration, typ: symbol.typ, passing: symbol.passing},
+			}
+			return want.bind(symbols, actual)
+		}
 		v.declaration = boundStorage(symbols, e.declaration)
 		if v.declaration == (boundID{}) {
 			return boundValue{}, false
@@ -849,7 +863,7 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 		v.unary = new(child)
 		v.unarySpan = e.operator.Span
 	case syntax.BinaryExpression, syntax.ComparisonExpression:
-		var lhs, rhs resultContext
+		lhs, rhs := resultContext{doubleEntry: ctx.doubleEntry}, resultContext{doubleEntry: ctx.doubleEntry}
 		if l, r := ctx.mode.childModes(e.operator.Text); l != noResultRead && e.kind == syntax.BinaryExpression {
 			lhs, rhs = ctx, ctx
 			lhs.raw, lhs.mode = ctx.raw.Left, l
@@ -889,7 +903,7 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 				return v, true
 			}
 			for _, argument := range e.arguments {
-				bound, ok := makeBoundExpression(argument, symbols)
+				bound, ok := makeBoundOperand(argument, symbols, resultContext{doubleEntry: ctx.doubleEntry})
 				if !ok {
 					return boundValue{}, false
 				}

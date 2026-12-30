@@ -121,6 +121,21 @@ vba run LineFees.bas --entry LineFees --args '[{"type":"Variant","subtype":"Vari
 出力は `0.24` です。2件の数値行がそれぞれ 0.125 になり、0.12 に丸められてから
 加算されます。集計後に一度だけ丸めると 0.25 になります。
 
+次の例を `InvoiceNet.bas` に保存します。Double 引数が二つの実行入口では、実行文に先立つ単一変数の `Dim ... As Double` 宣言を使えます。各局所変数には読み出し前に代入が必要で、少なくとも一度は読み出します。この例の出力は `7.88` です。
+
+~~~vb
+Option Explicit
+Public Function InvoiceNet(ByVal amount As Double, ByVal rate As Double) As Double
+    Dim fee As Double
+    fee = Round(amount * rate, 2)
+    InvoiceNet = amount - fee
+End Function
+~~~
+
+~~~sh
+vba run InvoiceNet.bas --entry InvoiceNet --args '[{"type":"Double","value":9},{"type":"Double","value":0.125}]'
+~~~
+
 Double 引数が二つの実行入口と上記の Variant/Double の結果式では、
 修飾されず同名宣言に隠されていない `Round(D, 2)` を Double のオペランドとして使えます。第1引数は別の `Round` を含まない
 Double の式で、第2引数はリテラルトークン `2` です。有限の binary64 値を

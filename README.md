@@ -139,6 +139,21 @@ vba run LineFees.bas --entry LineFees --args '[{"type":"Variant","subtype":"Vari
 This prints `0.24`. Each of the two numeric rows produces 0.125 and rounds
 to 0.12 before addition. Rounding the subtotal once produces 0.25.
 
+Save this example as `InvoiceNet.bas`. The two-Double runtime entry accepts leading scalar `Dim ... As Double` declarations. Store each local before its first read and read it at least once. This example prints `7.88`.
+
+~~~vb
+Option Explicit
+Public Function InvoiceNet(ByVal amount As Double, ByVal rate As Double) As Double
+    Dim fee As Double
+    fee = Round(amount * rate, 2)
+    InvoiceNet = amount - fee
+End Function
+~~~
+
+~~~sh
+vba run InvoiceNet.bas --entry InvoiceNet --args '[{"type":"Double","value":9},{"type":"Double","value":0.125}]'
+~~~
+
 In a two-Double entry or the Variant/Double result expression above, an
 unqualified and unshadowed `Round(D, 2)` can appear anywhere a Double operand
 is allowed. The first argument is a Double

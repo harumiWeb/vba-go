@@ -15,7 +15,7 @@ type totalOperand struct {
 	literalTwo, rounded bool
 }
 
-func (f externalSubtotalFrame) resultExpression(code []Instruction) bool {
+func validDoubleExpression(code []Instruction, doubleLoad func(Instruction) bool) bool {
 	stack := make([]totalOperand, 0, 4)
 	for _, in := range code {
 		in.Span = source.Span{}
@@ -28,7 +28,7 @@ func (f externalSubtotalFrame) resultExpression(code []Instruction) bool {
 			}
 			stack = append(stack, totalOperand{typ: "Integer", literalTwo: in.Integer == 2})
 		case LoadDouble:
-			if !f.doubleLoad(in) {
+			if !doubleLoad(in) {
 				return false
 			}
 			stack = append(stack, totalOperand{typ: "Double"})

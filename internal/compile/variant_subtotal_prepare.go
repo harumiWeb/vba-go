@@ -212,7 +212,7 @@ func (v *subtotalVerification) assignmentAt(item syntax.Item, bound *boundAssign
 			return false
 		}
 		start, end := item.Value.Span.Bounds()
-		scope := doubleSourceScope{v.procedure, v.names}
+		scope := doubleSourceScope{procedure: v.procedure, names: v.names}
 		return scope.expressionType(raw, fact.expression, value, start, end, item.Expression != nil, true) == "Double"
 	}
 	if item.Kind == syntax.Assignment {

@@ -56,14 +56,12 @@ func roundActuals(proc syntax.Item, expr *syntax.Expression, direct, subtotalTer
 			return actuals, false
 		}
 	}
-	if mixedVariantFormals(proc) {
-		for _, item := range proc.Body {
-			if item.Kind != syntax.Local {
-				break
-			}
-			if strings.EqualFold(item.Name.Text, call.Name.Text) {
-				return actuals, false
-			}
+	for _, item := range proc.Body {
+		if item.Kind != syntax.Local {
+			break
+		}
+		if strings.EqualFold(item.Name.Text, call.Name.Text) {
+			return actuals, false
 		}
 	}
 	src := proc.Span.Source()

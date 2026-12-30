@@ -79,27 +79,32 @@ func uniquePairFormalNames(proc syntax.Item) bool {
 		!strings.EqualFold(second, proc.Name.Text)
 }
 
-func firstInvalidDoubleStatement(proc syntax.Item) *syntax.Item {
-	for i, stmt := range proc.Body {
-		if doubleResultRHS(proc, stmt) == nil {
-			return &proc.Body[i]
-		}
-	}
-	return nil
-}
-
 func checkDoubleEntryBody(r *Result, proc syntax.Item) {
-	// checkProcedure has already reported duplicate or conflicting formals.
+	// checkProcedure has already reported conflicting formals.
 	if !uniquePairFormalNames(proc) {
 		return
 	}
-	if invalid := firstInvalidDoubleStatement(proc); invalid != nil {
-		r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", invalid.Span, "Expected a Double Function result assignment")
+	body, invalid := doubleBodySource(proc)
+	if invalid != nil {
+		r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", invalid.Span, "Expected leading Double locals and straight-line Double assignments")
 		return
 	}
-	for i, stmt := range proc.Body {
-		stmt.Arithmetic = doubleResultRHS(proc, stmt)
-		checkArithmeticAssignment(r, proc, stmt, directStatementPosition{i, i}, nil, true)
+	for i, stmt := range proc.Body[body.locals:] {
+		raw := stmt
+		stmt.Arithmetic = doubleAssignmentRHS(stmt)
+		before := len(r.ValueAssignments)
+		checkArithmeticAssignment(r, proc, stmt, directStatementPosition{body.locals + i, i}, nil, true)
+		if len(r.ValueAssignments) == before {
+			return
+		}
+		if !body.assignment(raw, &r.ValueAssignments[before], nil) {
+			r.ValueAssignments = r.ValueAssignments[:before]
+			r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", raw.Span, "Double assignment requires a proved destination and already stored local operands")
+			return
+		}
+	}
+	if !body.complete() {
+		r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", proc.Span, "Double locals require a store and a later read, and the function requires a result assignment")
 	}
 }
 
@@ -117,7 +122,14 @@ func doubleFormal(proc syntax.Item, use syntax.Atom) (syntax.Item, bool) {
 }
 
 func doubleResultRHS(proc, stmt syntax.Item) *syntax.Expression {
-	if !directScalarAssignment(stmt) || !strings.EqualFold(stmt.Name.Text, proc.Name.Text) ||
+	if !strings.EqualFold(stmt.Name.Text, proc.Name.Text) {
+		return nil
+	}
+	return doubleAssignmentRHS(stmt)
+}
+
+func doubleAssignmentRHS(stmt syntax.Item) *syntax.Expression {
+	if !directScalarAssignment(stmt) ||
 		!reflect.DeepEqual(stmt, syntax.Item{Kind: stmt.Kind, Grammar: stmt.Grammar, Span: stmt.Span,
 			Name: stmt.Name, Value: stmt.Value, Arithmetic: stmt.Arithmetic, Expression: stmt.Expression}) {
 		return nil
@@ -140,17 +152,17 @@ func doubleResultRHS(proc, stmt syntax.Item) *syntax.Expression {
 	return nil
 }
 
-func matchesDoubleAssignment(proc, stmt syntax.Item, fact *ValueAssignment, actual *boundAssignment) bool {
-	raw := doubleResultRHS(proc, stmt)
+func (s doubleSourceScope) matchesAssignment(stmt syntax.Item, dst typedResultDestination, fact *ValueAssignment, actual *boundAssignment) bool {
+	raw := doubleAssignmentRHS(stmt)
 	if raw == nil || raw.Site != stmt.Value || fact == nil || fact.expression == nil {
 		return false
 	}
-	want := ValueAssignment{Span: stmt.Span, Target: stmt.Name, Declaration: proc.Name, TargetType: proc.Type,
-		Value: stmt.Value, SourceType: "Double", FunctionResult: true, expression: fact.expression}
+	want := ValueAssignment{Span: stmt.Span, Target: stmt.Name, Declaration: dst.declaration.name, TargetType: dst.declaration.typ,
+		Value: stmt.Value, SourceType: "Double", FunctionResult: dst.declaration.id.role == boundResultRole, expression: fact.expression}
 	if *fact != want {
 		return false
 	}
-	src := proc.Span.Source()
+	src := s.procedure.Span.Source()
 	lo, hi := stmt.Span.Bounds()
 	nameStart, afterName := stmt.Name.Span.Bounds()
 	if stmt.Span.Source() != src || !longLocalToken(src, stmt.Name, lo, hi) ||
@@ -165,15 +177,14 @@ func matchesDoubleAssignment(proc, stmt syntax.Item, fact *ValueAssignment, actu
 	}
 	var value *boundValue
 	if actual != nil {
-		target := boundLocation{id: boundID{proc.Name.Span, boundResultRole}, site: stmt.Name, typ: "Double"}
+		target := boundLocation{id: dst.declaration.id, site: stmt.Name, typ: "Double"}
 		if actual.integer != nil || actual.association == nil || *actual.association != want ||
 			actual.target != target || actual.conversion != (letConversion{"Double", "Double"}) {
 			return false
 		}
 		value = &actual.value
 	}
-	scope := doubleSourceScope{procedure: proc}
-	return scope.expressionType(raw, fact.expression, value, start, end, stmt.Expression != nil, true) == "Double"
+	return s.expressionType(raw, fact.expression, value, start, end, stmt.Expression != nil, true) == "Double"
 }
 
 // doubleEntryPrecedence returns zero for operators outside the Double result
@@ -204,13 +215,20 @@ func doubleEntryBinaryType(operator, left, right string) string {
 
 type doubleSourceScope struct {
 	procedure syntax.Item
-	names     map[string]longLocalDeclaration // Source declarations of a validated subtotal.
+	names     map[string]longLocalDeclaration
+	flow      *doubleBodyFlow // Present only in the two-Double entry.
 }
 
 func (s doubleSourceScope) declaration(site syntax.Atom) longLocalDeclaration {
 	if s.names != nil {
 		d := s.names[strings.ToLower(site.Text)]
 		if strings.EqualFold(d.typ.Text, "Double") && (d.id.role == boundParameterRole || d.id.role == boundLocalRole) {
+			if s.flow != nil && d.id.role == boundLocalRole {
+				if !s.flow.stored[d.id] {
+					return longLocalDeclaration{}
+				}
+				s.flow.read[d.id] = true
+			}
 			return d
 		}
 		return longLocalDeclaration{}
@@ -251,8 +269,6 @@ func (s doubleSourceScope) expressionType(r *syntax.Expression, c *checkedExpres
 		return ""
 	}
 	var typ string
-	var declaration syntax.Atom
-	var id boundID
 	switch r.Kind {
 	case syntax.NameExpression, syntax.NumberExpression:
 		if c.left != nil || c.right != nil {
@@ -263,8 +279,11 @@ func (s doubleSourceScope) expressionType(r *syntax.Expression, c *checkedExpres
 			if decl.id == (boundID{}) {
 				return ""
 			}
-			declaration, id = decl.name, decl.id
-			typ = "Double"
+			read := declaredRead{use: r.Site, declaration: decl, typ: "Double"}
+			if !read.matchesCheckedName(c, boundID{}) || v != nil && !read.matchesBoundLeaf(*v) {
+				return ""
+			}
+			return "Double"
 		} else {
 			if _, ok := smallInteger(r.Site.Text); !ok {
 				return ""
@@ -299,7 +318,7 @@ func (s doubleSourceScope) expressionType(r *syntax.Expression, c *checkedExpres
 	default:
 		return ""
 	}
-	if c.typ != typ || c.declaration != declaration || v != nil && (v.typ != typ || v.declaration != id) {
+	if c.typ != typ || c.declaration != (syntax.Atom{}) || v != nil && (v.typ != typ || v.declaration != (boundID{})) {
 		return ""
 	}
 	return typ
@@ -357,7 +376,7 @@ func (m *boundModule) validateDoubleEntry(proc *boundProcedure, isCallee bool) (
 	}
 	reject := unsupported("Double entry does not match its checked source", proc.span)
 	if raw == nil || isCallee || !m.original.checks.runtimeVariantSlice || m.original.module.Source != m.source ||
-		!uniquePairFormalNames(*raw) || firstInvalidDoubleStatement(*raw) != nil ||
+		!uniquePairFormalNames(*raw) ||
 		len(m.procedures) != 1 || proc.span != raw.Span || proc.id != (boundID{raw.Name.Span, boundProcedureRole}) ||
 		proc.result != (boundID{raw.Name.Span, boundResultRole}) || len(proc.parameters) != len(raw.Parameters) {
 		return false, reject
@@ -367,22 +386,26 @@ func (m *boundModule) validateDoubleEntry(proc *boundProcedure, isCallee bool) (
 			return false, reject
 		}
 	}
-	// Source declaration order fixes the formal slots independently of the
-	// actual symbols and operations. There is no other storage in this slice.
-	symbolsMatch := len(m.symbols) == 2+len(raw.Parameters)
-	visitBoundDeclarations(m.original.module, func(expected boundSymbol) {
-		symbolsMatch = symbolsMatch && reflect.DeepEqual(m.symbols[expected.id], expected)
-	})
-	facts := m.original.checks.ValueAssignments
-	if !symbolsMatch || len(facts) != len(raw.Body) || len(proc.operations) != len(raw.Body) {
+	body, invalid := doubleBodySource(*raw)
+	if invalid != nil {
 		return false, reject
 	}
-	for i, stmt := range raw.Body {
+	facts := m.original.checks.ValueAssignments
+	statements := raw.Body[body.locals:]
+	if !body.matchesSymbols(m.original.module, m.symbols) || len(m.original.checks.Assignments) != 0 ||
+		len(facts) != len(statements) || len(proc.operations) != len(statements) {
+		return false, reject
+	}
+	for i, stmt := range statements {
 		op := proc.operations[i]
 		if op.assignment == nil || op != (boundOperation{span: stmt.Span, assignment: op.assignment}) ||
-			!matchesDoubleAssignment(*raw, stmt, &facts[i], op.assignment) {
-			return false, unsupported("Double result assignment does not match its checked source", stmt.Span)
+			!body.destination(stmt.Name).matchesLet(m, &facts[i], "Double") ||
+			!body.assignment(stmt, &facts[i], op.assignment) {
+			return false, unsupported("Double assignment does not match its checked source", stmt.Span)
 		}
+	}
+	if !body.complete() {
+		return false, reject
 	}
 	return true, nil
 }
