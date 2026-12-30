@@ -19,6 +19,29 @@ type doubleBody struct {
 }
 
 func doubleBodySource(proc syntax.Item) (doubleBody, *syntax.Item) {
+	body, invalid := strictDoubleBodySource(proc)
+	if invalid == nil || body.locals != 0 {
+		return body, invalid
+	}
+
+	// The old result-only path consumed the parser's selected statements.
+	// A source gap can contain directives or a skipped branch. Before using
+	// that path, recover the original projection on the same snapshot.
+	for _, item := range proc.Body {
+		if doubleResultRHS(proc, item) == nil {
+			return body, invalid
+		}
+	}
+	module, err := parseSourceInContext(proc.Span.Source(), nil, true)
+	if err == nil {
+		if original := doubleEntrySource(module); original != nil && reflect.DeepEqual(*original, proc) {
+			return body, nil
+		}
+	}
+	return body, invalid
+}
+
+func strictDoubleBodySource(proc syntax.Item) (doubleBody, *syntax.Item) {
 	src := proc.Span.Source()
 	text := src.Text()
 	_, previous := proc.Type.Span.Bounds()
