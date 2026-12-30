@@ -59,13 +59,13 @@ func assembleDoubleResultReads(module syntax.Module, r *Result, symbols map[boun
 	if !body.scope.resultReads {
 		return nil
 	}
+	statements := proc.Body[body.locals:]
 	m := &boundModule{source: module.Source, symbols: symbols,
 		execution: boundExecutionSupport{state: boundExecutionNotImplemented}}
 	if r.doubleEntrySnapshot != original.Source || module.Source != original.Source || !sameResultArithmeticEvidence(original, module) ||
 		!body.matchesResultReadChecks(m, original, r) {
-		return incompleteBoundAt(module.Source, r, proc.Body[0].Span)
+		return incompleteBoundAt(module.Source, r, statements[0].Span)
 	}
-	statements := proc.Body[body.locals:]
 	modes := make([]resultReadMode, len(statements))
 	for i, stmt := range statements {
 		fact := &r.ValueAssignments[i]
