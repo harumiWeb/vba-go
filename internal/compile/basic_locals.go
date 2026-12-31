@@ -113,6 +113,14 @@ func checkBasicLocalAssignment(r *Result, proc, item syntax.Item, parent syntax.
 		}
 		if !ok {
 			a := ValueAssignment{Span: item.Span, Target: item.Name, Declaration: local.Name, TargetType: local.Type, Value: item.Value}
+			if scope := r.declaredString; targetType == "String" && scope.isStringPair(boundID{proc.Name.Span, boundProcedureRole}) {
+				formal := scope.names[strings.ToLower(item.Value.Text)]
+				if formal.id.role == boundParameterRole {
+					a.SourceDeclaration, a.SourceType = formal.name, "String"
+					r.ValueAssignments = append(r.ValueAssignments, a)
+					return
+				}
+			}
 			if targetType == "String" && r.isCheckedStringResultCopy(proc, item, local) {
 				a.SourceType, a.SourceDeclaration = "String", proc.Name
 				a.expression = functionResultRead(item.Value, proc.Name, proc.Type, a.SourceType).checkedLeaf()

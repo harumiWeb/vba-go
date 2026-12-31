@@ -298,6 +298,8 @@ func normalizeContext(n *sitter.Node, s source.Snapshot, moduleLevel bool, const
 				return out
 			}
 		}
+		stringPair := runtimeString && moduleLevel && strings.EqualFold(words, "Public Function") &&
+			strings.EqualFold(out.Type.Text, "String") && len(out.Parameters) == 2
 		doubleEntry := publicDouble && len(out.Parameters) == 2
 		mixedEntry := doubleEntry && strings.EqualFold(out.Parameters[0].Type.Text, "Variant") &&
 			strings.EqualFold(out.Parameters[1].Type.Text, "Double")
@@ -307,6 +309,9 @@ func normalizeContext(n *sitter.Node, s source.Snapshot, moduleLevel bool, const
 		variantEntry = variantEntry || strings.EqualFold(words, "Public Function") && strings.EqualFold(out.Type.Text, "Double") &&
 			len(out.Parameters) == 1 && strings.EqualFold(out.Parameters[0].Type.Text, "Variant")
 		for _, parameter := range out.Parameters {
+			stringPair = stringPair && strings.EqualFold(parameter.Type.Text, "String") &&
+				parameter.PassingMode == syntax.ByVal && parameter.Passing.Span.HasLocation() &&
+				parameter.Optional.Text == "" && parameter.ParamArray.Text == "" && parameter.ArrayBounds.Text == ""
 			doubleEntry = doubleEntry && strings.EqualFold(parameter.Type.Text, "Double") && parameter.PassingMode == syntax.ByVal &&
 				parameter.Optional.Text == "" && parameter.ParamArray.Text == "" && parameter.ArrayBounds.Text == ""
 			mixedEntry = mixedEntry && parameter.PassingMode == syntax.ByVal && parameter.Optional.Text == "" &&
@@ -328,7 +333,7 @@ func normalizeContext(n *sitter.Node, s source.Snapshot, moduleLevel bool, const
 				out.Parameters[1].Optional.Text == "" && out.Parameters[1].ParamArray.Text == "" && out.Parameters[1].ArrayBounds.Text == ""
 			internalStringFunction := strings.EqualFold(words, "Private Function") && len(out.Parameters) == 1 && i == 0 && (strings.EqualFold(out.Type.Text, "Long") || strings.EqualFold(out.Type.Text, "Boolean") || strings.EqualFold(out.Type.Text, "String")) && parameter.PassingMode == syntax.ByVal && parameter.Optional.Text == "" && parameter.ParamArray.Text == "" && parameter.ArrayBounds.Text == ""
 			if strings.EqualFold(parameter.Type.Text, "String") &&
-				(!(stringEntry || stringLongFunction || internalStringFunction) || parameter.PassingMode != syntax.ByVal || parameter.Optional.Text != "" || parameter.ParamArray.Text != "" || parameter.ArrayBounds.Text != "") {
+				(!(stringEntry || stringLongFunction || internalStringFunction || stringPair) || parameter.PassingMode != syntax.ByVal || parameter.Optional.Text != "" || parameter.ParamArray.Text != "" || parameter.ArrayBounds.Text != "") {
 				return syntax.Item{Span: out.Span, Grammar: n.Kind()}
 			}
 		}
@@ -343,7 +348,7 @@ func normalizeContext(n *sitter.Node, s source.Snapshot, moduleLevel bool, const
 				return syntax.Item{Span: out.Span, Grammar: n.Kind()}
 			}
 		}
-		if strings.EqualFold(out.Type.Text, "String") && ((!strings.EqualFold(words, "Public Function") && !strings.EqualFold(words, "Private Function")) || len(out.Parameters) != 1 || !strings.EqualFold(out.Parameters[0].Type.Text, "String") || out.Parameters[0].PassingMode != syntax.ByVal || out.Parameters[0].Optional.Text != "" || out.Parameters[0].ParamArray.Text != "" || out.Parameters[0].ArrayBounds.Text != "") {
+		if strings.EqualFold(out.Type.Text, "String") && !stringPair && ((!strings.EqualFold(words, "Public Function") && !strings.EqualFold(words, "Private Function")) || len(out.Parameters) != 1 || !strings.EqualFold(out.Parameters[0].Type.Text, "String") || out.Parameters[0].PassingMode != syntax.ByVal || out.Parameters[0].Optional.Text != "" || out.Parameters[0].ParamArray.Text != "" || out.Parameters[0].ArrayBounds.Text != "") {
 			return syntax.Item{Span: out.Span, Grammar: n.Kind()}
 		}
 		out.Kind = syntax.Sub

@@ -383,6 +383,26 @@ uses `LCase$(Left$(code, 2))` and `UCase$(Right$(code, 3))` to turn
 `"  Jp-042-b7X  "` into `"jp-B7X"`. Static checks and Basic execution retain
 their existing behavior.
 
+A runtime entry can also take two required explicit scalar `ByVal String`
+parameters in declaration order and return String. The standard module has
+known empty attributes and contains one explicitly Public Function, with
+optional `Option Explicit`. Its leading String locals can be read after their
+first assignment. A reassignment reads the previous value on its right-hand
+side. The formals are read-only. The body uses straight-line String assignment
+and Let with the existing typed expressions. Direct `Left$` and `Right$` take
+a formal or stored String local and a single integer token from 0 through
+32767. Reads of the Function result and calls to other procedures are outside
+this entry profile.
+
+```sh
+vba run internal/compile/testdata/DispatchLabel.bas --entry DispatchLabel --args '["  Jp-East  ","  PK-9Qa  "]'
+```
+
+The result is `"Jp-9Qa"`. Before checking the source, runtime execution
+validates each input as UTF-8 in order and compares its UTF-16 code units
+against the remaining input allowance. Each code unit is charged once when
+the VM copies the input into its formal slot.
+
 The finite [named String literal example](internal/compile/testdata/named-string-literal.bas)
 passes one ordinary ungrouped String literal and one pure Long name, both named,
 to an existing unique same-module Private `ByVal String, ByVal Long` Function

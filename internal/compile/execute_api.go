@@ -64,6 +64,7 @@ const (
 // ExecuteFunction checks and executes one of the currently supported entry
 // signatures: a parameterless Long or Boolean Function, Long, String, two Long
 // arguments, or String followed by Long. ExecutionCheckRuntime also supports
+// a declared String Function with two required explicit ByVal String parameters,
 // an explicit Public Function with three required scalar ByVal Long parameters
 // and a Long result, or two required scalar ByVal Double parameters and a
 // Double result. A Variant array followed by a Long index is supported for
@@ -124,7 +125,7 @@ func ExecuteFunction(ctx context.Context, input Input, functionName string, argu
 			values = append(values, second)
 		}
 	} else {
-		values, err = executionArgumentValues(ctx, arguments, budget)
+		values, err = executionArgumentValues(ctx, arguments, budget, checkMode == ExecutionCheckRuntime)
 	}
 	if err != nil {
 		return ExecutionResult{}, err
@@ -230,8 +231,9 @@ func executeBoundNoArgumentEntry(ctx context.Context, m *boundModule, entryName 
 	}
 }
 
-func executionArgumentValues(ctx context.Context, arguments []ExecutionArgument, budget uint64) ([]vm.Value, error) {
-	valid := len(arguments) == 0 ||
+func executionArgumentValues(ctx context.Context, arguments []ExecutionArgument, budget uint64, runtime bool) ([]vm.Value, error) {
+	stringPair := runtime && len(arguments) == 2 && arguments[0].Kind == ExecutionArgumentString && arguments[1].Kind == ExecutionArgumentString
+	valid := stringPair || len(arguments) == 0 ||
 		len(arguments) == 1 && (arguments[0].Kind == ExecutionArgumentLong || arguments[0].Kind == ExecutionArgumentString) ||
 		len(arguments) == 2 && (arguments[0].Kind == ExecutionArgumentLong && arguments[1].Kind == ExecutionArgumentLong ||
 			arguments[0].Kind == ExecutionArgumentString && arguments[1].Kind == ExecutionArgumentLong ||
@@ -251,6 +253,7 @@ func executionArgumentValues(ctx context.Context, arguments []ExecutionArgument,
 				return nil, err
 			}
 			values[i] = value
+			budget -= uint64(len(value.String)) // Reserve input units; the VM charges each copy.
 		case ExecutionArgumentDouble:
 			if math.IsNaN(argument.Double) || math.IsInf(argument.Double, 0) {
 				return nil, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("Double argument must be finite")}

@@ -44,11 +44,11 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 	// K and P resolve owners and declarations from this original inventory.
 	// Keep their signatures, bodies and scope evidence independently owned.
 	module.Items = slices.Clone(module.Items)
-	selection := r.declaredString != nil && r.declaredString.selectionSite.HasLocation()
+	retainDeclaredBody := r.declaredString != nil && (r.declaredString.twoStrings || r.declaredString.selectionSite.HasLocation())
 	for i := range module.Items {
 		proc := &module.Items[i]
 		if stringResultCopySignature(*proc) || publicStringCopyProfile(*proc) ||
-			selection && proc.Span == r.declaredString.procedure {
+			retainDeclaredBody && proc.Span == r.declaredString.procedure {
 			proc.Parameters = cloneLongLocalItems(proc.Parameters)
 			proc.Body = cloneLongLocalItems(proc.Body)
 		}
@@ -87,7 +87,7 @@ func retainBoundSourceEvidence(module syntax.Module, r *Result) *boundSourceEvid
 	}
 	for i := range proof.checks.ValueAssignments {
 		a := &proof.checks.ValueAssignments[i]
-		if selection {
+		if retainDeclaredBody {
 			a.expression = freezeResultArithmeticExpression(a.expression)
 		} else if a.longResultCopy || !a.FunctionResult && a.SourceType == "Long" && checkedContainsLongResult(a.expression) {
 			a.expression = cloneLongLocalCheckedOperand(a.expression)

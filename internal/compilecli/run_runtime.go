@@ -22,7 +22,11 @@ const runInstructionBudget = 1_000_000
 
 func runLong(args []string, out, errOut io.Writer) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-help" || args[0] == "help") {
-		if _, err := fmt.Fprintln(out, "usage: vba run <module.bas> --entry NAME --args '[]' | '[LONG]' | '[\"STRING\"]' | '[\"STRING\", LONG]' | '[LONG,LONG]' | '[LONG,LONG,LONG]' | '[{\"type\":\"Double\",\"value\":80},{\"type\":\"Double\",\"value\":0.125}]' | '[{\"type\":\"Variant\",\"subtype\":\"Variant()\",\"lower\":-1,\"values\":[{\"type\":\"String\",\"value\":\"20\"}]},-1]' | '[{\"type\":\"Variant\",\"subtype\":\"Variant()\",\"lower\":0,\"values\":[{\"type\":\"Long\",\"value\":10}]},{\"type\":\"Double\",\"value\":0.1}]'"); err != nil {
+		if _, err := fmt.Fprintln(out, "usage: vba run <module.bas> --entry NAME --args '[]' | '[LONG]' | '[\"STRING\"]' | '[\"STRING\",\"STRING\"]' | '[\"STRING\", LONG]' | '[LONG,LONG]' | '[LONG,LONG,LONG]' | '[{\"type\":\"Double\",\"value\":80},{\"type\":\"Double\",\"value\":0.125}]' | '[{\"type\":\"Variant\",\"subtype\":\"Variant()\",\"lower\":-1,\"values\":[{\"type\":\"String\",\"value\":\"20\"}]},-1]' | '[{\"type\":\"Variant\",\"subtype\":\"Variant()\",\"lower\":0,\"values\":[{\"type\":\"Long\",\"value\":10}]},{\"type\":\"Double\",\"value\":0.1}]'"); err != nil {
+			fmt.Fprintf(errOut, "output-error: %v\n", err)
+			return 7
+		}
+		if _, err := fmt.Fprintln(out, "Two String inputs require one Public Function in a standard module with known empty attributes, two required explicit ByVal String parameters in declaration order, and a String result."); err != nil {
 			fmt.Fprintf(errOut, "output-error: %v\n", err)
 			return 7
 		}
@@ -57,7 +61,7 @@ func runLong(args []string, out, errOut io.Writer) int {
 			result = *noArgumentResult
 		}
 	} else {
-		if len(arguments) == 2 && arguments[1].isString {
+		if len(arguments) == 2 && arguments[1].isString && !arguments[0].isString {
 			return runFailure(errOut, "unsupported", "two-argument entries require String followed by Long or Long followed by Long", 3)
 		}
 		typed := make([]compile.ExecutionArgument, len(arguments))

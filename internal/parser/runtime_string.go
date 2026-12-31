@@ -23,12 +23,14 @@ func runtimeStringModule(root *sitter.Node, s source.Snapshot) bool {
 // Establish the declaration namespace and direct targets before admitting any
 // runtime-only call names in an assignment operand.
 func runtimeStringBody(stmts []*sitter.Node, proc syntax.Item, s source.Snapshot) bool {
-	formal := strings.ToLower(proc.Parameters[0].Name.Text)
-	result := strings.ToLower(proc.Name.Text)
-	if formal == result {
-		return false
+	targets := map[string]bool{strings.ToLower(proc.Name.Text): true}
+	for _, formal := range proc.Parameters {
+		name := strings.ToLower(formal.Name.Text)
+		if _, duplicate := targets[name]; duplicate {
+			return false
+		}
+		targets[name] = false
 	}
-	targets := map[string]bool{formal: false, result: true}
 	assigning := false
 	for _, stmt := range stmts {
 		switch stmt.Kind() {

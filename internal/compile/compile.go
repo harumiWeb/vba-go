@@ -307,7 +307,7 @@ func checkWithBindings(input Input, module syntax.Module, bind func(*Result, syn
 	if identitySupported && declarations.complete {
 		// Keep the normalized procedure independent of the source and Bound
 		// slices, including when an explicit body needs no closure proof.
-		if proc, _ := declaredStringProcedure(module); proc != nil {
+		if proc, _ := declaredStringProcedure(module, runtimeVariantSlice); proc != nil {
 			key := strings.ToLower(proc.Name.Text)
 			declarations.procedures[key] = cloneLongLocalItems(declarations.procedures[key])
 		}

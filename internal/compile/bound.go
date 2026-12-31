@@ -537,9 +537,9 @@ func guardDeclaredStringAssembly(module syntax.Module, r *Result, symbols map[bo
 			return incompleteBoundAt(module.Source, r, span)
 		}
 		if scope != nil {
-			proc, _ := declaredStringProcedure(module)
+			proc, _ := declaredStringProcedure(module, r.runtimeVariantSlice)
 			if !scope.matchesCheckedBody(proc, r) ||
-				(scope.lowercaseSite.HasLocation() || scope.selectionSite.HasLocation()) && scope.validateStorage(symbols, scope.names[strings.ToLower(proc.Name.Text)]) != nil {
+				(scope.twoStrings || scope.lowercaseSite.HasLocation() || scope.selectionSite.HasLocation()) && scope.validateStorage(symbols, scope.names[strings.ToLower(proc.Name.Text)]) != nil {
 				return incompleteBoundAt(module.Source, r, scope.procedure)
 			}
 		}
@@ -652,7 +652,8 @@ func assembleNonDoubleIfModule(module syntax.Module, r *Result, symbols map[boun
 				return m.bindStringResultCopy(*proc, *item, a), false
 			}
 		}
-		if !proc.Private && !a.FunctionResult && a.arrayTarget == nil && basicLocalType(a.TargetType.Text) == "String" &&
+		if !m.original.checks.declaredString.isStringPair(owner.id) && !proc.Private && !a.FunctionResult &&
+			a.arrayTarget == nil && basicLocalType(a.TargetType.Text) == "String" &&
 			a.SourceType == "String" && a.SourceDeclaration.Span.HasLocation() &&
 			publicStringFormalName(*proc, item.Value.Text) {
 			return m.bindPublicStringCopy(owner, *proc, *item, a), false

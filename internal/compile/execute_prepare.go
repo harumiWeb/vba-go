@@ -368,6 +368,7 @@ func prepareFunctionWithVerifiedSubtotal(m *boundModule, functionName string, ca
 		// Long parameters at this arity for both entries and Private callees.
 	}
 	mixedSubtotal := variantEntry && len(proc.parameters) == 2 && strings.EqualFold(m.symbols[proc.parameters[1]].typ.Text, "Double")
+	stringPairEntry := !isCallee && m.original.checks.declaredString.isStringPair(proc.id)
 	stringLongEntry := !isCallee && stringLongParameters(m, proc)
 	result := m.symbols[proc.result]
 	privateStringLongCall := isCallee && procedureSymbol.private && stringLongParameters(m, proc) &&
@@ -384,13 +385,13 @@ func prepareFunctionWithVerifiedSubtotal(m *boundModule, functionName string, ca
 	if isCallee && stringParameter && !strings.EqualFold(m.symbols[proc.result].typ.Text, "Long") && !privateBooleanStringCall && !privateStringCall {
 		return nil, nil, nil, unsupported("called String-parameter Functions require Long or a supported Private result", m.symbols[proc.result].typ.Span)
 	}
-	if !isCallee && len(proc.parameters) == 2 && !stringLongEntry && !longLongEntry && !doubleEntry && !variantEntry {
+	if !isCallee && len(proc.parameters) == 2 && !stringPairEntry && !stringLongEntry && !longLongEntry && !doubleEntry && !variantEntry {
 		return nil, nil, nil, unsupported("two-argument entries require ByVal String followed by ByVal Long or two ByVal Long parameters", proc.span)
 	}
 	if stringLongEntry && !strings.EqualFold(m.symbols[proc.result].typ.Text, "Long") {
 		return nil, nil, nil, unsupported("String/Long entries require a Long result", m.symbols[proc.result].typ.Span)
 	}
-	if !isCallee && strings.EqualFold(m.symbols[proc.result].typ.Text, "String") && (len(proc.parameters) != 1 || !strings.EqualFold(m.symbols[proc.parameters[0]].typ.Text, "String")) {
+	if !isCallee && !stringPairEntry && strings.EqualFold(m.symbols[proc.result].typ.Text, "String") && (len(proc.parameters) != 1 || !strings.EqualFold(m.symbols[proc.parameters[0]].typ.Text, "String")) {
 		return nil, nil, nil, unsupported("String result entries require one required ByVal String parameter", proc.span)
 	}
 	storageIDs := slices.Clone(proc.parameters)
@@ -398,7 +399,7 @@ func prepareFunctionWithVerifiedSubtotal(m *boundModule, functionName string, ca
 	for _, id := range storageIDs {
 		symbolType := m.symbols[id].typ.Text
 		isResult := id == proc.result
-		allowedString := !isCallee && (isResult && strings.EqualFold(symbolType, "String") || !isResult && strings.EqualFold(symbolType, "String") && (len(proc.parameters) == 1 || stringLongEntry && id == proc.parameters[0])) || isCallee && !isResult && stringParameter && id == proc.parameters[0] && strings.EqualFold(symbolType, "String")
+		allowedString := !isCallee && (isResult && strings.EqualFold(symbolType, "String") || !isResult && strings.EqualFold(symbolType, "String") && (len(proc.parameters) == 1 || stringPairEntry || stringLongEntry && id == proc.parameters[0])) || isCallee && !isResult && stringParameter && id == proc.parameters[0] && strings.EqualFold(symbolType, "String")
 		allowedString = allowedString || privateStringCall && isResult && strings.EqualFold(symbolType, "String")
 		allowedString = allowedString || privateStringLongCall && !isResult && id == proc.parameters[0]
 		allowedDouble := doubleEntry || mixedSubtotal && id == proc.parameters[1] || !isCallee && isResult && strings.EqualFold(symbolType, "Double") &&
@@ -413,7 +414,7 @@ func prepareFunctionWithVerifiedSubtotal(m *boundModule, functionName string, ca
 	}
 	for index, id := range proc.parameters {
 		formal := m.symbols[id]
-		validType := strings.EqualFold(formal.typ.Text, "Long") || !isCallee && strings.EqualFold(formal.typ.Text, "String") && (len(proc.parameters) == 1 || stringLongEntry && id == proc.parameters[0]) || isCallee && stringParameter && id == proc.parameters[0] && strings.EqualFold(formal.typ.Text, "String")
+		validType := strings.EqualFold(formal.typ.Text, "Long") || !isCallee && strings.EqualFold(formal.typ.Text, "String") && (len(proc.parameters) == 1 || stringPairEntry || stringLongEntry && id == proc.parameters[0]) || isCallee && stringParameter && id == proc.parameters[0] && strings.EqualFold(formal.typ.Text, "String")
 		validType = validType || doubleEntry || mixedSubtotal && index == 1 || (privateStringLongCall || variantEntry) && index == 0
 		validOptional := isCallee && !privateStringLongCall && len(proc.parameters) == 2 && index == 1 && supportedOptionalLongDefault(formal)
 		if privateStringLongCall && (!strings.EqualFold(formal.passing.Text, "ByVal") || !formal.passing.Span.HasLocation() ||
@@ -434,6 +435,13 @@ func prepareFunctionWithVerifiedSubtotal(m *boundModule, functionName string, ca
 	locations, err := procedureLocationsWithReads(m, proc, stringReads, doubleReads)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if stringPairEntry {
+		for i, formal := range proc.parameters {
+			if location, ok := locations[formal]; !ok || location != vm.Location(i+1) {
+				return nil, nil, nil, unsupported("declared String formal does not match its storage position", m.symbols[formal].name.Span)
+			}
+		}
 	}
 	program, err := lowerOperations(proc.operations, proc.id, source.Span{}, source.Span{}, locations, callTargets)
 	if err != nil {

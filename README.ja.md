@@ -338,6 +338,23 @@ vba run AccountKey.bas --entry AccountKey --args '["  AbC-07  "]'
 では `LCase$(Left$(code, 2))` と `UCase$(Right$(code, 3))` を使い、
 `"  Jp-042-b7X  "` から `"jp-B7X"` を得ます。静的チェックと Basic 実行は従来どおりです。
 
+実行時の入口として、明示した必須スカラー `ByVal String` 仮引数を二つ受け取り、
+宣言順に引数を対応させて String を返す関数にも対応します。属性が空と確認済みの標準
+モジュールに明示的な Public Function を一つ置きます。`Option Explicit` は省略できます。
+先頭に宣言した String 局所は最初の代入以降に読み取れます。再代入の右辺は直前の値を
+読み取ります。仮引数は読み取り専用です。既存の型付き文字列式を使った直線の代入と Let
+に対応します。直接の `Left$` と `Right$` は仮引数または格納済み String 局所と、
+0〜32767 の単一整数トークンを受け取ります。関数結果の読み取りと別手続きの呼び出しは
+対象外です。
+
+```sh
+vba run internal/compile/testdata/DispatchLabel.bas --entry DispatchLabel --args '["  Jp-East  ","  PK-9Qa  "]'
+```
+
+結果は `"Jp-9Qa"` です。実行時はソースの検査に先立ち、各入力の UTF-8 を宣言順に検査し、
+UTF-16 コード単位数を入力に使える残額と照合します。各コード単位は VM が仮引数の
+スロットへコピーするときに一度だけ課金されます。
+
 限定された[named Stringリテラルの例](internal/compile/testdata/named-string-literal.bas)では、
 通常の括弧なしStringリテラル一つとpure Long裸名一つを、両方namedで同moduleの一意な
 Private `ByVal String, ByVal Long`・Long戻りFunctionへ渡します。直接bodyのwhole RHS代入で、

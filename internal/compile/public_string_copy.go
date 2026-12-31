@@ -363,6 +363,9 @@ func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure, 
 		return unsupported("Public String copy lacks matching source, checked and Bound evidence", site)
 	}
 	consumed := make(map[source.Span]publicStringCopyEvidence)
+	// The declared pair proves all of its assignments in the closed body.
+	// The legacy single-formal copy inventory applies to other procedures.
+	declaredPair := m.original != nil && m.original.checks.declaredString.isStringPair(proc.id)
 	if m.original != nil {
 		raw, duplicate := originalProcedureAt(m.original.module, proc.id)
 		if duplicate != nil {
@@ -416,7 +419,7 @@ func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure, 
 	var walk func([]boundOperation, bool, []resultArithmeticBranch) error
 	walk = func(ops []boundOperation, direct bool, path []resultArithmeticBranch) error {
 		for index, op := range ops {
-			if a := op.assignment; a != nil && a.target.array == nil && !m.symbols[proc.id].private && a.target.id.role == boundLocalRole &&
+			if a := op.assignment; !declaredPair && a != nil && a.target.array == nil && !m.symbols[proc.id].private && a.target.id.role == boundLocalRole &&
 				a.target.typ == "String" && a.value.declaration.role == boundParameterRole {
 				p, ok := consumed[op.span]
 				if !ok || !direct || p.operationIndex != index || !p.matchesOperation(op) {
@@ -463,7 +466,7 @@ func (m *boundModule) validatePublicStringCopyPreparation(proc *boundProcedure, 
 		return site
 	}
 	for _, fact := range m.original.checks.ValueAssignments {
-		if m.isPublicStringCopyFact(proc.id, fact) {
+		if !declaredPair && m.isPublicStringCopyFact(proc.id, fact) {
 			p, ok := consumed[fact.Span]
 			if !ok || fact != p.assignment() {
 				return fail(residualSite(fact.Span))
