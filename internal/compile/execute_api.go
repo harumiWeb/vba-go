@@ -3,6 +3,7 @@ package compile
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -19,14 +20,34 @@ type ExecutionArgumentKind uint8
 const (
 	ExecutionArgumentLong ExecutionArgumentKind = iota + 1
 	ExecutionArgumentString
+	ExecutionArgumentDouble
+	ExecutionArgumentVariantArray
 )
 
-// ExecutionArgument carries an explicitly typed Long or String argument.
-// Fields for the other kind are ignored; the API performs no VBA coercion.
+// ExecutionArgument carries a Long, String, finite Double, or Variant array.
+// Fields for other kinds are ignored. The API performs no VBA coercion.
 type ExecutionArgument struct {
+	Kind         ExecutionArgumentKind
+	Long         int32
+	String       string
+	Double       float64
+	VariantArray *ExecutionVariantArray
+}
+
+// ExecutionVariantArray describes an allocated rank-one array of Variants.
+// The caller may change it after ExecuteFunction returns.
+type ExecutionVariantArray struct {
+	Lower  int32
+	Values []ExecutionVariantElement
+}
+
+// ExecutionVariantElement carries a Long, String or finite Double. Only the
+// field selected by Kind is used.
+type ExecutionVariantElement struct {
 	Kind   ExecutionArgumentKind
 	Long   int32
 	String string
+	Double float64
 }
 
 // ExecutionCheckMode selects the established source-checking profile.
@@ -43,8 +64,14 @@ const (
 // ExecuteFunction checks and executes one of the currently supported entry
 // signatures: a parameterless Long or Boolean Function, Long, String, two Long
 // arguments, or String followed by Long. ExecutionCheckRuntime also supports
+// a declared String Function with two required explicit ByVal String parameters,
 // an explicit Public Function with three required scalar ByVal Long parameters
-// and a Long result. Arguments are in entry-parameter order and retain their
+// and a Long result, or two required scalar ByVal Double parameters and a
+// Double result. A Variant array followed by a Long index is supported for
+// an indexed VarType assignment returning Long or CDbl assignment returning Double.
+// A single Variant array supports a Double subtotal over its elements.
+// A Variant array followed by a finite Double supports a Double total.
+// Arguments are in entry-parameter order and retain their
 // explicit types; no coercion occurs. String conversion and its validation
 // precede source checking, matching the legacy String entry points.
 func ExecuteFunction(ctx context.Context, input Input, functionName string, arguments []ExecutionArgument, budget uint64, checkMode ExecutionCheckMode) (ExecutionResult, error) {
@@ -57,9 +84,54 @@ func ExecuteFunction(ctx context.Context, input Input, functionName string, argu
 	if len(arguments) == 3 && checkMode != ExecutionCheckRuntime {
 		return ExecutionResult{}, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("three Long arguments require runtime checking")}
 	}
-	values, err := executionArgumentValues(ctx, arguments, budget)
+	var values []vm.Value
+	var err error
+	if len(arguments) != 0 && arguments[0].Kind == ExecutionArgumentVariantArray {
+		if checkMode != ExecutionCheckRuntime || arguments[0].VariantArray == nil || len(arguments) > 2 {
+			return ExecutionResult{}, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("Variant array arguments require an allocated descriptor in runtime mode")}
+		}
+		var second vm.Value
+		if len(arguments) == 2 {
+			arg := arguments[1]
+			switch arg.Kind {
+			case ExecutionArgumentLong:
+				second = vm.Value{Kind: vm.ValueKindLong, Number: int64(arg.Long)}
+			case ExecutionArgumentDouble:
+				if math.IsInf(arg.Double, 0) || math.IsNaN(arg.Double) {
+					return ExecutionResult{}, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("Double argument must be finite")}
+				}
+				second = vm.Value{Kind: vm.ValueKindDouble, Double: arg.Double}
+			default:
+				return ExecutionResult{}, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("Variant array second argument must be a Long index or a Double rate")}
+			}
+		}
+		descriptor := arguments[0].VariantArray
+		var array vm.Value
+		array, err = vm.NewVariantArray(ctx, budget, descriptor.Lower, len(descriptor.Values), func(i int) (vm.ValueKind, int32, float64, string) {
+			element := &descriptor.Values[i]
+			switch element.Kind {
+			case ExecutionArgumentLong:
+				return vm.ValueKindLong, element.Long, 0, ""
+			case ExecutionArgumentDouble:
+				return vm.ValueKindDouble, 0, element.Double, ""
+			case ExecutionArgumentString:
+				return vm.ValueKindString, 0, 0, element.String
+			default:
+				return 0, 0, 0, ""
+			}
+		})
+		values = []vm.Value{array}
+		if len(arguments) == 2 {
+			values = append(values, second)
+		}
+	} else {
+		values, err = executionArgumentValues(ctx, arguments, budget, checkMode == ExecutionCheckRuntime)
+	}
 	if err != nil {
 		return ExecutionResult{}, err
+	}
+	if checkMode != ExecutionCheckRuntime && len(values) == 2 && values[0].Kind == vm.ValueKindDouble {
+		return ExecutionResult{}, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("two Double arguments require runtime checking")}
 	}
 	var checked Result
 	if checkMode == ExecutionCheckRuntime {
@@ -159,14 +231,16 @@ func executeBoundNoArgumentEntry(ctx context.Context, m *boundModule, entryName 
 	}
 }
 
-func executionArgumentValues(ctx context.Context, arguments []ExecutionArgument, budget uint64) ([]vm.Value, error) {
-	valid := len(arguments) == 0 ||
+func executionArgumentValues(ctx context.Context, arguments []ExecutionArgument, budget uint64, runtime bool) ([]vm.Value, error) {
+	stringPair := runtime && len(arguments) == 2 && arguments[0].Kind == ExecutionArgumentString && arguments[1].Kind == ExecutionArgumentString
+	valid := stringPair || len(arguments) == 0 ||
 		len(arguments) == 1 && (arguments[0].Kind == ExecutionArgumentLong || arguments[0].Kind == ExecutionArgumentString) ||
 		len(arguments) == 2 && (arguments[0].Kind == ExecutionArgumentLong && arguments[1].Kind == ExecutionArgumentLong ||
-			arguments[0].Kind == ExecutionArgumentString && arguments[1].Kind == ExecutionArgumentLong) ||
+			arguments[0].Kind == ExecutionArgumentString && arguments[1].Kind == ExecutionArgumentLong ||
+			arguments[0].Kind == ExecutionArgumentDouble && arguments[1].Kind == ExecutionArgumentDouble) ||
 		len(arguments) == 3 && arguments[0].Kind == ExecutionArgumentLong && arguments[1].Kind == ExecutionArgumentLong && arguments[2].Kind == ExecutionArgumentLong
 	if !valid {
-		return nil, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("arguments must be empty, one Long, one String, two Long values, String followed by Long, or three Long values")}
+		return nil, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("arguments must be empty, one Long, one String, two Long values, String followed by Long, three Long values, or two Double values")}
 	}
 	values := make([]vm.Value, len(arguments))
 	for i, argument := range arguments {
@@ -179,6 +253,12 @@ func executionArgumentValues(ctx context.Context, arguments []ExecutionArgument,
 				return nil, err
 			}
 			values[i] = value
+			budget -= uint64(len(value.String)) // Reserve input units; the VM charges each copy.
+		case ExecutionArgumentDouble:
+			if math.IsNaN(argument.Double) || math.IsInf(argument.Double, 0) {
+				return nil, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("Double argument must be finite")}
+			}
+			values[i] = vm.Value{Kind: vm.ValueKindDouble, Double: argument.Double}
 		default:
 			return nil, &ExecutionError{Code: ExecutionInvalidInput, Err: errors.New("argument type is invalid")}
 		}

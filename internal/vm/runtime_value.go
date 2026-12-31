@@ -79,6 +79,7 @@ type Value struct {
 // ArrayValue is an immutable rank-one array value returned by Split and held
 // by a scalar Variant. Mutable declared arrays retain their frame storage.
 type ArrayValue struct {
-	Lower  int32
-	Values []Value
+	Lower    int32
+	Values   []Value
+	external *variantArraySnapshot
 }

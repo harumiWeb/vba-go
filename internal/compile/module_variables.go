@@ -19,7 +19,8 @@ func (r *Result) bodyLongBinding(proc, use syntax.Item, name string) (syntax.Ite
 	if local, ok := precedingLongBinding(proc, use, name, true); ok {
 		return local, true
 	}
-	return r.longBinding(proc, use, name)
+	// An ordinary search cannot succeed after the body search fails.
+	return r.moduleLongBinding(proc, use, name)
 }
 
 func (r *Result) qualifiedLongBinding(proc, use syntax.Item, qualifier, member syntax.Atom) (syntax.Item, bool) {
@@ -36,6 +37,10 @@ func (r *Result) longBinding(proc, use syntax.Item, name string) (syntax.Item, b
 	if local, ok := precedingLong(proc, use, name); ok {
 		return local, true
 	}
+	return r.moduleLongBinding(proc, use, name)
+}
+
+func (r *Result) moduleLongBinding(proc, use syntax.Item, name string) (syntax.Item, bool) {
 	if !syntax.IsPlainIdentifier(name) || proc.Kind == syntax.Function && strings.EqualFold(proc.Name.Text, name) {
 		return syntax.Item{}, false
 	}

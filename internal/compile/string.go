@@ -34,6 +34,18 @@ func isStringIntrinsic(name string) bool {
 	return ok
 }
 
+func lookupDeclaredStringIntrinsic(name string, runtime bool) (intrinsic.Definition, bool) {
+	definition, ok := intrinsic.Lookup(name)
+	if !ok && runtime {
+		return intrinsic.LookupDeclaredStringRuntime(name)
+	}
+	return definition, ok
+}
+
+func isASCIICaseIntrinsic(id intrinsic.ID) bool {
+	return id == intrinsic.UCaseString || id == intrinsic.LCaseString
+}
+
 func isStringTrimIntrinsic(id intrinsic.ID) bool {
 	return id == intrinsic.TrimString || id == intrinsic.RTrimString || id == intrinsic.LTrimString
 }
@@ -100,9 +112,15 @@ func checkStringIntrinsic(r *Result, proc, item syntax.Item, expr *syntax.Expres
 		r.gapWithReason(diagnostic.Unverified, "compile.intrinsic-lookup-unverified", expr.Site.Span, "String intrinsic has no unique supported binding in the checked module")
 		return nil
 	}
-	definition, ok := intrinsic.Lookup(call.Name.Text)
+	definition, ok := lookupDeclaredStringIntrinsic(call.Name.Text, r.declaredString != nil && r.declaredString.runtime)
 	if !ok {
 		return nil
+	}
+	if isASCIICaseIntrinsic(definition.ID) {
+		if !r.noteDeclaredStringExpression(proc, call.Span) || r.declaredString.shadows(definition.Name) {
+			r.gapWithReason(diagnostic.Unverified, "compile.intrinsic-lookup-unverified", call.Span, definition.Name+" requires a closed declared String function and an unshadowed intrinsic")
+			return nil
+		}
 	}
 	if definition.ID == intrinsic.MidString && len(call.Arguments) == 2 {
 		// Keep the existing three-argument ID and resolve the omitted-Length
@@ -125,6 +143,11 @@ func checkStringIntrinsic(r *Result, proc, item syntax.Item, expr *syntax.Expres
 		if argument.Kind != syntax.NameExpression || !intrinsic.Accepts(definition, 0, string(intrinsic.ArrayReferenceType)) || stringIntrinsicShadowed(r, proc, call.Name.Text) {
 			r.gapWithReason(diagnostic.Unsupported, "compile.intrinsic-array-argument-unverified", argument.Site.Span, "LBound/UBound require a uniquely bound local dynamic String array")
 			return nil
+		}
+		if r.runtimeVariantSubtotal && strings.EqualFold(argument.Site.Text, proc.Parameters[0].Name.Text) {
+			checked.typ, checked.intrinsic = string(definition.Result), definition.ID
+			checked.arrayBound = &checkedArrayBound{declaration: proc.Parameters[0].Name, upper: definition.ID == intrinsic.UBound, variant: true}
+			return checked
 		}
 		local, found := precedingArrayLocal(proc, item, argument.Site.Text)
 		arrayLocal, variantArray := precedingVariantSplitArray(proc, item, argument.Site.Text)
@@ -252,17 +275,21 @@ func checkStringIntrinsic(r *Result, proc, item syntax.Item, expr *syntax.Expres
 		reason := "Only Len(String) and Mid$(String, Long[, Long]) calls with exact argument counts are implemented"
 		if definition.ID == intrinsic.LeftString || definition.ID == intrinsic.RightString {
 			reason = "Left$/Right$ calls require exactly two positional String and Integer/Long arguments"
-		} else if isStringTrimIntrinsic(definition.ID) {
+		} else if isStringTrimIntrinsic(definition.ID) || isASCIICaseIntrinsic(definition.ID) {
 			reason = definition.Name + " calls require exactly one positional String argument"
 		}
 		r.gapWithReason(diagnostic.Unsupported, "compile.intrinsic-arguments-unverified", call.Span, reason)
 		return nil
 	}
-	if definition.ID == intrinsic.LeftString || definition.ID == intrinsic.RightString || isStringTrimIntrinsic(definition.ID) {
+	if definition.ID == intrinsic.LeftString || definition.ID == intrinsic.RightString || isStringTrimIntrinsic(definition.ID) || isASCIICaseIntrinsic(definition.ID) {
 		for _, argument := range call.Arguments {
+			if argument.Omitted.Span.HasLocation() && isASCIICaseIntrinsic(definition.ID) {
+				r.gapWithReason(diagnostic.Unsupported, "compile.intrinsic-arguments-unverified", argument.Omitted.Span, definition.Name+" requires one positional String argument")
+				return nil
+			}
 			if argument.Label.Text != "" {
 				reason := "Named arguments are outside the checked Left$/Right$ execution slice"
-				if isStringTrimIntrinsic(definition.ID) {
+				if isStringTrimIntrinsic(definition.ID) || isASCIICaseIntrinsic(definition.ID) {
 					reason = "Named arguments are outside the checked " + definition.Name + " execution slice"
 				}
 				r.gapWithReason(diagnostic.Unsupported, "compile.intrinsic-named-arguments-unverified", argument.Label.Span, reason)
@@ -273,6 +300,11 @@ func checkStringIntrinsic(r *Result, proc, item syntax.Item, expr *syntax.Expres
 	arguments := make([]*checkedExpression, len(call.Arguments))
 	for i, argument := range call.Arguments {
 		argExpr := expressionForStringCallArgument(argument)
+		if definition.ID == intrinsic.TrimString && groupedStringLiteral(argExpr) &&
+			!r.noteDeclaredStringExpression(proc, argExpr.Site.Span) {
+			r.gapWithReason(diagnostic.Unsupported, "compile.intrinsic-argument-type", argExpr.Site.Span, "A grouped String literal requires a closed declared String function")
+			return nil
+		}
 		value := checkArithmetic(r, proc, item, argExpr)
 		if value == nil {
 			return nil
@@ -281,7 +313,7 @@ func checkStringIntrinsic(r *Result, proc, item syntax.Item, expr *syntax.Expres
 			reason := "Len/Mid$ argument type is outside the supported String and Integer/Long subset"
 			if definition.ID == intrinsic.LeftString || definition.ID == intrinsic.RightString {
 				reason = "Left$/Right$ argument type is outside the supported String and Integer/Long subset"
-			} else if isStringTrimIntrinsic(definition.ID) {
+			} else if isStringTrimIntrinsic(definition.ID) || isASCIICaseIntrinsic(definition.ID) {
 				reason = definition.Name + " argument type is outside the supported String subset"
 			}
 			r.gapWithReason(diagnostic.Unsupported, "compile.intrinsic-argument-type", argExpr.Site.Span, reason)

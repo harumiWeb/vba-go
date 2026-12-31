@@ -19,7 +19,9 @@ func lowerExpression(expression boundValue, locations map[boundID]vm.Location, c
 			return nil, unsupported("array expression references unavailable storage", expression.site.Span)
 		}
 		op := vm.LoadArrayLong
-		if expression.array.variant {
+		if expression.array.external {
+			op = vm.LoadArrayValueVariant
+		} else if expression.array.variant {
 			op = vm.LoadArrayValueString
 		} else if expression.array.dynamic {
 			op = vm.LoadArrayString
@@ -80,8 +82,13 @@ func lowerExpression(expression boundValue, locations map[boundID]vm.Location, c
 		}
 		if binary.operator.Text == "=" || binary.operator.Text == "<>" || binary.operator.Text == "<" || binary.operator.Text == ">" || binary.operator.Text == "<=" || binary.operator.Text == ">=" {
 			operandType := binary.leftConversion.to
-			if expression.typ != "Boolean" || binary.rightConversion.to != operandType || (operandType != "Integer" && operandType != "Long") {
-				return nil, unsupported("comparison lacks checked Integer/Long operand conversions", binary.operator.Span)
+			identityDouble := letConversion{"Double", "Double"}
+			doubleGreater := binary.operator.Text == ">" &&
+				binary.leftConversion == identityDouble && binary.rightConversion == identityDouble &&
+				binary.left.typ == "Double" && binary.right.typ == "Double"
+			if expression.typ != "Boolean" || binary.rightConversion.to != operandType ||
+				(operandType != "Integer" && operandType != "Long" && !doubleGreater) {
+				return nil, unsupported("comparison lacks checked numeric operand conversions", binary.operator.Span)
 			}
 			return append(left, vm.Instruction{Op: vm.Compare, Type: operandType, Operator: binary.operator.Text, Span: binary.operator.Span}), nil
 		}

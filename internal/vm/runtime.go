@@ -70,22 +70,26 @@ func ExecuteSub(ctx context.Context, procedures map[uint32]Procedure, entry uint
 }
 
 type interpreter struct {
-	ctx             context.Context
-	budget          uint64
-	used            uint64
-	slots           Storage
-	cells           map[Location]*Value
-	procedures      map[uint32]Procedure
-	maxDepth        uint32
-	depth           uint32
-	arrays          map[Location][]Value
-	dynamicArrays   map[Location]dynamicArray
-	result          Location
-	hasResult       bool
-	resultSpan      source.Span
-	entryResultSpan source.Span
-	exitFor         bool
-	exitDo          bool
+	ctx              context.Context
+	budget           uint64
+	used             uint64
+	slots            Storage
+	cells            map[Location]*Value
+	procedures       map[uint32]Procedure
+	maxDepth         uint32
+	depth            uint32
+	roundFrame       bool
+	doubleLocalFrame bool
+	arrays           map[Location][]Value
+	dynamicArrays    map[Location]dynamicArray
+	result           Location
+	hasResult        bool
+	resultSpan       source.Span
+	entryResultSpan  source.Span
+	exitFor          bool
+	exitDo           bool
+
+	externalVariantFrame bool
 }
 
 func (v *interpreter) tick(span source.Span) error {
@@ -151,7 +155,15 @@ func (v *interpreter) execute(program []Instruction) (bool, error) {
 				return false, err
 			}
 		case AssignDouble:
-			value, err := v.evaluate(instruction.Value)
+			rhs := instruction.Value
+			if len(rhs) != 0 {
+				last := rhs[len(rhs)-1]
+				if last.Op == Convert && last.From == "Integer" && last.To == "Double" &&
+					(!v.doubleLocalFrame || instruction.Location == v.result) {
+					return false, unsupported("Integer store conversion requires a straight-line Double local", last.Span)
+				}
+			}
+			value, err := v.evaluate(rhs)
 			if err != nil {
 				return false, err
 			}
@@ -500,14 +512,18 @@ func (v *interpreter) evaluate(program []Instruction) (Value, error) {
 				return Value{}, engineFailure("Variant array bounds opcode metadata is inconsistent", instruction.Span)
 			}
 			value, ok := v.readSlot(instruction.Location)
-			if !ok || value.Kind != ValueKindArray || value.Array == nil {
+			if !ok || value.Kind != ValueKindArray || value.Array == nil || value.Array.isExternal() != v.externalVariantFrame {
 				return Value{}, unsupported("bounds of non-array Variant values are outside the supported profile", instruction.Span)
 			}
-			bound := value.Array.Lower
-			if instruction.ArrayBoundUpper {
-				bound += int32(len(value.Array.Values)) - 1
+			lower, count := value.Array.Lower, len(value.Array.Values)
+			if external := value.Array.external; external != nil {
+				lower, count = external.lower, len(external.values)
 			}
-			stack = append(stack, Value{Kind: ValueKindLong, Number: int64(bound)})
+			bound := int64(lower)
+			if instruction.ArrayBoundUpper {
+				bound += int64(count) - 1
+			}
+			stack = append(stack, Value{Kind: ValueKindLong, Number: bound})
 		case LoadArrayLong:
 			index, err := v.evaluate(instruction.Value)
 			if err != nil {
@@ -536,24 +552,26 @@ func (v *interpreter) evaluate(program []Instruction) (Value, error) {
 				return Value{}, err
 			}
 			stack = append(stack, array.Values[position])
-		case LoadArrayValueString:
+		case LoadArrayValueString, LoadArrayValueVariant:
 			value, ok := v.readSlot(instruction.Location)
-			if !ok || value.Kind != ValueKindArray || value.Array == nil {
+			external := instruction.Op == LoadArrayValueVariant
+			if !ok || value.Kind != ValueKindArray || value.Array == nil || external != value.Array.isExternal() ||
+				external && !v.externalVariantFrame {
 				return Value{}, unsupported("array element access requires a Variant-held array value", instruction.Span)
 			}
 			index, err := v.evaluate(instruction.Value)
 			if err != nil {
 				return Value{}, err
 			}
-			idx, err := convertInteger(index.Number, index.Kind.Name(), "Long", instruction.Span)
+			lower, values := value.Array.Lower, value.Array.Values
+			if external {
+				lower, values = value.Array.external.lower, value.Array.external.values
+			}
+			element, err := variantArrayElement(lower, values, index, instruction.Span)
 			if err != nil {
 				return Value{}, err
 			}
-			position := idx - int64(value.Array.Lower)
-			if position < 0 || position >= int64(len(value.Array.Values)) {
-				return Value{}, &ExecutionError{Code: ErrorSubscriptOutOfRange, Err: errors.New("VBA runtime error 9: Subscript out of range"), Span: instruction.Span}
-			}
-			stack = append(stack, value.Array.Values[position])
+			stack = append(stack, element)
 		case Convert:
 			if len(stack) < 1 {
 				return Value{}, engineFailure("bytecode stack underflow at conversion", instruction.Span)
@@ -563,6 +581,13 @@ func (v *interpreter) evaluate(program []Instruction) (Value, error) {
 				return Value{}, unsupported("bytecode conversion source type mismatch", instruction.Span)
 			}
 			if instruction.From == "Double" && instruction.To == "Double" {
+				continue
+			}
+			if instruction.From == "Integer" && instruction.To == "Double" {
+				if value.Number < math.MinInt16 || value.Number > math.MaxInt16 {
+					return Value{}, overflow("Integer overflow", instruction.Span)
+				}
+				stack[len(stack)-1] = Value{Kind: ValueKindDouble, Double: float64(value.Number)}
 				continue
 			}
 			if instruction.From == "Long" && instruction.To == "Double" {
@@ -630,7 +655,18 @@ func (v *interpreter) evaluate(program []Instruction) (Value, error) {
 			}
 			right, left := stack[len(stack)-1], stack[len(stack)-2]
 			stack = stack[:len(stack)-2]
-			if (instruction.Type != "Integer" && instruction.Type != "Long") || left.Kind.Name() != instruction.Type || right.Kind.Name() != instruction.Type {
+			if left.Kind.Name() != instruction.Type || right.Kind.Name() != instruction.Type {
+				return Value{}, unsupported("bytecode comparison operand type mismatch", instruction.Span)
+			}
+			if instruction.Type == "Double" {
+				if instruction.Operator != ">" || math.IsNaN(left.Double) || math.IsNaN(right.Double) ||
+					math.IsInf(left.Double, 0) || math.IsInf(right.Double, 0) {
+					return Value{}, unsupported("Double comparison requires finite operands and greater-than", instruction.Span)
+				}
+				stack = append(stack, Value{Kind: ValueKindBoolean, Boolean: left.Double > right.Double})
+				continue
+			}
+			if instruction.Type != "Integer" && instruction.Type != "Long" {
 				return Value{}, unsupported("bytecode comparison operand type mismatch", instruction.Span)
 			}
 			var result bool

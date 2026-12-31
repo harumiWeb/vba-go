@@ -32,7 +32,7 @@ func (v *interpreter) loadTypedCell(location Location, expected ValueKind, span 
 	if expected == ValueKindEmpty {
 		valid = value.Kind == ValueKindEmpty || value.Kind == ValueKindLong || value.Kind == ValueKindString || value.Kind == ValueKindBoolean || value.Kind == ValueKindNull || value.Kind == ValueKindDouble || value.Kind == ValueKindArray
 	}
-	if !exists || !valid {
+	if !exists || !valid || value.Kind == ValueKindArray && value.Array.isExternal() {
 		return Value{}, unsupported("local cell is unavailable or has an unexpected value kind", span)
 	}
 	return value, nil
@@ -40,7 +40,7 @@ func (v *interpreter) loadTypedCell(location Location, expected ValueKind, span 
 
 func (v *interpreter) storeTypedCell(location Location, expected ValueKind, value Value, span source.Span) error {
 	current, exists := v.readSlot(location)
-	if !exists {
+	if !exists || current.Kind == ValueKindArray && current.Array.isExternal() || value.Kind == ValueKindArray && value.Array.isExternal() {
 		return unsupported("assignment target has no local cell", span)
 	}
 	if expected == ValueKindEmpty {

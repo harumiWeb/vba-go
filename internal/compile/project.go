@@ -178,6 +178,7 @@ func checkProjectInspected(p *Project, inspectBody bool, proof *projectStructure
 						r.bodyShapes = append(r.bodyShapes, shape)
 					}
 					if err == nil && checks != nil {
+						parsed = moduleSyntaxForCheck(parsed, false)
 						provider := len(parsed.Items) == 2 && parsed.Items[1].Kind == syntax.Function
 						shapes[i], err = doc.TwoModuleCheckShape(provider)
 					}
@@ -193,8 +194,8 @@ func checkProjectInspected(p *Project, inspectBody bool, proof *projectStructure
 		if err != nil {
 			return ProjectResult{}, fmt.Errorf("compile: module %q: %w", m.name, err)
 		}
-		modules[i] = parsed
-		declarations[i] = collectDeclarations(resolved[i], parsed)
+		modules[i] = moduleSyntaxForCheck(parsed, false)
+		declarations[i] = collectDeclarations(resolved[i], modules[i])
 	}
 	// Existing project binders consult module identity on their Project view.
 	view := *p

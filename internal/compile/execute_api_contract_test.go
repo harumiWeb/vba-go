@@ -289,7 +289,6 @@ func TestExecuteFunctionValidatesStringBeforeSource(t *testing.T) {
 func TestExecuteFunctionRejectsUnsupportedTypedArgumentLists(t *testing.T) {
 	for _, arguments := range [][]ExecutionArgument{
 		{{Kind: ExecutionArgumentLong}, {Kind: ExecutionArgumentString}},
-		{{Kind: ExecutionArgumentString}, {Kind: ExecutionArgumentString}},
 		{{Kind: ExecutionArgumentLong}, {Kind: ExecutionArgumentLong}, {Kind: ExecutionArgumentLong}, {Kind: ExecutionArgumentLong}},
 		{{Kind: ExecutionArgumentString}, {Kind: ExecutionArgumentLong}, {Kind: ExecutionArgumentLong}},
 		{{Kind: ExecutionArgumentLong}, {Kind: ExecutionArgumentString}, {Kind: ExecutionArgumentLong}},
@@ -302,4 +301,19 @@ func TestExecuteFunctionRejectsUnsupportedTypedArgumentLists(t *testing.T) {
 			t.Errorf("arguments %+v returned %v; want invalid-input", arguments, err)
 		}
 	}
+}
+
+func TestExecuteFunctionRejectsEmptySourceWithStringPair(t *testing.T) {
+	arguments := []ExecutionArgument{{Kind: ExecutionArgumentString}, {Kind: ExecutionArgumentString}}
+	got, err := ExecuteFunction(t.Context(), Input{}, "Entry", arguments, 100, ExecutionCheckRuntime)
+	executionErr, ok := errors.AsType[*ExecutionError](err)
+	if got != (ExecutionResult{}) || !ok || executionErr.Code != ExecutionUnsupported ||
+		executionErr.Err.Error() != "source has incomplete bound facts" {
+		t.Fatalf("empty source with String pair: result=%+v error=%v", got, err)
+	}
+	start, end := executionErr.Span.Bounds()
+	if !executionErr.Span.HasLocation() || start != 0 || end != 0 {
+		t.Fatalf("empty source diagnostic span: %v", executionErr.Span)
+	}
+	t.Logf("code=%s class=%s message=%q span=[%d,%d) used=%d", executionErr.Code, executionErr.Code, executionErr.Err, start, end, got.Instructions)
 }

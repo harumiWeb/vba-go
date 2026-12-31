@@ -24,23 +24,16 @@ func bindSimpleValueCallInContext(r *Result, declarations moduleDeclarations, pr
 		pending("Parameterless self-name syntax may refer to the implicit Function result or its index")
 		return
 	}
-	for _, parameter := range proc.Parameters {
-		if strings.EqualFold(parameter.Name.Text, call.Name.Text) {
-			pending("Simple name selects a parameter; variable index semantics remain pending")
-			return
-		}
-	}
-	for _, local := range proc.Body {
-		if syntax.UnverifiedScope(local) {
-			pending("Procedure namespace may contain unsupported declarations or bindings")
-			return
-		}
-		// Even a later same-name Dim stays pending in this limited slice. Do
-		// not promote it to a procedure call or decide its declaration legality.
-		if local.Kind == syntax.Local && strings.EqualFold(local.Name.Text, call.Name.Text) {
-			pending("Same-name local declaration prevents a checked Function classification")
-			return
-		}
+	switch procedureNameBlocker(proc, call.Name.Text) {
+	case procedureNameParameter:
+		pending("Simple name selects a parameter; variable index semantics remain pending")
+		return
+	case procedureNameUnknownScope:
+		pending("Procedure namespace may contain unsupported declarations or bindings")
+		return
+	case procedureNameLocal:
+		pending("Same-name local declaration prevents a checked Function classification")
+		return
 	}
 	candidates := declarations.procedures[strings.ToLower(call.Name.Text)]
 	if len(candidates) != 1 || candidates[0].Kind != syntax.Function || len(declarations.variables[strings.ToLower(call.Name.Text)]) != 0 {
@@ -73,6 +66,34 @@ func bindSimpleValueCallInContext(r *Result, declarations moduleDeclarations, pr
 		return
 	}
 	bindResolvedCallInContext(r, proc, call, declaration, allowPrivateBooleanCall)
+}
+
+type procedureNameBlock uint8
+
+const (
+	procedureNameClear procedureNameBlock = iota
+	procedureNameParameter
+	procedureNameUnknownScope
+	procedureNameLocal
+)
+
+// Check parameters first, then return the first blocker in body order.
+// A same-name local can block classification even after the call site.
+func procedureNameBlocker(proc syntax.Item, name string) procedureNameBlock {
+	for _, parameter := range proc.Parameters {
+		if strings.EqualFold(parameter.Name.Text, name) {
+			return procedureNameParameter
+		}
+	}
+	for _, item := range proc.Body {
+		if syntax.UnverifiedScope(item) {
+			return procedureNameUnknownScope
+		}
+		if item.Kind == syntax.Local && strings.EqualFold(item.Name.Text, name) {
+			return procedureNameLocal
+		}
+	}
+	return procedureNameClear
 }
 
 // Let the existing named-call subset report missing required parameters

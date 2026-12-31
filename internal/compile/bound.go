@@ -61,6 +61,16 @@ type boundModule struct {
 	mixedCalls      map[source.Span]*Call
 	selectorOrigins map[boundID]map[source.Span]selectorFormal
 	selectorCalls   []selectorCall
+	declaredString  boundID // Set when execution requires the declared String source proof.
+
+	doubleIfSnapshot source.Snapshot
+	doubleIfSite     source.Span // Admission site for the closed runtime branch profile.
+
+	// Only owners of selected copies have entries in these inventories.
+	basicCopySource   map[boundID]*basicCopySource
+	basicCopyChecked  map[boundID][]int
+	basicCopyReceipts map[boundID][]basicCopyReceipt
+	resultArithmetic  resultArithmeticEvidence
 }
 
 // Execution support is tracked separately from static coverage. A complete
@@ -78,16 +88,18 @@ const (
 )
 
 type boundProcedure struct {
-	id           boundID
-	span         source.Span
-	execution    boundExecutionSupport
-	parameters   []boundID // Declaration order, independently of actual argument order.
-	result       boundID
-	operations   []boundOperation // Selected source order; declarations are in symbols.
-	cases        []caseEvidence   // Independent witnesses for direct Select operations.
-	longLocals   []longLocalEvidence
-	stringChains []stringChainEvidence
-	mixedNamed   []mixedProof
+	id            boundID
+	span          source.Span
+	execution     boundExecutionSupport
+	parameters    []boundID // Declaration order, independently of actual argument order.
+	result        boundID
+	operations    []boundOperation // Selected source order; declarations are in symbols.
+	cases         []caseEvidence   // Independent witnesses for direct Select operations.
+	longLocals    []longLocalEvidence
+	stringChains  []stringChainEvidence
+	stringConcats []stringResultConcatReceipt
+	mixedNamed    []mixedProof
+	trimActuals   []trimActualReceipt
 }
 
 type boundCoverage struct {
@@ -134,6 +146,7 @@ type boundArrayElement struct {
 	span         source.Span
 	dynamic      bool
 	variant      bool
+	external     bool
 }
 
 // boundByRefArgument links a direct Long local use to a required Long formal.
@@ -245,53 +258,50 @@ type boundDoWhile struct {
 }
 
 func boundSymbols(module syntax.Module) map[boundID]boundSymbol {
-	symbols := map[boundID]boundSymbol{}
+	symbols := make(map[boundID]boundSymbol)
+	visitBoundDeclarations(module, func(symbol boundSymbol) {
+		symbol.arrayDimensions = slices.Clone(symbol.arrayDimensions)
+		symbols[symbol.id] = symbol
+	})
+	return symbols
+}
+
+// Emit normalized declaration values. Each inventory owns any array bounds
+// that it retains from the declaration.
+func visitBoundDeclarations(module syntax.Module, visit func(boundSymbol)) {
 	for _, proc := range module.Items {
 		if proc.Kind == syntax.ModuleVariable {
 			id := boundID{proc.Name.Span, boundModuleVariableRole}
-			symbols[id] = boundSymbol{id: id, name: proc.Name, typ: proc.Type, kind: proc.Kind}
+			visit(boundSymbol{id: id, name: proc.Name, typ: proc.Type, kind: proc.Kind})
 			continue
 		}
 		if proc.Kind != syntax.Sub && proc.Kind != syntax.Function {
 			continue
 		}
 		owner := boundID{proc.Name.Span, boundProcedureRole}
-		add := func(name, typ syntax.Atom, role boundRole, kind syntax.Kind) {
-			id := boundID{name.Span, role}
-			symbols[id] = boundSymbol{id: id, name: name, typ: typ, owner: owner, kind: kind}
-		}
-		add(proc.Name, proc.Type, boundProcedureRole, proc.Kind)
-		procedureID := boundID{proc.Name.Span, boundProcedureRole}
-		procedureSymbol := symbols[procedureID]
-		procedureSymbol.private = proc.Private
-		symbols[procedureID] = procedureSymbol
+		visit(boundSymbol{id: owner, name: proc.Name, typ: proc.Type, owner: owner, kind: proc.Kind, private: proc.Private})
 		if proc.Kind == syntax.Function {
-			add(proc.Name, proc.Type, boundResultRole, proc.Kind)
+			id := boundID{proc.Name.Span, boundResultRole}
+			visit(boundSymbol{id: id, name: proc.Name, typ: proc.Type, owner: owner, kind: proc.Kind})
 		}
 		for _, parameter := range proc.Parameters {
-			add(parameter.Name, parameter.Type, boundParameterRole, parameter.Kind)
 			id := boundID{parameter.Name.Span, boundParameterRole}
-			symbol := symbols[id]
-			symbol.passingMode, symbol.passing = parameter.PassingMode, parameter.Passing
-			symbol.optional, symbol.defaultValue = parameter.Optional, parameter.Value
-			symbol.paramArray, symbol.arrayBounds = parameter.ParamArray, parameter.ArrayBounds
-			symbols[id] = symbol
+			visit(boundSymbol{id: id, name: parameter.Name, typ: parameter.Type, owner: owner, kind: parameter.Kind,
+				passingMode: parameter.PassingMode, passing: parameter.Passing, optional: parameter.Optional,
+				defaultValue: parameter.Value, paramArray: parameter.ParamArray, arrayBounds: parameter.ArrayBounds})
 		}
 		for _, item := range proc.Body {
 			switch item.Kind {
 			case syntax.Local:
-				add(item.Name, item.Type, boundLocalRole, item.Kind)
 				id := boundID{item.Name.Span, boundLocalRole}
-				symbol := symbols[id]
-				symbol.arrayDimensions = slices.Clone(item.ArrayDimensions)
-				symbol.dynamicArray = item.DynamicArrayDeclaration
-				symbols[id] = symbol
+				visit(boundSymbol{id: id, name: item.Name, typ: item.Type, owner: owner, kind: item.Kind,
+					arrayDimensions: item.ArrayDimensions, dynamicArray: item.DynamicArrayDeclaration})
 			case syntax.Label:
-				add(item.Name, syntax.Atom{}, boundLabelRole, item.Kind)
+				id := boundID{item.Name.Span, boundLabelRole}
+				visit(boundSymbol{id: id, name: item.Name, owner: owner, kind: item.Kind})
 			}
 		}
 	}
-	return symbols
 }
 
 // No name lookup occurs here: every association is keyed by the exact declaration
@@ -446,7 +456,7 @@ func buildBoundProject(modules []syntax.Module, result *ProjectResult) *boundPro
 	}
 	for i, module := range modules {
 		r := &result.Modules[i].Result
-		r.ir = buildBoundModule(module, r, symbols)
+		r.ir = buildBoundModule(module, r, symbols, modules...)
 		p.modules = append(p.modules, r.ir)
 	}
 	return p
@@ -481,16 +491,101 @@ func (m *boundModule) resultContext(proc, item *syntax.Item, a *ValueAssignment)
 			return resultContext{}, false
 		}
 	}
-	return resultContext{proc.Name, item.Arithmetic, mode}, true
+	return resultContext{header: proc.Name, raw: item.Arithmetic, mode: mode}, true
 }
 
-func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol) *boundModule {
+func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, project ...syntax.Module) *boundModule {
+	if guarded := guardDoubleIfAssembly(module, r, symbols); guarded != nil {
+		return guarded
+	}
+	if guarded := guardDeclaredStringAssembly(module, r, symbols); guarded != nil {
+		return guarded
+	}
+	variantEntry := variantArrayDeclaration(module)
+	subtotalEntry := variantSubtotalDeclaration(module)
+	// Identify the entry from source before retaining evidence or walking any
+	// checked expressions. Neither side can unilaterally authorize assembly.
+	if (variantEntry != nil) != r.runtimeVariantArrayEntry ||
+		variantEntry != nil && !matchesVariantArrayFacts(variantEntry, r, nil, nil) ||
+		(subtotalEntry != nil) != r.runtimeVariantSubtotal ||
+		subtotalEntry != nil && !matchesSubtotalChecks(module, r, symbols) {
+		var span source.Span
+		if variantEntry != nil {
+			span = variantEntry.Span
+		} else if subtotalEntry != nil {
+			span = subtotalEntry.Span
+		}
+		return incompleteBoundAt(module.Source, r, span)
+	}
+	m := assembleNonDoubleIfModule(module, r, symbols, subtotalEntry, project...)
+	if variantEntry != nil && (len(m.procedures) != 1 || !validAssembledVariantEntry(m)) {
+		m.coverage.holes = append(m.coverage.holes, variantEntry.Span)
+	}
+	return m
+}
+
+func guardDeclaredStringAssembly(module syntax.Module, r *Result, symbols map[boundID]boundSymbol) *boundModule {
+	// Incomplete checking already prevents preparation. For complete
+	// checks, establish the source obligation before walking checked operands.
+	if len(r.Gaps) == 0 && len(r.Violations) == 0 {
+		scope, known := requiredDeclaredStringScope(module, r)
+		if !known || !scope.matchesScope(r.declaredString) {
+			span := source.Span{}
+			if scope != nil {
+				span = scope.procedure
+			}
+			return incompleteBoundAt(module.Source, r, span)
+		}
+		if scope != nil {
+			proc, _ := declaredStringProcedure(module, r.runtimeVariantSlice)
+			if !scope.matchesCheckedBody(proc, r) ||
+				(scope.twoStrings || scope.lowercaseSite.HasLocation() || scope.selectionSite.HasLocation()) && scope.validateStorage(symbols, scope.names[strings.ToLower(proc.Name.Text)]) != nil {
+				return incompleteBoundAt(module.Source, r, scope.procedure)
+			}
+		}
+	}
+	return nil
+}
+
+func incompleteBoundAt(src source.Snapshot, r *Result, span source.Span) *boundModule {
+	return &boundModule{source: src, coverage: boundCoverage{
+		gaps: slices.Clone(r.Gaps), violations: slices.Clone(r.Violations), holes: []source.Span{span},
+	}}
+}
+
+// verifiedSubtotal is the exact item checked by buildBoundModule in this call.
+func assembleBoundModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, verifiedSubtotal *syntax.Item, project ...syntax.Module) *boundModule {
+	if guarded := guardDoubleIfAssembly(module, r, symbols); guarded != nil {
+		return guarded
+	}
+	if guarded := guardDeclaredStringAssembly(module, r, symbols); guarded != nil {
+		return guarded
+	}
+	return assembleNonDoubleIfModule(module, r, symbols, verifiedSubtotal, project...)
+}
+
+func assembleNonDoubleIfModule(module syntax.Module, r *Result, symbols map[boundID]boundSymbol, verifiedSubtotal *syntax.Item, project ...syntax.Module) *boundModule {
+	// A damaged syntax inventory and a missing marker can both conceal a
+	// subtotal from declaration recognition. Stop before retaining evidence
+	// or descending into any checked operand.
+	for i := range module.Items {
+		proc := &module.Items[i]
+		if proc != verifiedSubtotal && mixedVariantFormals(*proc) {
+			return incompleteBoundAt(module.Source, r, proc.Span)
+		}
+	}
 	m := &boundModule{
 		source:    module.Source,
 		original:  retainBoundSourceEvidence(module, r),
 		symbols:   symbols,
 		coverage:  boundCoverage{gaps: slices.Clone(r.Gaps), violations: slices.Clone(r.Violations)},
 		execution: boundExecutionSupport{state: boundExecutionNotImplemented},
+
+		basicCopySource:  r.basicCopySource,
+		basicCopyChecked: r.basicCopyChecked,
+	}
+	if r.declaredString != nil {
+		m.declaredString = r.declaredString.owner
 	}
 	for _, call := range r.Calls {
 		if call.byrefStaticComplete {
@@ -521,18 +616,61 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	// Bind value assignments during assembly, where the owning procedure
 	// and the normalized RHS are known independently of the checked facts.
 	values := make(map[source.Span]*ValueAssignment, len(r.ValueAssignments))
+	basicCopies := indexBasicCopies(r)
+	resultArithmetic := m.resultArithmetic.index(r)
+	m.resultArithmetic.retainDeclarations(module, project)
 	for i := range r.ValueAssignments {
-		values[r.ValueAssignments[i].Span] = &r.ValueAssignments[i]
+		fact := &r.ValueAssignments[i]
+		values[fact.Span] = fact
+		if site := basicCopies[fact.Span]; site != nil {
+			site.facts++
+		}
+		if site := resultArithmetic[fact.Span]; site != nil {
+			site.facts++
+			site.actualIndex = i
+		}
 	}
-	bindValue := func(proc, item *syntax.Item, a *ValueAssignment) *boundAssignment {
-		if !proc.Private && !a.FunctionResult && a.arrayTarget == nil && basicLocalType(a.TargetType.Text) == "String" &&
+	doubleEntry, doubleLocals := m.verifiedDoubleBody(module, r)
+	if doubleEntry != nil && doubleLocals.locals != 0 {
+		m.original.doubleLocalAssignments = r.ValueAssignments
+		retainDoubleAssignments(m.original)
+	}
+	// The second result marks a successful single String result concat.
+	bindValue := func(owner *boundProcedure, proc, item *syntax.Item, a *ValueAssignment, arithmetic *resultArithmeticSource) (*boundAssignment, bool) {
+		if hasDoubleFormals(*proc) && proc != verifiedSubtotal {
+			if doubleEntry == nil || doubleEntry.Span != proc.Span {
+				return nil, false
+			}
+			value, ok := makeBoundOperand(a.expression, symbols, resultContext{doubleEntry: &doubleLocals})
+			if !ok {
+				return nil, false
+			}
+			return doubleLocals.bindAssignment(m, *item, a, value), false
+		}
+		if m.original != nil {
+			if _, ok := m.original.stringResultCopies[item.Span]; ok {
+				return m.bindStringResultCopy(*proc, *item, a), false
+			}
+		}
+		if !m.original.checks.declaredString.isStringPair(owner.id) && !proc.Private && !a.FunctionResult &&
+			a.arrayTarget == nil && basicLocalType(a.TargetType.Text) == "String" &&
 			a.SourceType == "String" && a.SourceDeclaration.Span.HasLocation() &&
 			publicStringFormalName(*proc, item.Value.Text) {
-			return m.bindPublicStringCopy(*proc, *item, a)
+			return m.bindPublicStringCopy(owner, *proc, *item, a), false
 		}
 		ctx, valid := m.resultContext(proc, item, a)
-		if !valid || ctx.mode == stringResultRoot && !m.validStringConcat(r, module, *proc, *item, a.expression) {
-			return nil
+		if !valid {
+			return nil, false
+		}
+		if ctx.mode == stringResultRoot {
+			assignment := m.bindStringResultConcat(owner, proc, *item, a)
+			return assignment, assignment != nil
+		}
+		if arithmetic != nil {
+			if ctx.mode != resultAssignmentRoot {
+				return nil, false
+			}
+			ctx.raw, ctx.longResult = arithmetic.expression, arithmetic
 		}
 		target := boundStorage(symbols, a.Declaration)
 		if a.FunctionResult {
@@ -543,24 +681,30 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			var ok bool
 			value, ok = makeBoundOperand(a.expression, symbols, ctx)
 			if !ok {
-				return nil
+				return nil, false
 			}
 		} else if a.Call != nil {
 			value.call = makeBoundCall(a.Call, symbols, false)
 			if value.call == nil {
-				return nil
+				return nil, false
 			}
 		} else if a.SourceDeclaration.Span.HasLocation() {
 			value.declaration = boundStorage(symbols, a.SourceDeclaration)
 			if value.declaration == (boundID{}) {
-				return nil
+				return nil, false
 			}
+		}
+		if arithmetic != nil && a.SourceType == "Long" {
+			return arithmetic.destination().bindLet(m, a, value), false
+		}
+		if scope := m.original.checks.declaredString; scope != nil && scope.owner == owner.id {
+			return scope.destination(item.Name).bindLet(m, a, value), false
 		}
 		var arrayTarget *boundArrayElement
 		if a.arrayTarget != nil {
 			index, ok := makeBoundExpression(a.arrayTarget.index, symbols)
 			if !ok {
-				return nil
+				return nil, false
 			}
 			arrayTarget = &boundArrayElement{index: index, lower: a.arrayTarget.lower, upper: a.arrayTarget.upper, span: a.arrayTarget.span, dynamic: a.arrayTarget.dynamic, variant: a.arrayTarget.variant}
 		}
@@ -573,9 +717,9 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 			} else if r.runtimeVariantSlice && strings.EqualFold(a.TargetType.Text, "Double") {
 				targetType = "Double"
 			}
-			return &boundAssignment{target: boundLocation{id: target, site: a.Target, typ: targetType, array: arrayTarget}, value: value, association: a, conversion: letConversion{a.SourceType, targetType}}
+			return &boundAssignment{target: boundLocation{id: target, site: a.Target, typ: targetType, array: arrayTarget}, value: value, association: a, conversion: letConversion{a.SourceType, targetType}}, false
 		}
-		return nil
+		return nil, false
 	}
 	for _, redim := range r.dynamicRedims {
 		id := boundStorage(symbols, redim.name)
@@ -621,6 +765,9 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	}
 	var cases []caseEvidence
 	var longLocals []longLocalEvidence
+	// A failed source inventory supplies no Long origins. The existing
+	// assembly path records a coverage hole for a read without a witness.
+	longOrigins, _ := m.longLocalOrigins()
 	var stringChains []stringChainEvidence
 	var mixedNamed []mixedProof
 	var mixedDeclarations moduleDeclarations
@@ -634,14 +781,14 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		}
 		mixedDeclarations = collectDeclarations(projectModule{attributesKnownEmpty: r.moduleNames.complete}, module)
 	}
-	var assemble func(*syntax.Item, []syntax.Item, syntax.Kind) []boundOperation
+	var assemble func(*boundProcedure, *syntax.Item, []syntax.Item, syntax.Kind, []resultArithmeticBranch, []boundOperation, int) []boundOperation
 	staticOnlyByRefCalls := make(map[source.Span]bool)
 	for _, call := range r.Calls {
 		if call.byrefStaticComplete {
 			staticOnlyByRefCalls[call.Span] = true
 		}
 	}
-	assembleCaseBranch := func(proc *syntax.Item, items []syntax.Item, before, after source.Span, original []caseStatement, rhs map[source.Span][]caseOperand) []boundOperation {
+	assembleCaseBranch := func(owner *boundProcedure, proc *syntax.Item, items []syntax.Item, before, after source.Span, original []caseStatement, rhs map[source.Span][]caseOperand, path []resultArithmeticBranch) []boundOperation {
 		sites, ok := caseStatements(items, before, after)
 		if !ok {
 			return nil
@@ -657,20 +804,48 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				m.coverage.holes = append(m.coverage.holes, site.span)
 				continue
 			}
-			out = append(out, assemble(proc, items[i:i+1], syntax.SingleCase)...)
+			// This is already the actual branch slice. A selected assignment
+			// receipts its position after the preceding Case statements.
+			out = assemble(owner, proc, items[i:i+1], syntax.SingleCase, path, out, i)
 		}
 		return out
 	}
-	assemble = func(proc *syntax.Item, items []syntax.Item, parent syntax.Kind) []boundOperation {
-		var out []boundOperation
-		for _, item := range items {
+	assemble = func(owner *boundProcedure, proc *syntax.Item, items []syntax.Item, parent syntax.Kind, path []resultArithmeticBranch, out []boundOperation, start int) []boundOperation {
+		ordinal := start // Case's one-item slices contain assignments only.
+		for index, item := range items {
+			position := directStatementPosition{index + start, ordinal}
+			arithmetic := resultArithmetic[item.Span]
+			if item.Kind != syntax.Local {
+				ordinal++
+			}
+			if site := basicCopies[item.Span]; site != nil {
+				var assignment *boundAssignment
+				if !site.visited {
+					assignment = m.bindBasicCopy(owner, proc, item, parent, position, site, values[item.Span])
+				}
+				site.visited = true
+				if arithmetic != nil {
+					arithmetic.visited = true
+					assignment = nil
+				}
+				if assignment == nil {
+					m.coverage.holes = append(m.coverage.holes, item.Span)
+				} else {
+					if m.basicCopyReceipts == nil {
+						m.basicCopyReceipts = make(map[boundID][]basicCopyReceipt)
+					}
+					m.basicCopyReceipts[owner.id] = append(m.basicCopyReceipts[owner.id], basicCopyReceipt{site.witness, len(out)})
+					out = append(out, boundOperation{span: item.Span, assignment: assignment})
+				}
+				continue
+			}
 			if parent != syntax.Unknown && !syntax.StructuredBodyStatement(item, parent) {
 				m.coverage.holes = append(m.coverage.holes, item.Span)
 				continue
 			}
 			if item.Kind == syntax.ForNext {
 				b := makeBoundFor(item, loops[item.Span], symbols, &m.coverage)
-				b.body = assemble(proc, item.Body, syntax.ForNext)
+				b.body = assemble(owner, proc, item.Body, syntax.ForNext, arithmeticChild(path, item, false), nil, 0)
 				out = append(out, boundOperation{span: item.Span, loop: b})
 			} else if item.Kind == syntax.DoWhile || item.Kind == syntax.DoUntil {
 				b := &boundDoWhile{contextType: "Boolean", until: item.Kind == syntax.DoUntil}
@@ -694,7 +869,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				if b.conversion == nil {
 					m.coverage.holes = append(m.coverage.holes, item.Condition.Site.Span)
 				}
-				b.body = assemble(proc, item.Body, syntax.DoWhile)
+				b.body = assemble(owner, proc, item.Body, syntax.DoWhile, arithmeticChild(path, item, false), nil, 0)
 				out = append(out, boundOperation{span: item.Span, doWhile: b})
 			} else if item.Kind == syntax.SingleCase {
 				b := &boundIf{contextType: "Boolean", elseSite: item.Else, endSite: item.End}
@@ -713,8 +888,8 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 					original = r.uncheckedCaseBodies[item.Span]
 				}
 				if original.ownsCase(*proc, item) {
-					b.then = assembleCaseBranch(proc, item.Body, original.clause.Header.Span, original.otherwise.Span, original.yes, original.rhs)
-					b.otherwise = assembleCaseBranch(proc, item.Alternative, original.otherwise.Span, original.end.Span, original.no, original.rhs)
+					b.then = assembleCaseBranch(owner, proc, item.Body, original.clause.Header.Span, original.otherwise.Span, original.yes, original.rhs, arithmeticChild(path, item, false))
+					b.otherwise = assembleCaseBranch(owner, proc, item.Alternative, original.otherwise.Span, original.end.Span, original.no, original.rhs, arithmeticChild(path, item, true))
 				}
 				out = append(out, boundOperation{span: item.Span, branch: b})
 			} else if item.Kind == syntax.BlockIf {
@@ -739,7 +914,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				if b.conversion == nil {
 					m.coverage.holes = append(m.coverage.holes, item.Condition.Site.Span)
 				}
-				b.then, b.otherwise = assemble(proc, item.Body, syntax.BlockIf), assemble(proc, item.Alternative, syntax.BlockIf)
+				b.then, b.otherwise = assemble(owner, proc, item.Body, syntax.BlockIf, arithmeticChild(path, item, false), nil, 0), assemble(owner, proc, item.Alternative, syntax.BlockIf, arithmeticChild(path, item, true), nil, 0)
 				out = append(out, boundOperation{span: item.Span, branch: b})
 			} else if item.Kind == syntax.Local {
 				continue
@@ -747,6 +922,8 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				out = append(out, boundOperation{span: item.Span, label: label, target: boundID{label.Span, boundLabelRole}})
 			} else if a := values[item.Span]; a != nil {
 				var assignment *boundAssignment
+				var stringConcat, trimActual bool
+				var selected *resultArithmeticSource
 				if origin, ok := unbound[item.Span]; ok {
 					delete(unbound, item.Span)
 					if parent == syntax.Unknown {
@@ -762,38 +939,67 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 				} else if rawLongExpression(r.moduleNames, item) || trimExpressionCall(a.Call) || a.expression != nil && trimExpressionCall(a.expression.call) {
 					if parent == syntax.Unknown && item.Expression != nil {
 						assignment = m.bindTrimActual(*proc, item, a)
+						trimActual = true
 					}
 				} else if proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "String") && !a.FunctionResult &&
 					mayReadStringResult(item.Arithmetic, a.expression, proc.Name) {
 					if parent == syntax.Unknown {
-						assignment = m.bindStringLocal(*proc, item, a)
+						assignment = m.bindStringResultCopy(*proc, item, a)
+						if assignment == nil {
+							assignment = m.bindStringLocalAssignment(owner, proc, item, a)
+						}
 					}
 				} else if strings.EqualFold(proc.Type.Text, "String") && possibleStringChain(item.Arithmetic, a.expression, proc.Name) {
 					if parent == syntax.Unknown {
 						var proof stringChainEvidence
-						assignment, proof = m.bindStringChain(r, module, *proc, item, a, len(out))
+						assignment, proof = m.bindStringChain(owner, proc, item, a, len(out))
 						if assignment != nil {
 							stringChains = append(stringChains, proof)
 						}
 					}
-				} else if proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
+				} else if a.longResultCopy || proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
 					(!a.FunctionResult || !strings.EqualFold(item.Name.Text, proc.Name.Text)) &&
-					(rawLongResult(item.Arithmetic, proc.Name.Text) || checkedLongResult(a.expression, proc.Name)) {
+					(longLocalReadSite(*proc, item) || checkedLongResult(a.expression, proc.Name)) {
 					if parent == syntax.Unknown {
 						var proof longLocalEvidence
-						assignment, proof = m.bindLongLocal(r, module, *proc, item, a, len(out))
+						assignment, proof = m.bindLongLocal(longOrigins, owner, proc, item, a, len(out))
 						if assignment != nil {
 							longLocals = append(longLocals, proof)
 						}
 					}
+				} else if arithmetic != nil || resultArithmeticTarget(*proc, item) {
+					if arithmetic.matches(m, owner, proc, &item, position, path, a) {
+						selected = arithmetic.source
+						assignment, _ = bindValue(owner, proc, &item, a, selected)
+					}
 				} else {
-					assignment = bindValue(proc, &item, a)
+					assignment, stringConcat = bindValue(owner, proc, &item, a, nil)
+				}
+				if arithmetic != nil {
+					if assignment != nil && selected != nil {
+						m.resultArithmetic.record(owner.id, arithmetic, len(out), path, a)
+					} else {
+						arithmetic.visited = true
+						assignment = nil
+					}
 				}
 				if assignment != nil {
+					if stringConcat {
+						owner.stringConcats = append(owner.stringConcats, stringResultConcatReceipt{
+							stringResultConcatSite: stringResultConcatSite{item.Span, position, slices.Clone(path)},
+							owner:                  owner.id, operation: len(out), assignment: assignment,
+						})
+					}
 					out = append(out, boundOperation{span: item.Span, assignment: assignment})
+					if trimActual {
+						owner.trimActuals = append(owner.trimActuals, trimActualReceipt{owner.id, item.Span, len(out) - 1})
+					}
 				} else {
 					m.coverage.holes = append(m.coverage.holes, item.Span)
 				}
+			} else if arithmetic != nil {
+				arithmetic.visited = true
+				m.coverage.holes = append(m.coverage.holes, item.Span)
 			} else if op, ok := operations[item.Span]; ok && (item.Kind != syntax.ValueAssignment || op.assignment != nil) {
 				out = append(out, op)
 			} else if staticOnlyByRefCalls[item.Span] {
@@ -805,7 +1011,8 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		}
 		return out
 	}
-	for _, proc := range module.Items {
+	for i := range module.Items {
+		proc := &module.Items[i]
 		if proc.Kind != syntax.Sub && proc.Kind != syntax.Function {
 			if proc.Kind != syntax.Explicit && proc.Kind != syntax.ModuleVariable {
 				m.coverage.holes = append(m.coverage.holes, proc.Span)
@@ -827,7 +1034,7 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 		stringChains = nil
 		mixedNamed = nil
 		cases = nil
-		p.operations = assemble(&proc, proc.Body, syntax.Unknown)
+		p.operations = assemble(&p, proc, proc.Body, syntax.Unknown, nil, nil, 0)
 		p.longLocals = longLocals
 		p.stringChains = stringChains
 		p.mixedNamed = mixedNamed
@@ -844,7 +1051,22 @@ func buildBoundModule(module syntax.Module, r *Result, symbols map[boundID]bound
 	if len(unbound) != 0 && m.coverage.complete() {
 		m.coverage.holes = append(m.coverage.holes, firstMixedStatement(unbound))
 	}
+	if m.coverage.complete() {
+		if span, ok := firstUnvisitedBasicCopy(basicCopies); ok {
+			m.coverage.holes = append(m.coverage.holes, span)
+		}
+	}
+	if m.coverage.complete() {
+		if span, ok := firstUnvisitedResultArithmetic(resultArithmetic); ok {
+			m.coverage.holes = append(m.coverage.holes, span)
+		}
+	}
 	return m
+}
+
+func validAssembledVariantEntry(m *boundModule) bool {
+	ok, err := m.validateVariantArrayEntry(&m.procedures[0], false)
+	return ok && err == nil
 }
 
 func supportedPrivateBooleanIfCall(call *boundCall, symbols map[boundID]boundSymbol) bool {

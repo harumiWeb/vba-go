@@ -9,17 +9,7 @@ import (
 // A result location is introduced by the Function header, never by fabricating
 // a Dim declaration. Collisions and incomplete procedure scopes remain pending.
 func resultLocationKnown(proc syntax.Item) bool {
-	for _, parameter := range proc.Parameters {
-		if strings.EqualFold(parameter.Name.Text, proc.Name.Text) {
-			return false
-		}
-	}
-	for _, item := range proc.Body {
-		if syntax.UnverifiedScope(item) || item.Kind == syntax.Local && strings.EqualFold(item.Name.Text, proc.Name.Text) {
-			return false
-		}
-	}
-	return true
+	return procedureNameBlocker(proc, proc.Name.Text) == procedureNameClear
 }
 
 func checkResultAssignment(r *Result, proc, item syntax.Item) {
@@ -109,7 +99,11 @@ func (r *Result) checkStringLongDestination(proc, item, target syntax.Item, firs
 func checkValueCallAssignment(r *Result, proc, item syntax.Item, bind func(*Result, syntax.Item, syntax.Item)) {
 	firstCall := len(r.Calls)
 	stringTarget, stringLocal := assignmentBasicBinding(proc, item, item.Name.Text)
-	if item.Expression != nil && item.Expression.Kind == syntax.SimpleValueCall && (isStringIntrinsic(item.Expression.Name.Text) || stringLocal && strings.EqualFold(stringTarget.Type.Text, "String")) {
+	var intrinsicCall bool
+	if item.Expression != nil && item.Expression.Kind == syntax.SimpleValueCall {
+		_, intrinsicCall = lookupDeclaredStringIntrinsic(item.Expression.Name.Text, r.declaredString != nil && r.declaredString.runtime)
+	}
+	if item.Expression != nil && item.Expression.Kind == syntax.SimpleValueCall && (intrinsicCall || stringLocal && strings.EqualFold(stringTarget.Type.Text, "String")) {
 		indices, _ := normalizeCallArrayCandidates(item.Expression)
 		expression := &syntax.Expression{Kind: syntax.FunctionCallExpression, Site: item.Value, Call: item.Expression, ArrayIndices: indices}
 		value := checkArithmetic(r, proc, item, expression)

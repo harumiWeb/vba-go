@@ -139,11 +139,15 @@ func lineStartAt(offset int, s source.Snapshot) bool {
 }
 
 func physicalLineEnd(n *sitter.Node, s source.Snapshot) bool {
+	return strings.Trim(physicalLineTail(n, s), " \t\r") == ""
+}
+
+func physicalLineTail(n *sitter.Node, s source.Snapshot) string {
 	tail := s.Text()[n.EndByte():]
 	if i := strings.IndexByte(tail, '\n'); i >= 0 {
 		tail = tail[:i]
 	}
-	return strings.Trim(tail, " \t\r") == ""
+	return tail
 }
 
 func containsDirective(n *sitter.Node) bool {

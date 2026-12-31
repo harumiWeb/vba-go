@@ -3,7 +3,7 @@ package intrinsic
 import "testing"
 
 func TestRegistryContainsOnlySupportedCallShapes(t *testing.T) {
-	if Invalid != 0 || Len != 1 || MidString != 2 || VarType != 3 || IsNumeric != 4 || CDbl != 5 || LBound != 6 || UBound != 7 || Split != 8 || CVar != 9 || LeftString != 10 || RightString != 11 || TrimString != 12 || MidStringToEnd != 13 || RTrimString != 14 || LTrimString != 15 {
+	if Invalid != 0 || Len != 1 || MidString != 2 || VarType != 3 || IsNumeric != 4 || CDbl != 5 || LBound != 6 || UBound != 7 || Split != 8 || CVar != 9 || LeftString != 10 || RightString != 11 || TrimString != 12 || MidStringToEnd != 13 || RTrimString != 14 || LTrimString != 15 || UCaseString != 16 {
 		t.Fatalf("intrinsic IDs changed: Len=%d Mid$=%d VarType=%d IsNumeric=%d CDbl=%d LBound=%d UBound=%d Split=%d CVar=%d Left$=%d Right$=%d", Len, MidString, VarType, IsNumeric, CDbl, LBound, UBound, Split, CVar, LeftString, RightString)
 	}
 	for _, tc := range []struct {
@@ -25,6 +25,7 @@ func TestRegistryContainsOnlySupportedCallShapes(t *testing.T) {
 		{"Trim$", TrimString, [][]string{{"String"}}, "String", false},
 		{"RTrim$", RTrimString, [][]string{{"String"}}, "String", false},
 		{"lTrIm$", LTrimString, [][]string{{"String"}}, "String", false},
+		{"uCaSe$", UCaseString, [][]string{{"String"}}, "String", false},
 	} {
 		definition, ok := Lookup(tc.name)
 		if !ok || definition.ID != tc.id || definition.Result != DefinitionType(tc.result) || definition.RuntimeOnly != tc.runtimeOnly || int(definition.Arity) != len(tc.arguments) {
@@ -69,5 +70,24 @@ func TestMidOmittedLengthHasAppendedPrivateID(t *testing.T) {
 	}
 	if conversion, ok := ConversionFor(two, 1, "Integer"); !ok || conversion != (Conversion{From: IntegerType, To: LongType}) {
 		t.Fatalf("Integer start conversion = %+v, %t", conversion, ok)
+	}
+}
+
+func TestRoundDoubleTwoPlacesSignature(t *testing.T) {
+	if _, ok := Lookup("rOuNd"); ok {
+		t.Fatal("Round visible in the general intrinsic catalog")
+	}
+	definition, ok := ByID(RoundDoubleTwoPlaces)
+	if !ok || definition.ID != 17 || definition.Name != "Round" || definition.Arity != 2 ||
+		definition.MinimumArity != 0 || definition.Result != DoubleType || !definition.RuntimeOnly {
+		t.Fatalf("Round definition: %+v, %t", definition, ok)
+	}
+	if !Accepts(definition, 0, "Double") || !AcceptsKind(definition, 0, "Double") ||
+		!Accepts(definition, 1, "Integer") || !AcceptsKind(definition, 1, "Long") ||
+		Accepts(definition, 1, "Long") || AcceptsKind(definition, 1, "Integer") {
+		t.Fatalf("Round argument signature: %+v", definition.Arguments)
+	}
+	if conversion, ok := ConversionFor(definition, 1, "Integer"); !ok || conversion != (Conversion{From: IntegerType, To: LongType}) {
+		t.Fatalf("Round argument conversion: %+v, %t", conversion, ok)
 	}
 }

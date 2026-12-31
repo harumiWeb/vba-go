@@ -24,6 +24,9 @@ const (
 	MidStringToEnd
 	RTrimString
 	LTrimString
+	UCaseString
+	RoundDoubleTwoPlaces
+	LCaseString
 )
 
 // DefinitionType names a declared type, runtime kind, or compiler-only operand.
@@ -71,6 +74,12 @@ type Definition struct {
 	RuntimeOnly  bool
 }
 
+// Round is exposed by ID and by the closed Double entry's own name lookup.
+var roundDoubleTwoPlaces = Definition{ID: RoundDoubleTwoPlaces, Name: "Round", Arity: 2, Arguments: [3]Argument{
+	argument([]DefinitionType{DoubleType}, []DefinitionType{DoubleType}),
+	argumentWithConversions([]DefinitionType{IntegerType}, []DefinitionType{LongType}, []Conversion{{From: IntegerType, To: LongType}}),
+}, Result: DoubleType, RuntimeOnly: true}
+
 var definitions = [...]Definition{
 	{ID: Len, Name: "Len", Arity: 1, Arguments: [3]Argument{argument([]DefinitionType{StringType}, []DefinitionType{StringType})}, Result: LongType},
 	{ID: MidString, Name: "Mid$", Arity: 3, Arguments: [3]Argument{
@@ -115,6 +124,9 @@ var definitions = [...]Definition{
 	{ID: LTrimString, Name: "LTrim$", Arity: 1, Arguments: [3]Argument{
 		argument([]DefinitionType{StringType}, []DefinitionType{StringType}),
 	}, Result: StringType},
+	{ID: UCaseString, Name: "UCase$", Arity: 1, Arguments: [3]Argument{
+		argument([]DefinitionType{StringType}, []DefinitionType{StringType}),
+	}, Result: StringType},
 }
 
 func argument(declared, runtime []DefinitionType) Argument {
@@ -140,8 +152,27 @@ func Lookup(name string) (Definition, bool) {
 	return Definition{}, false
 }
 
+var lowerASCIIString = Definition{
+	ID: LCaseString, Name: "LCase$", Arity: 1, MinimumArity: 1, Result: StringType,
+	Arguments: [3]Argument{argument([]DefinitionType{StringType}, []DefinitionType{StringType})},
+}
+
+// LookupDeclaredStringRuntime resolves names reserved for the closed runtime String profile.
+func LookupDeclaredStringRuntime(name string) (Definition, bool) {
+	if len(name) == len(lowerASCIIString.Name) && strings.EqualFold(name, lowerASCIIString.Name) {
+		return lowerASCIIString, true
+	}
+	return Definition{}, false
+}
+
 // ByID returns metadata for a known intrinsic identifier.
 func ByID(id ID) (Definition, bool) {
+	if id == LCaseString {
+		return lowerASCIIString, true
+	}
+	if id == RoundDoubleTwoPlaces {
+		return roundDoubleTwoPlaces, true
+	}
 	for _, definition := range definitions {
 		if id == definition.ID {
 			return definition, true

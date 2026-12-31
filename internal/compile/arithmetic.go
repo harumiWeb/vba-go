@@ -42,13 +42,19 @@ type checkedArrayElement struct {
 	span         source.Span
 	dynamic      bool
 	variant      bool
+	external     bool
 }
 
-func checkArithmeticAssignment(r *Result, proc, item syntax.Item) {
+func checkArithmeticAssignment(r *Result, proc, item syntax.Item, position directStatementPosition, path []resultArithmeticBranch, doubleMode resultReadMode, integerLocalStore bool) {
+	doubleEntry := doubleMode.isDouble()
+	if !doubleEntry && groupedStringLiteral(item.Arithmetic) && !r.noteDeclaredStringExpression(proc, item.Value.Span) {
+		r.gapWithReason(diagnostic.Unsupported, "compile.unsupported", item.Span, "A grouped String literal requires a closed declared String function")
+		return
+	}
 	a := ValueAssignment{Span: item.Span, Target: item.Name, Value: item.Value}
 	var longTarget *syntax.Item
 	if proc.Kind == syntax.Function && strings.EqualFold(proc.Name.Text, item.Name.Text) {
-		if !resultLocationKnown(proc) {
+		if !doubleEntry && !resultLocationKnown(proc) {
 			r.gap("compile.function-result-unverified", item.Name.Span, "Function result location is not uniquely checked")
 			return
 		}
@@ -67,7 +73,11 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item) {
 		a.Declaration, a.TargetType = local.Name, local.Type
 	}
 	mode := noResultRead
-	if a.FunctionResult && strings.EqualFold(proc.Type.Text, "Long") && !item.Qualifier.Span.HasLocation() && len(item.Indices) == 0 {
+	if doubleEntry {
+		mode = doubleMode
+	} else if r.runtimeVariantSubtotal && !a.FunctionResult {
+		mode = subtotalSumRoot
+	} else if a.FunctionResult && strings.EqualFold(proc.Type.Text, "Long") && !item.Qualifier.Span.HasLocation() && len(item.Indices) == 0 {
 		// resultLocationKnown covers the procedure namespace. A known
 		// module collision independently blocks this new fact (5.3.1).
 		key := strings.ToLower(proc.Name.Text)
@@ -78,12 +88,18 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item) {
 	} else if a.FunctionResult && strings.EqualFold(proc.Type.Text, "String") {
 		if _, ok := r.stringResultConcat(proc, item); ok {
 			mode = stringResultRoot
-		} else if _, ok := r.stringChainSource(proc, item); ok {
+		} else if _, ok := r.stringChainProof(proc, item); ok {
 			mode = stringChainRoot
 		}
 	} else if !a.FunctionResult && strings.EqualFold(a.TargetType.Text, "String") && strings.EqualFold(proc.Type.Text, "String") {
-		if _, ok := r.stringLocalSource(proc, item); ok {
-			mode = stringResultRoot
+		decision := r.stringLocalAssignmentSource(proc, item)
+		if decision.kind == stringLocalProven {
+			switch decision.shape {
+			case stringLocalSingleConcat:
+				mode = stringResultRoot
+			case stringLocalFixedWrap:
+				mode = stringChainRoot
+			}
 		}
 	} else if longTarget != nil && proc.Kind == syntax.Function && strings.EqualFold(proc.Type.Text, "Long") &&
 		rawLongResult(item.Arithmetic, proc.Name.Text) {
@@ -110,6 +126,10 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item) {
 		// Boolean Let assignments here retain the checked Boolean value.
 	} else if e.typ == "Double" && strings.EqualFold(a.TargetType.Text, "Double") {
 		// Double arithmetic retains its runtime subtype.
+	} else if integerLocalStore && doubleEntry && r.runtimeVariantSlice && !a.FunctionResult &&
+		strings.EqualFold(a.TargetType.Text, "Double") &&
+		doubleLetConversion(item.Arithmetic, e.typ, boundLocalRole, true) == (letConversion{"Integer", "Double"}) {
+		// Keep the checked expression Integer through the final operation.
 	} else if (e.typ != "Integer" && e.typ != "Long") || !strings.EqualFold(a.TargetType.Text, "Long") {
 		r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", e.site.Span, "Numeric assignment requires an Integer or Long expression")
 		return
@@ -117,10 +137,12 @@ func checkArithmeticAssignment(r *Result, proc, item syntax.Item) {
 	if longTarget != nil && !r.checkStringLongDestination(proc, item, *longTarget, firstCall) {
 		return
 	}
-	// Numeric operands keep their declared types. Only the completed Integer
-	// or Long value can Let-coerce to Long (5.5.1.1).
+	// Numeric operands keep their declared types until the assignment conversion.
 	a.SourceType, a.expression = e.typ, e
 	r.ValueAssignments = append(r.ValueAssignments, a)
+	if a.FunctionResult && mode == stringResultRoot {
+		r.rememberStringResultConcat(proc, item, position, path)
+	}
 }
 
 type resultReadMode uint8
@@ -132,7 +154,32 @@ const (
 	stringResultRoot
 	stringResultLeaf
 	stringChainRoot
+	doubleEntryOperand
+	doubleRoundOperand
+	doubleResultInitial
+	doubleResultRoot
+	doubleResultOperand
+	subtotalSumRoot
+	subtotalSumTerm
+	subtotalRoundFactor
 )
+
+// The mixed loop and its source verifier share these expression positions.
+// The result expression has its own rules.
+func (mode resultReadMode) isSubtotalUpdate() bool {
+	return mode == subtotalSumRoot || mode == subtotalSumTerm || mode == subtotalRoundFactor
+}
+
+func (mode resultReadMode) subtotalOperator() string {
+	if mode == subtotalRoundFactor {
+		return "*"
+	}
+	return "+"
+}
+
+func (mode resultReadMode) allowsSubtotalRound() bool {
+	return mode == subtotalSumTerm
+}
 
 // Only an independently proved chain permits a second binary node, on the left.
 func (mode resultReadMode) childModes(operator string) (resultReadMode, resultReadMode) {
@@ -151,7 +198,23 @@ func (mode resultReadMode) children(operator string) resultReadMode {
 	return mode.binary(operator)
 }
 
+func (mode resultReadMode) isDouble() bool {
+	return mode >= doubleEntryOperand && mode <= doubleResultOperand
+}
+
 func (mode resultReadMode) binary(operator string) resultReadMode {
+	if mode.isSubtotalUpdate() && operator == mode.subtotalOperator() {
+		if mode == subtotalRoundFactor {
+			return mode
+		}
+		return subtotalSumTerm
+	}
+	if mode.isDouble() {
+		if mode == doubleResultRoot {
+			return doubleResultOperand
+		}
+		return mode
+	}
 	if mode != noResultRead && (operator == "+" || operator == "-" || operator == "*") {
 		return resultOperand
 	}
@@ -176,6 +239,25 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 		r.gapWithReason(diagnostic.Unverified, "compile.arithmetic-unverified", item.Value.Span, "Arithmetic syntax is incomplete")
 		return nil
 	}
+	if mode.isSubtotalUpdate() {
+		switch {
+		case expr.Kind == syntax.FunctionCallExpression && mode.allowsSubtotalRound() &&
+			expr.Call != nil && strings.EqualFold(expr.Call.Name.Text, "Round") && mixedVariantFormals(proc):
+			return checkDoubleRound(r, proc, item, expr, true)
+		case !mode.validSubtotalOperand(expr):
+			r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", expr.Site.Span, "Unsupported Double subtotal operand")
+			return nil
+		}
+	}
+	if mode.isDouble() {
+		if expr.Kind == syntax.FunctionCallExpression && mode == doubleEntryOperand {
+			return checkDoubleRound(r, proc, item, expr, false)
+		}
+		if !validDoubleRawOperand(expr) {
+			r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", expr.Site.Span, "Unsupported Double entry operand")
+			return nil
+		}
+	}
 	e := &checkedExpression{kind: expr.Kind, site: expr.Site, operator: expr.Operator}
 	switch expr.Kind {
 	case syntax.NumberExpression:
@@ -193,6 +275,25 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 	case syntax.BooleanExpression:
 		e.typ = "Boolean"
 	case syntax.NameExpression:
+		if mode.isDouble() || mode.isSubtotalUpdate() {
+			if mode == doubleResultOperand && strings.EqualFold(proc.Name.Text, expr.Site.Text) {
+				return functionResultRead(expr.Site, proc.Name, proc.Type, "Double").checkedLeaf()
+			}
+			if mode.isDouble() || mode == subtotalRoundFactor {
+				if formal, ok := doubleFormal(proc, expr.Site); ok {
+					e.typ, e.declaration = "Double", formal.Name
+					return e
+				}
+			}
+			if mode.isDouble() || r.runtimeVariantSubtotal {
+				if local, ok := precedingDoubleLocal(proc, item, expr.Site.Text); ok {
+					e.typ, e.declaration = "Double", local.Name
+					return e
+				}
+			}
+			r.gapWithReason(diagnostic.Unverified, "compile.name-lookup-unverified", expr.Site.Span, "Operand has no unique Double binding")
+			return nil
+		}
 		if (mode == resultOperand || mode == stringResultLeaf) && strings.EqualFold(proc.Name.Text, expr.Site.Text) {
 			// MS-VBAL 5.6.10, 5.6.2.1: implicit local, no argument list.
 			e.typ, e.declaration = executionTypeName(proc.Type.Text), proc.Name
@@ -221,7 +322,16 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 		if expr.Call == nil {
 			return nil
 		}
-		if isStringIntrinsic(expr.Call.Name.Text) {
+		if r.runtimeVariantSubtotal && strings.EqualFold(expr.Call.Name.Text, proc.Parameters[0].Name.Text) {
+			index := checkArithmetic(r, proc, item, expr.ArrayIndices[0])
+			if index == nil || index.typ != "Long" {
+				return nil
+			}
+			e.typ = "Variant"
+			e.array = &checkedArrayElement{declaration: proc.Parameters[0].Name, index: index, span: expr.Site.Span, external: true}
+			return e
+		}
+		if _, ok := lookupDeclaredStringIntrinsic(expr.Call.Name.Text, r.declaredString != nil && r.declaredString.runtime); ok {
 			return checkStringIntrinsic(r, proc, item, expr, e)
 		}
 		if local, ok := precedingArrayLocal(proc, item, expr.Call.Name.Text); ok {
@@ -333,6 +443,14 @@ func checkValueExpressionIn(r *Result, proc, item syntax.Item, expr *syntax.Expr
 		e.right = checkArithmeticIn(r, proc, item, expr.Right, rightMode)
 		if e.left == nil || e.right == nil {
 			return nil
+		}
+		if mode.isDouble() {
+			e.typ = doubleEntryBinaryType(expr.Operator.Text, e.left.typ, e.right.typ)
+			if e.typ == "" {
+				r.gapWithReason(diagnostic.Unsupported, "compile.arithmetic-unverified", expr.Site.Span, "Double entry arithmetic is limited to Integer and Double addition, subtraction and multiplication")
+				return nil
+			}
+			return e
 		}
 		if expr.Operator.Text == "&" {
 			if e.left.typ != "String" || e.right.typ != "String" {
@@ -642,53 +760,102 @@ func makeBoundExpression(e *checkedExpression, symbols map[boundID]boundSymbol) 
 // Match a checked read to the original operand, even when the same name
 // appears several times. A lost result ID must never select ordinary storage.
 type resultContext struct {
-	header syntax.Atom
-	raw    *syntax.Expression
-	mode   resultReadMode
+	header      syntax.Atom
+	raw         *syntax.Expression
+	mode        resultReadMode
+	concat      *stringConcatBinding
+	position    uint8
+	longLocal   *longLocalBinding
+	longResult  *resultArithmeticSource
+	expected    *checkedExpression
+	doubleEntry *doubleBody
 }
 
 func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx resultContext) (boundValue, bool) {
 	if e == nil {
 		return boundValue{}, false
 	}
-	v := boundValue{site: e.site, typ: e.typ}
+	var concatNode stringConcatNode
 	if ctx.mode != noResultRead {
 		if ctx.raw == nil || ctx.raw.Kind != e.kind || ctx.raw.Site != e.site || ctx.raw.Operator != e.operator {
 			return boundValue{}, false
 		}
+		if ctx.longLocal != nil {
+			if !matchesLongLocalOperand(ctx.raw, ctx.expected, e) {
+				return boundValue{}, false
+			}
+			if e.kind == syntax.NameExpression {
+				return ctx.longLocal.bindRead(ctx.expected, e, symbols, ctx.mode)
+			}
+		}
 		if ctx.mode == stringChainRoot || ctx.mode == stringResultRoot || ctx.mode == stringResultLeaf {
-			if e.typ != "String" || e.operandType != "" || e.operand != nil || e.call != nil || e.intrinsic != intrinsic.Invalid ||
-				len(e.arguments) != 0 || e.array != nil || e.arrayBound != nil ||
-				ctx.mode != stringResultLeaf && e.declaration != (syntax.Atom{}) ||
-				ctx.mode == stringResultLeaf && (e.left != nil || e.right != nil) {
+			if ctx.concat == nil || ctx.position >= ctx.concat.proof.count || !plainChainNode(ctx.raw) {
+				return boundValue{}, false
+			}
+			concatNode = ctx.concat.proof.nodes[ctx.position]
+			if !concatNode.matchesChecked(e) || (ctx.raw.Left != nil) != (concatNode.left >= 0) ||
+				(ctx.raw.Right != nil) != (concatNode.right >= 0) {
+				return boundValue{}, false
+			}
+			if ctx.mode == stringResultLeaf && e.kind == syntax.NameExpression {
+				switch concatNode.role {
+				case stringConcatResult:
+					return functionResultRead(ctx.raw.Site, ctx.header, concatNode.declaration.typ, "String").bind(symbols, e)
+				case stringConcatFormal, stringConcatLocal:
+					if ctx.concat.proof.shape == stringLocalFixedWrap {
+						return boundValue{}, false
+					}
+					read := declaredRead{use: concatNode.site, declaration: concatNode.declaration, owner: ctx.concat.owner.id, typ: concatNode.typ}
+					return read.bindStorage(symbols, ctx.concat.owner, ctx.concat.proc, 0, e.site, e.declaration, e.typ)
+				default:
+					return boundValue{}, false
+				}
+			}
+			if ctx.mode == stringResultLeaf && concatNode.role != stringConcatLiteral ||
+				ctx.mode != stringResultLeaf && e.kind != syntax.BinaryExpression {
 				return boundValue{}, false
 			}
 		}
 		if e.kind == syntax.NameExpression && strings.EqualFold(e.site.Text, ctx.header.Text) {
-			typed := ctx.mode == resultOperand && e.typ == "Long" || ctx.mode == stringResultLeaf && e.typ == "String"
-			if !typed || e.result != (boundID{ctx.header.Span, boundResultRole}) ||
-				e.declaration != ctx.header || e.site.Span.Source() != ctx.header.Span.Source() {
+			if ctx.longResult == nil || ctx.mode != resultOperand || !syntax.IsPlainIdentifier(ctx.raw.Site.Text) {
 				return boundValue{}, false
 			}
-			v.declaration = e.result
-			return v, true
+			return functionResultRead(ctx.raw.Site, ctx.longResult.header, ctx.longResult.typ, "Long").bind(symbols, e)
 		}
 	}
 	if e.result != (boundID{}) {
+		if entry := ctx.doubleEntry; entry != nil && entry.scope.resultReads && ctx.mode == doubleResultOperand {
+			proc := entry.scope.procedure
+			return functionResultRead(ctx.raw.Site, proc.Name, proc.Type, "Double").bind(symbols, e)
+		}
 		return boundValue{}, false
 	}
+	v := boundValue{site: e.site, typ: e.typ}
 	if e.array != nil {
 		index, ok := makeBoundExpression(e.array.index, symbols)
 		if !ok {
 			return boundValue{}, false
 		}
-		v.array = &boundArrayElement{index: index, lower: e.array.lower, upper: e.array.upper, span: e.array.span, dynamic: e.array.dynamic, variant: e.array.variant}
+		v.array = &boundArrayElement{index: index, lower: e.array.lower, upper: e.array.upper, span: e.array.span, dynamic: e.array.dynamic, variant: e.array.variant, external: e.array.external}
 		v.declaration = boundStorage(symbols, e.array.declaration)
 		return v, v.declaration != (boundID{})
 	}
 	switch e.kind {
 	case syntax.NumberExpression, syntax.StringExpression, syntax.BooleanExpression, syntax.NullExpression:
 	case syntax.NameExpression, syntax.QualifiedNameExpression:
+		if entry := ctx.doubleEntry; entry != nil {
+			id := boundStorage(symbols, e.declaration)
+			symbol := symbols[id]
+			want := declaredRead{
+				use: e.site, owner: entry.owner, typ: "Double",
+				declaration: entry.scope.names[strings.ToLower(e.site.Text)],
+			}
+			actual := declaredRead{
+				use: e.site, owner: symbol.owner, typ: e.typ,
+				declaration: longLocalDeclaration{id: id, name: e.declaration, typ: symbol.typ, passing: symbol.passing},
+			}
+			return want.bind(symbols, actual)
+		}
 		v.declaration = boundStorage(symbols, e.declaration)
 		if v.declaration == (boundID{}) {
 			return boundValue{}, false
@@ -696,6 +863,9 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 	case syntax.GroupExpression:
 		if ctx.raw != nil {
 			ctx.raw = ctx.raw.Left
+		}
+		if ctx.longLocal != nil {
+			ctx.expected = ctx.expected.left
 		}
 		child, ok := makeBoundOperand(e.left, symbols, ctx)
 		if !ok {
@@ -710,10 +880,17 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 		v.unary = new(child)
 		v.unarySpan = e.operator.Span
 	case syntax.BinaryExpression, syntax.ComparisonExpression:
-		var lhs, rhs resultContext
+		lhs, rhs := resultContext{doubleEntry: ctx.doubleEntry}, resultContext{doubleEntry: ctx.doubleEntry}
 		if l, r := ctx.mode.childModes(e.operator.Text); l != noResultRead && e.kind == syntax.BinaryExpression {
-			lhs = resultContext{ctx.header, ctx.raw.Left, l}
-			rhs = resultContext{ctx.header, ctx.raw.Right, r}
+			lhs, rhs = ctx, ctx
+			lhs.raw, lhs.mode = ctx.raw.Left, l
+			rhs.raw, rhs.mode = ctx.raw.Right, r
+			lhs.position, rhs.position = uint8(concatNode.left), uint8(concatNode.right)
+			if ctx.longLocal != nil {
+				lhs.expected, rhs.expected = ctx.expected.left, ctx.expected.right
+			}
+		} else if ctx.concat != nil || ctx.longLocal != nil {
+			return boundValue{}, false
 		}
 		left, lok := makeBoundOperand(e.left, symbols, lhs)
 		right, rok := makeBoundOperand(e.right, symbols, rhs)
@@ -743,7 +920,7 @@ func makeBoundOperand(e *checkedExpression, symbols map[boundID]boundSymbol, ctx
 				return v, true
 			}
 			for _, argument := range e.arguments {
-				bound, ok := makeBoundExpression(argument, symbols)
+				bound, ok := makeBoundOperand(argument, symbols, resultContext{doubleEntry: ctx.doubleEntry})
 				if !ok {
 					return boundValue{}, false
 				}

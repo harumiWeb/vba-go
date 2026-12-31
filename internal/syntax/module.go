@@ -3,9 +3,30 @@
 package syntax
 
 import (
+	"strings"
+
 	"github.com/harumiWeb/vba-go/internal/diagnostic"
 	"github.com/harumiWeb/vba-go/internal/source"
 )
+
+// LineTrivia recognizes a blank remainder or a comment after a known token
+// boundary. Callers supply a single physical line, never an expression.
+func LineTrivia(text string) bool {
+	if strings.ContainsAny(strings.TrimSuffix(text, "\r"), "\r\n") {
+		return false
+	}
+	text = strings.TrimSpace(text)
+	return text == "" || strings.HasPrefix(text, "'") || strings.EqualFold(text, "Rem") ||
+		len(text) > 3 && strings.EqualFold(text[:3], "Rem") && strings.ContainsRune(" \t", rune(text[3]))
+}
+
+// KeywordLineTail checks one known keyword followed by line trivia.
+func KeywordLineTail(text, keyword string) bool {
+	text = strings.TrimLeft(text, " \t")
+	return len(text) >= len(keyword) && strings.EqualFold(text[:len(keyword)], keyword) &&
+		(len(text) == len(keyword) || strings.ContainsRune(" \t\r'", rune(text[len(keyword)]))) &&
+		LineTrivia(text[len(keyword):])
+}
 
 type Kind uint8
 
